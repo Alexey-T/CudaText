@@ -508,7 +508,7 @@ var
   MapU16ToU8: array of integer;
   LineStarts: array of integer;
   i, N, i8, i16, CharLen, ByteLen: integer;
-  NPosU8, NLenU8, NLine, NLineCount: integer;
+  NPosU8, NEndU8, NLenU8, NLine, NLineCount: integer;
   Seg: TCudaMdSegment;
 begin
   SetLength(aSegments, 0);
@@ -582,14 +582,18 @@ begin
           if St.Font=nil then Continue;
           if St.Font.Color=clNone then Continue;
 
-          if (Token^.Range.StartPos<0) or (Token^.Range.StartPos>High(MapU16ToU8)) then Continue;
-          if (Token^.Range.EndPos<0) or (Token^.Range.EndPos>High(MapU16ToU8)) then Continue;
-          if Token^.Range.EndPos<=Token^.Range.StartPos then Continue;
+          if (Token^.Range.PointStart.Y<0) then Continue;
+          if (Token^.Range.PointEnd.Y<0) then Continue;
+          if (Token^.Range.PointEnd.Y<Token^.Range.PointStart.Y) or
+            ((Token^.Range.PointEnd.Y=Token^.Range.PointStart.Y) and
+             (Token^.Range.PointEnd.X<=Token^.Range.PointStart.X)) then Continue;
 
-          NPosU8:= MapU16ToU8[Token^.Range.StartPos]+1; //1-based
-          NLenU8:= MapU16ToU8[Token^.Range.EndPos]-(NPosU8-1);
+          NPosU8:= MapU16ToU8[Client.Buffer.CaretToStr(Token^.Range.PointStart)];
+          NEndU8:= MapU16ToU8[Client.Buffer.CaretToStr(Token^.Range.PointEnd)];
+          NLenU8:= NEndU8-NPosU8;
           if NLenU8<=0 then Continue;
-          if NPosU8+NLenU8-1>ByteLen then Continue;
+          Inc(NPosU8); //1-based
+          if NEndU8>ByteLen then Continue;
           // a token must stay inside one source line: a token spanning
           // a #10 would paint a newline inside one text run
           if PosEx(#10, aCode, NPosU8)>0 then
