@@ -22,7 +22,8 @@
 * change: removed command-line option '-ns' because it was trivial alias to '-nsl -nss'
 - fix: command-line option '-nss' should not save session, default-session or not; before is worked differently for default-session or not (by @badrelmers)
 - fix: bug in detecting lexer for mixed-case extension like 'tmPreferences' (thanks @PalmtopTiger)
-- fix: search forward+RegEx of text '..' gave selection of length=1
+- fix: replace of RegEx '(..)' to '<$1>': pressing 'Replace' many times replaced with '<>' (thanks @favdish)
+- fix: search of RegEx '..' gave first match of length=1
 
 1.240.0 (2026/11)
 
