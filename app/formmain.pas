@@ -6285,7 +6285,7 @@ var
   var
     Ed: TATSynEdit;
     St: TATStrings;
-    SCaption: string;
+    SCaption, STabNiceCaption: string;
     Prop: TAppBookmarkProp;
     Mark: PATBookmarkItem;
     NLine, i: integer;
@@ -6305,6 +6305,11 @@ var
       SCaption:= UTF8Encode(St.LineSub(NLine, 1, Min(St.LinesLen[NLine], cMaxLen)));
       SCaption:= ShrinkLineIndentationAndReplaceTabs(SCaption, Ed.OptTabSize);
 
+      STabNiceCaption:= Frame.TabCaption;
+      if (STabNiceCaption='') or (STabNiceCaption=' ') then
+        if Frame.FileName<>'' then
+          STabNiceCaption:= ExtractFileName(Frame.FileName);
+
       Prop:= TAppBookmarkProp.Create;
       Prop.Frame:= Frame;
       Prop.Ed:= Ed;
@@ -6312,7 +6317,7 @@ var
       Prop.MenuCaption:=
         SCaption+
         #9'  '+
-        Frame.TabCaption+': '+
+        STabNiceCaption+':'+
         NiceBookmarkKind(Mark^.Data.Kind)+
         IntToStr(NLine+1);
 
