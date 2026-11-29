@@ -167,11 +167,6 @@
   //Allow to run only one instance (main window) of CudaText.
   "ui_one_instance": true,
 
-  //Enable 'fast way' of EControl lexer parsing, on editing in a single line with
-  //single caret. What is the 'fast way': when you edit a single line, this line
-  //is parsed separately in the _main thread_ (ie without calling the parser-thread).
-  "ui_fast_parsing": true,
-
   //How to show main window on taskbar. [has suffix]
   //If on (default): App is minimized/restored with proper Windows OS animation.
   //   But Windows Alt+Tab will show additional cells for opened dialogs.
