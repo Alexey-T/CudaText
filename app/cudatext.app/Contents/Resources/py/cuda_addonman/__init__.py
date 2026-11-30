@@ -652,6 +652,7 @@ class Command:
                 True)
 
             dir_to_remove = ''
+            data_disabled = None
             m = a.get('module', '')
             if m:
                 # special update for Git repos
@@ -669,6 +670,8 @@ class Command:
                         print(_('  Error running Git'))
                 else:
                     dir_to_remove = m_dir
+                    # keep state of 'plugin_disabled' file, to restore it after update
+                    data_disabled = get_plugin_disabled_data(m_dir)
 
             url = a['url']
             if not url: continue
@@ -683,6 +686,9 @@ class Command:
                 do_remove_dir(dir_to_remove)
 
             if os.path.isfile(fn) and file_open(fn, options='/silent'):
+                # restore 'plugin_disabled' file, so updated plugin stays disabled
+                if (data_disabled is not None) and dir_to_remove:
+                    set_plugin_disabled_data(dir_to_remove, data_disabled)
                 do_save_version(url, fn, a['v'])
             else:
                 fail_count += 1
