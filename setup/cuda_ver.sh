@@ -1,2 +1,2 @@
 #!/bin/sh
-cuda_ver=1.241.0.0
+cuda_ver=1.241.0.1
