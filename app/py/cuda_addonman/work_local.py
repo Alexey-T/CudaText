@@ -120,6 +120,37 @@ def do_remove_dir(dir):
     return True
 
 
+def get_plugin_disabled_data(dir_module):
+    '''
+    Returns content (bytes) of 'plugin_disabled' file in plugin's folder,
+    if file exists, else returns None.
+    Presence of this file in plugin's folder disables loading of plugin.
+    '''
+    fn = os.path.join(dir_module, 'plugin_disabled')
+    if not os.path.isfile(fn):
+        return None
+    try:
+        with open(fn, 'rb') as f:
+            return f.read()
+    except OSError:
+        return b''
+
+
+def set_plugin_disabled_data(dir_module, data):
+    '''
+    Recreates 'plugin_disabled' file in plugin's folder,
+    with given content (bytes), e.g. after add-on update.
+    '''
+    fn = os.path.join(dir_module, 'plugin_disabled')
+    try:
+        with open(fn, 'wb') as f:
+            f.write(data or b'')
+        return True
+    except OSError as e:
+        print(_('Cannot create file: ')+fn)
+        print('  '+str(e))
+
+
 def get_installed_modules():
     """
     gets list of py-modules inside "py"
