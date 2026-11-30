@@ -1084,7 +1084,7 @@ begin
   for i:= 0 to ControlCount-1 do
   begin
     Ctl:= Controls[i];
-    if (Ctl is TAppTreeContainer) or
+    if //(Ctl is TAppTreeContainer) or //<- commented to avoid crash in Linux/gtk2, CudaText #6731
       (Ctl is TListView) or
       (Ctl is TMemo) or
       (Ctl is TATListbox) or
