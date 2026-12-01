@@ -3062,6 +3062,8 @@ end;
 procedure TfmMain.InitFinder;
 begin
   FFinder:= TATEditorFinder.Create;
+  FFinder.IndentHorz:= UiOps.FindIndentHorz;
+  FFinder.IndentVert:= UiOps.FindIndentVert;
   FFinder.OnConfirmReplace:= @FinderOnConfirmReplace;
   FFinder.OnProgress:= @FinderOnProgress;
   FFinder.OnFound:=@FinderOnFound;
@@ -5125,6 +5127,12 @@ begin
   AppScaleSplitter(GroupsMain.Splitter3);
   AppScaleSplitter(GroupsMain.Splitter4);
   AppScaleSplitter(GroupsMain.Splitter5);
+
+  if Assigned(FFinder) then
+  begin
+    FFinder.IndentHorz:= UiOps.FindIndentHorz;
+    FFinder.IndentVert:= UiOps.FindIndentVert;
+  end;
 
   //apply DoubleBuffered
   //no need for ToolbarMain and buttons

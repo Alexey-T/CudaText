@@ -28,8 +28,8 @@ begin
         //while we need to keep sel, on 'find next' with 'in selection'
         Ed.DoShowPos(
           PntShow,
-          UiOps.FindIndentHorz,
-          UiOps.FindIndentVert,
+          FFinder.IndentHorz,
+          FFinder.IndentVert,
           true,
           true,
           true);
@@ -1087,8 +1087,8 @@ begin
       //not DoGotoPos, we may need to show marker, not caret
       Ed.DoShowPos(
         PntShow,
-        UiOps.FindIndentHorz,
-        UiOps.FindIndentVert,
+        AFinder.IndentHorz,
+        AFinder.IndentVert,
         true,
         true,
         true);
@@ -1143,7 +1143,14 @@ begin
   if Callback='' then exit;
 
   Ed.DoCaretSingle(APos1.X, APos1.Y, APos2.X, APos2.Y);
-  Ed.DoShowPos(APos1, ThisFinder.IndentHorz, ThisFinder.IndentVert, true, false, true);
+  Ed.DoShowPos(
+       APos1,
+       ThisFinder.IndentHorz,
+       ThisFinder.IndentVert,
+       true,
+       false,
+       true
+       );
   Ed.Update(true);
 
   EventRes:= DoPyCallbackFromAPI_2(Callback, Ed,
