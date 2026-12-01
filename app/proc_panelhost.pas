@@ -511,6 +511,7 @@ begin
             if PanelGrouper.Visible then
               if Ctl.Visible and Ctl.CanFocus then
               begin
+                Application.ProcessMessages; //needed to fix focusing when panel was already shown, bug #6725
                 Ctl.SetFocus;
                 if Assigned(Ctl.OnEnter) then
                   Ctl.OnEnter(nil);
