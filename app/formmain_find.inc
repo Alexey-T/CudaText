@@ -1082,8 +1082,8 @@ begin
       //not DoGotoPos, we may need to show marker, not caret
       Ed.DoShowPos(
         PntShow,
-        AFinder.IndentHorz,
-        AFinder.IndentVert,
+        UiOps.FindIndentHorz,
+        UiOps.FindIndentVert,
         true,
         true,
         true);
