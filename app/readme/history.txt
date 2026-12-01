@@ -5,6 +5,7 @@
 
 1.241.1 (2026/12)
 
+- fix: Find-next with multi-line search-result can leave the caret out of screen (thanks @Wandered-again)
 - fix: commands "Bookmarks: go to next/previous" could hang the app in some cases (thanks @Wandered-again)
 - fix: command "Rename file" overwrote existing file without confirm (thanks @Wandered-again)
 - fix: commands "Delete ... blank/duplicate lines" did not mark ui-tab as modified (thanks @Wandered-again)
