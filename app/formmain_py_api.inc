@@ -2101,6 +2101,7 @@ begin
     if Bool(PyArg_ParseTuple(Args, 'Lis:cmd', @H, @NCode, @Ptr)) then
     begin
       Ed:= PyHelper_EditorFromHandle(H);
+      if Ed=nil then exit(ReturnNone);
       Str:= string(Ptr);
 
       Ed.DoCommand(NCode, TATCommandInvoke.AppAPI, UTF8Decode(Str));
