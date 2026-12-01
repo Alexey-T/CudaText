@@ -46,6 +46,9 @@ function DoDialogRenameFile(const AOldFileName: string; out ANewFileName: string
 
 implementation
 
+uses
+  LCLType;
+
 {$R *.lfm}
 
 function DoDialogRenameFile(const AOldFileName: string; out ANewFileName: string;
@@ -121,17 +124,20 @@ begin
     (EditName.Text<>'') and
     (PosSet(['/', '\', '*', ':'], EditName.Text+'.'+EditExt.Text)=0) and
     not SameFileName(NewFileName, OldFileName) and
+    not FileExists(NewFileName) and
     OnCheckAllowed(NewFileName);
 end;
 
 procedure TfmRenameFile.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 begin
   if ModalResult=mrOk then
+  begin
     if not RenameFile(OldFileName, NewFileName) then
     begin
-      MessageDlg('CudaText', 'Cannot rename file to:'+#10+NewFileName, mtError, [mbOK], 0);
+      MsgBox(msgCannotRenameFileTo+#10+NewFileName, MB_OK or MB_ICONERROR);
       CanClose:= false;
     end;
+  end;
 end;
 
 end.
