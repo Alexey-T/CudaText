@@ -6131,7 +6131,7 @@ begin
     if AProps.H>0 then
       Form.Height:= AProps.H;
 
-    UpdateFormPos(Form);
+    UpdateFormPos(Form, AProps.H=0);
 
     Form.ShowModal;
 
@@ -8235,7 +8235,7 @@ begin
     if AProps.H>0 then
       Form.Height:= Min(AProps.H, DeskRect.Height);
 
-    UpdateFormPos(Form);
+    UpdateFormPos(Form, AProps.H=0);
 
     if not AProps.NoKeepFilter then
     begin
