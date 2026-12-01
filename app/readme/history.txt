@@ -3,13 +3,16 @@
   - fixed
   * changed
 
+1.241.1 (2026/12)
+
+- fix: commands "Bookmarks: go to next/previous" could hang the app in some cases (thanks @Wandered-again)
 - fix: command "Rename file" overwrote existing file without confirm (thanks @Wandered-again)
 - fix: commands "Delete ... blank/duplicate lines" did not mark ui-tab as modified (thanks @Wandered-again)
 - fix: commands "Show+focus bottom panel / output" did not focus the panel if it's already visible, on Gtk2/Qt5/Qt6
 - fix: commands "Shuffle lines", "Reverse lines", "Sort lines" made incorrect wrap-info if word-wrap=on (thanks @Wandered-again)
 - fix: API dlg_menu ignored param "h" (thanks @Wandered-again)
 
-1.241.0 (2026/11)
+1.241.0 (2026/12)
 
 + add: new 'fast way' of lexer-parsing, without calling parser-thread (ie in the main thread), on editing inside a single line, with single caret. The effect of 'fast way' is visible mainly on big files (eg 10K lines C++ file) on older PCs (eg CPU Intel 3GHz)
 
