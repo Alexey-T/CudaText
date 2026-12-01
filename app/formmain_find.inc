@@ -11,6 +11,7 @@ procedure TfmMain.FinderOnFound(Sender: TObject; APos1, APos2: TPoint);
 var
   Ed: TATSynEdit;
   NLen: integer;
+  PntShow: TPoint;
 begin
   Ed:= FFinder.Editor;
   Assert(Assigned(Ed), 'FinderOnFound: Finder.Editor is nil');
@@ -18,10 +19,15 @@ begin
   case FFindMarkingMode of
     TAppFinderMarking.None:
       begin
+        if Ed.Carets.Count=1 then
+          PntShow:= Ed.Carets[0].AsPoint
+        else
+          PntShow:= APos2;
+
         //don't do Ed.DoGotoPos here, because it resets selection,
         //while we need to keep sel, on 'find next' with 'in selection'
         Ed.DoShowPos(
-          APos1,
+          PntShow,
           UiOps.FindIndentHorz,
           UiOps.FindIndentVert,
           true,
@@ -1051,6 +1057,7 @@ procedure TfmMain.FinderShowResult(AFound, AIsReplace, AIsViewer: boolean;
 var
   Details: string;
   Ed: TATSynEdit;
+  PntShow: TPoint;
 begin
   if AFound then
   begin
@@ -1067,9 +1074,14 @@ begin
       if not AFinder.OptDisableOnProgress then
         Application.ProcessMessages;
 
+      if Ed.Carets.Count=1 then
+        PntShow:= Ed.Carets[0].AsPoint
+      else
+        PntShow:= AFinder.MatchEdEnd;
+
       //not DoGotoPos, we may need to show marker, not caret
       Ed.DoShowPos(
-        AFinder.MatchEdPos,
+        PntShow,
         AFinder.IndentHorz,
         AFinder.IndentVert,
         true,
@@ -1246,18 +1258,6 @@ begin
     Ed.DoEventChange(FFinder.MatchEdPos.Y);
 
   Ed.Update(AUpdateText);
-
-  {
-  //2021.05: lot of DoShowPos calls already for finder
-  //not DoGotoPos, we may need to show marker, not caret
-  Ed.DoShowPos(
-    FFinder.MatchEdPos,
-    FFinder.IndentHorz,
-    FFinder.IndentVert,
-    true,
-    true
-    );
-    }
 
   if AUpdateStatusbar then
     UpdateStatusbar;
