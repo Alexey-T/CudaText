@@ -3,6 +3,7 @@
   - fixed
   * changed
 
+- fix: command "Rename file" overwrote existing file without confirm (thanks @Wandered-again)
 - fix: commands "Show+focus bottom panel / output" did not focus the panel if it's already visible, on Gtk2/Qt5/Qt6
 - fix: commands "Shuffle lines", "Reverse lines", "Sort lines" made incorrect wrap-info if word-wrap=on (thanks @Wandered-again)
 - fix: API dlg_menu ignored param "h" (thanks @Wandered-again)
