@@ -19,8 +19,8 @@ begin
   case FFindMarkingMode of
     TAppFinderMarking.None:
       begin
-        if Ed.Carets.Count=1 then
-          PntShow:= Ed.Carets[0].AsPoint
+        if FFinder.OptPutBackwardSelection then
+          PntShow:= APos1
         else
           PntShow:= APos2;
 
@@ -1077,7 +1077,12 @@ begin
       if Ed.Carets.Count=1 then
         PntShow:= Ed.Carets[0].AsPoint
       else
-        PntShow:= AFinder.MatchEdEnd;
+      begin
+        if FFinder.OptPutBackwardSelection then
+          PntShow:= AFinder.MatchEdPos
+        else
+          PntShow:= AFinder.MatchEdEnd;
+      end;
 
       //not DoGotoPos, we may need to show marker, not caret
       Ed.DoShowPos(
