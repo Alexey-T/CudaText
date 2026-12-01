@@ -6772,7 +6772,9 @@ begin
   AText:= StringReplace(AText, #13, ' ', [rfReplaceAll]);
   AText:= StringReplace(AText, '|' {ASCII pipe char}, '│' {U+2502}, [rfReplaceAll]); //LCL always truncates hint from '|'
 
-  if DoPyEvent_Message(AText) then
+  //don't call on_message event if AFinderMessage=True, to avoid interfering
+  //with Python thread running in Project Manager (filter scanning of eg C:\ folder)
+  if AFinderMessage or DoPyEvent_Message(AText) then
   begin
     if AText='' then
     begin
