@@ -1,3 +1,11 @@
+---
+categories:
+  - "CudaText"
+  - "Applications written in Free Pascal"
+  - "Applications created with Lazarus"
+  - "Tools"
+---
+
 CudaText documentation subpages:
 
 - [API](CudaText_API)
