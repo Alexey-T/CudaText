@@ -19,7 +19,7 @@ begin
   case FFindMarkingMode of
     TAppFinderMarking.None:
       begin
-        if FFinder.OptPutBackwardSelection then
+        if FFinder.OptBack and FFinder.OptPutBackwardSelection then
           PntShow:= APos1
         else
           PntShow:= APos2;
@@ -1078,7 +1078,7 @@ begin
         PntShow:= Ed.Carets[0].AsPoint
       else
       begin
-        if FFinder.OptPutBackwardSelection then
+        if FFinder.OptBack and FFinder.OptPutBackwardSelection then
           PntShow:= AFinder.MatchEdPos
         else
           PntShow:= AFinder.MatchEdEnd;
