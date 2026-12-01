@@ -241,7 +241,7 @@ If you need clangd to correctly find your project headers and provide full auto-
 * https://github.com/MaskRay/ccls/wiki/Install
 
 ==== Configuration ====
-To use the server in LSP Client, create a file "<code>lsp_c.json</code>" in the CudaText "settings" directory:
+To use the server in LSP Client, create a file "lsp_c.json" in the CudaText "settings" directory:
 <syntaxhighlight lang="json">
 {
   "lexers": {
@@ -261,7 +261,7 @@ When done correctly, the file will show up in the popup of "Options" > "Settings
 
 Replace "clangd" with "ccls" depending on your choice. Note that on some Linux systems, you ''might'' need to use a versioned command like "clangd-15".
 
-You can test auto-completion on this sample file <code>main.cpp</code>:
+You can test auto-completion on this sample file "main.cpp":
 
 <syntaxhighlight lang="cpp">
 #include <string>
@@ -273,7 +273,7 @@ int main(){
 
 
 ==== Project-specific configuration ====
-The menu "Plugins" > "LSP Client" > "Configure server for current project" opens <code>PROJECTNAME.cuda-proj-lsp</code>. For clangd, known settings can be found under https://clangd.llvm.org/config . Example:
+The menu "Plugins" > "LSP Client" > "Configure server for current project" opens "PROJECTNAME.cuda-proj-lsp". For clangd, known settings can be found under https://clangd.llvm.org/config . Example:
 
 <syntaxhighlight lang="json">
 {
