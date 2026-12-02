@@ -1336,6 +1336,11 @@ class Command:
     #: the "finished, N match(es)" line when the debounce fires for an
     #: unchanged filter text)
     _filter_rows_count = 0
+    #: last caption sent to the filter status label (None = unknown);
+    #: _filter_label skips the dlg_proc call when the caption did not
+    #: change (issue #6730: an unchanged caption must not cost an LCL
+    #: relayout + repaint round-trip)
+    _filter_label_last_cap = None
     #: seconds the last finished/cancelled search took (restored with
     #: the count when the filter text is edited back to the same value)
     _filter_rows_secs = None
@@ -1846,6 +1851,7 @@ class Command:
         n = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='label')
         lbl_prop = {
             'name': 'lbl_fstat',
+            'autosize': False, # this is a guard against issue #6730 but it have no effect on the storm bug, which is strange, it should fix it , i don t have an explanation,maybe it s bugged too. anyway cudatext is fixed now so we can set autosize here to true if we need it someday
             'a_t': ('f_filter', ']'),
             'sp_t': 2,
             'a_l': ('', '['),
@@ -4682,8 +4688,16 @@ class Command:
             self._filter_timer_stop()
             return
         if not w.done:
-            self._filter_label_running(w.count,
-                                       time.monotonic() - w.t0)
+            # issue #6730: round the elapsed time to WHOLE seconds.
+            # The tick fires every 150 ms, and a float 'x.yz s' text
+            # changed the label caption on EVERY tick - each caption
+            # set relayouts the AutoSized label and repaints the
+            # surroundings (the WM_PAINT storm). With whole seconds
+            # the caption only changes when the match count or the
+            # second counter moved.
+            # self._filter_label_running(w.count, int(time.monotonic() - w.t0))
+            # we don t want to print timing here , we want to reduce GIL switch, we need max search speed 
+            self._filter_label_running(w.count)
             if w.version != self._filter_live_version:
                 self._filter_live_version = w.version
                 # rebuild only when the VISIBLE content would change
@@ -5010,13 +5024,27 @@ class Command:
 
     def _filter_label(self, cap):
         """Set the caption of the status line under the filter field
-        (empty = no filtering: no text is shown, as promised)."""
+        (empty = no filtering: no text is shown, as promised).
+
+        Issue #6730: skip the dlg_proc call when the caption did not
+        change. Setting the caption - even to the SAME text - costs an
+        LCL TextChanged/Invalidate round-trip, and the label is
+        AutoSized, so every change triggers DoAllAutoSize on the whole
+        dialog: an anchor relayout which calls Resize on EVERY child
+        (even unchanged ones), which used to invalidate the toolbars,
+        tabs and statusbar around the panel (the WM_PAINT storm)."""
         if not self.h_dlg:
             return
+        if cap == self._filter_label_last_cap:
+            return
+        self._filter_label_last_cap = cap
         try:
             dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='lbl_fstat',
                      prop={'cap': cap})
         except Exception:
+            # the caption state is unknown after a failure: allow the
+            # next call to retry the dlg_proc set
+            self._filter_label_last_cap = None
             log_error('Project Manager: cannot update '
                       'the filter status label')
 
