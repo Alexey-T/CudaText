@@ -5,6 +5,7 @@
 
 1.241.1 (2026/12)
 
+- fix: app slowdown, when Project Manager does filtering with huge count of folders, eg folder C:\ (by @badrelmers)
 - fix: Find-next with multi-line search-result can leave the caret out of screen (thanks @Wandered-again)
 - fix: commands "Bookmarks: go to next/previous" could hang the app in some cases (thanks @Wandered-again)
 - fix: command "Rename file" overwrote existing file without confirm (thanks @Wandered-again)
