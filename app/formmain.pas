@@ -705,9 +705,6 @@ type
     FFindMarkingCaret1st: boolean;
     FDarkNow: boolean;
     FDarkPrev: boolean;
-    //signature of theme-related options of last applied theme,
-    //it lets DoApplyUiOps() skip re-applying of themes
-    FLastAppliedThemeSig: string;
     FDarkCheckTick: QWORD;
     FShowFullScreen: boolean;
     FShowFullScreen_DisFree: boolean;
@@ -741,6 +738,7 @@ type
     FNeedAppState_MenuAdd: boolean;
     FNeedAppState_MenuRemove: boolean;
     FNeedAppState_MenuChange: boolean;
+    FLastAppliedThemeSig: string;
     FLastDirOfOpenDlg: string;
     FLastLexerForPluginsMenu: string;
     FLastStatusbarMessage: string;
@@ -748,6 +746,7 @@ type
     FLastStatusbarMessageTick: QWord;
     FLastSelectedCommand: integer;
     FLastMousePos: TPoint;
+    FLastMouseWasInsideForm: boolean;
     FLastMaximized: boolean;
     FLastMaximizedMonitor: integer;
     FLastFocusedFrame: TComponent;
@@ -1343,10 +1342,6 @@ var
   PythonEng: TPythonEngine = nil;
   PythonModule: TPythonModule = nil;
   PythonIO: TPythonInputOutput = nil;
-  //issue #6730: last known "mouse is inside the main form" state, so the
-  //TimerAppIdle handler can invalidate the hover-painted controls ONCE when
-  //the mouse leaves the form, not on every idle fire
-  FMouseWasInsideForm: boolean = true;
 
 type
   TAppCommandGetStatus = (
@@ -2663,14 +2658,14 @@ begin
     //ui_button_hover) were invalidated again and again, repainting every
     //toolbar button each time (the WM_PAINT "storm"). Invalidate them ONCE
     //when the mouse actually leaves the form.
-    if FMouseWasInsideForm then
+    if FLastMouseWasInsideForm then
     begin
-      FMouseWasInsideForm:= false;
+      FLastMouseWasInsideForm:= false;
       InvalidateMouseoverDependantControls;
     end;
   end
   else
-    FMouseWasInsideForm:= true;
+    FLastMouseWasInsideForm:= true;
 
   //frame requested to update statusbar
   if FNeedUpdateStatuses then
@@ -3133,6 +3128,7 @@ begin
   AppRunAutocomplete:= @DoAutoComplete_Callback;
 
   FLastWindowState:= WindowState;
+  FLastMouseWasInsideForm:= true;
 
   with AppPanels[TAppPanelId.Side] do
   begin
