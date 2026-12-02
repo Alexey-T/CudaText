@@ -261,6 +261,17 @@ begin
   //hide hints for pictures/viewer
   AStatus.ShowHint:= FrameKind=TAppFrameKind.Editor;
 
+  //------
+  //issue #6730: the 'wrap' panel is CUSTOM-DRAWN (its Caption is always
+  //empty, OnPanelDrawBefore paints the arrow from the live editor/viewer
+  //state). It has no text writer, so its repaint on wrap-mode change
+  //previously relied on the always-Invalidate behavior of the other panels'
+  //updates (now guarded by the skip-when-unchanged check in
+  //DoStatusbarTextByTag). Invalidate the panel explicitly, for BOTH frame
+  //kinds (editor and binary viewer have their own wrap state), so the
+  //custom drawing stays correct.
+  AStatus.InvalidatePanelByTag(StatusbarTag_WrapMode);
+
   //for FrameKind<>Editor
   if FrameKind<>TAppFrameKind.Editor then
   begin

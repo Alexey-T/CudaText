@@ -3306,6 +3306,16 @@ begin
     D:= AStatus.GetPanelData(NIndex);
     if Assigned(D) then
     begin
+      //issue #6730: skip the write+Invalidate when nothing changed.
+      //UpdateStatusbar_ForFrame calls this ~10 times per status refresh,
+      //and each call invalidated the WHOLE statusbar even when the panel
+      //text was identical - that turned every periodic status update
+      //during e.g. the Project Manager filter scan into a WM_PAINT storm
+      //of the statusbar and all its panels.
+      if (D.Caption=AText) and
+        (D.ColorFont=AColorFont) and
+        (D.FontBold=AFontBold) then
+        exit;
       D.Caption:= AText;
       D.ColorFont:= AColorFont;
       D.FontBold:= AFontBold;
@@ -3332,8 +3342,12 @@ begin
   if NIndex>=0 then
   begin
     Data:= AStatus.GetPanelData(NIndex);
-    Data.ColorFont:= AColor;
-    AStatus.Invalidate;
+    //issue #6730: skip the write+Invalidate when the color did not change
+    if Data.ColorFont<>AColor then
+    begin
+      Data.ColorFont:= AColor;
+      AStatus.Invalidate;
+    end;
   end;
 end;
 
