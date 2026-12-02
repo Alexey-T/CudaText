@@ -1343,6 +1343,10 @@ var
   PythonEng: TPythonEngine = nil;
   PythonModule: TPythonModule = nil;
   PythonIO: TPythonInputOutput = nil;
+  //issue #6730: last known "mouse is inside the main form" state, so the
+  //TimerAppIdle handler can invalidate the hover-painted controls ONCE when
+  //the mouse leaves the form, not on every idle fire
+  FMouseWasInsideForm: boolean = true;
 
 type
   TAppCommandGetStatus = (
@@ -2651,7 +2655,22 @@ begin
   UpdateToolbarButtons(Frame);
 
   if not PtInRect(BoundsRect, Mouse.CursorPos) then
-    InvalidateMouseoverDependantControls;
+  begin
+    //issue #6730: TimerAppIdle is a TIdleTimer with AutoEnabled=true - it
+    //keeps firing every interval as long as there is no user input, so
+    //"mouse is not over the form" was true on EVERY fire and the hover-
+    //painted controls (side panel tab bars, statusbar, side toolbars with
+    //ui_button_hover) were invalidated again and again, repainting every
+    //toolbar button each time (the WM_PAINT "storm"). Invalidate them ONCE
+    //when the mouse actually leaves the form.
+    if FMouseWasInsideForm then
+    begin
+      FMouseWasInsideForm:= false;
+      InvalidateMouseoverDependantControls;
+    end;
+  end
+  else
+    FMouseWasInsideForm:= true;
 
   //frame requested to update statusbar
   if FNeedUpdateStatuses then
