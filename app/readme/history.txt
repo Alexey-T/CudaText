@@ -13,7 +13,7 @@
 - fix: commands "Show+focus bottom panel / output" did not focus the panel if it's already visible, on Gtk2/Qt5/Qt6
 - fix: commands "Shuffle lines", "Reverse lines", "Sort lines" made incorrect wrap-info if word-wrap=on (thanks @Wandered-again)
 - fix: API dlg_menu ignored param "h" (thanks @Wandered-again)
-- fix: API replace/delete corrupted text on incorrect ranges (thanks @Wandered-again)
+- fix: API replace/delete worked wrongly on incorrect API-call range (thanks @Wandered-again)
 
 1.241.0 (2026/12)
 
