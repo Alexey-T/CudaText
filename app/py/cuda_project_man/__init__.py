@@ -229,6 +229,11 @@ sort_order = 'ext'
 #: interval (ms) of the UI timer which polls the running filter worker
 FILTER_PROGRESS_MS = 150
 
+#: how many search keywords the filter field's history keeps (the
+#: dropdown of its 'editor_combo'): enough to be useful, small enough
+#: that the dropdown never needs scrolling
+FILTER_HISTORY_MAX = 12
+
 
 def _secs_str(secs):
     """Elapsed seconds for the filter's status texts, one decimal
@@ -1327,6 +1332,12 @@ class Command:
         # font. See utils.option_font_size.
         "ui_font_size": "",
         "edit_font_size": "",
+        # the search-keyword HISTORY of the PROJECT TREE's filter
+        # field (the dropdown of its 'editor_combo', most recent
+        # first, see _filter_history_add). The Favorites window's
+        # filter keeps its OWN separate history in its store - the
+        # two must not mix. Internal (not in the options dialog).
+        "filter_history": [],
     }
     # Default options used as the base when loading from disk: any key
     # missing from the loaded file is filled in from here, so settings
@@ -1832,7 +1843,15 @@ class Command:
             'act': True,
             'on_change': self.panel_filter_cancel_click,
         })
-        n = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='editor_edit')
+        # 'editor_combo' (TATComboEdit), not 'editor_edit': the combo
+        # keeps the one-line edit's behavior (typing fires on_change)
+        # and adds the HISTORY ARROW - the dropdown of the recent
+        # search keywords (PROP_COMBO_ITEMS), the API the built-in
+        # Preferences dialog's filter uses. The list is refreshed on
+        # every applied search (see _filter_history_add); the plugin's
+        # own (x) cancel tile stays: the combo's arrow button opens
+        # the dropdown only, there is no native clear button
+        n = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='editor_combo')
         # stored for _filter_edit_focused(): the form's 'focused' prop
         # is a control index, like this n
         self.filter_ctl_index = n
@@ -1852,7 +1871,7 @@ class Command:
             # main control, not on the filter field
             'tab_order': 1,
             'texthint': _('Filter the project tree...'),
-            'hint': _('Show only the files/folders whose name matches.\rEsc clears the filter'),
+            'hint': _('Show only the files/folders whose name matches.\rThe arrow button drops down the recent searches;\rEsc stops the running search, second Esc clears it'),
             'on_change': self.panel_filter_on_change,
         })
         # Editor object of the filter field: its text cannot be read
@@ -1864,6 +1883,18 @@ class Command:
         # CudaText build) - the filter field is optional
         except Exception:
             self.filter_ed = None
+        # the HISTORY of the searched keywords (the combo's dropdown
+        # list): offered at once, updated on every applied search.
+        # Kept in the plugin's own options - the Favorites window's
+        # filter has its OWN separate history in its store
+        if self.filter_ed:
+            try:
+                self.filter_ed.set_prop(PROP_COMBO_ITEMS,
+                                         '\n'.join(self.options.get(
+                                             'filter_history', [])))
+            except Exception:
+                log_error('Project Manager: cannot fill the filter '
+                          'history dropdown')
         # 'edit_font_size' override: the engine default of dialog
         # editor controls is the EDITOR font (EditorOps.OpFontSize) -
         # oversized in the small one-line box for people who edit at
@@ -4359,6 +4390,35 @@ class Command:
             log_error('Project Manager: cannot update '
                       'the filter cancel button')
 
+    def _filter_history_add(self, text):
+        """A keyword was APPLIED to the tree filter (a search started):
+        put it into the search-keyword history - the dropdown list of
+        the 'editor_combo' filter field (PROP_COMBO_ITEMS), offered
+        since the panel was built and refreshed here. Most recent
+        first, duplicates only re-order (a repeated keyword moves to
+        the top), capped at 12 entries (the old ones drop off). The
+        history lives in the plugin's own options (the Favorites
+        window's filter keeps its OWN separate history in its store);
+        it is written to disk with the options on exit, and re-fed to
+        the combo on the next panel build."""
+        text = text.strip()
+        if not text:
+            return
+        items = [k for k in self.options.get('filter_history', [])
+                 if isinstance(k, str)]
+        items = [k for k in items if k != text]
+        items.insert(0, text)
+        del items[FILTER_HISTORY_MAX:]
+        self.options['filter_history'] = items
+        if self.filter_ed:
+            try:
+                self.filter_ed.set_prop(PROP_COMBO_ITEMS,
+                                         '\n'.join(items))
+            # intentional silence: a dead editor object (the panel is
+            # being destroyed) - the history itself is already updated
+            except Exception:
+                pass
+
     def apply_tree_filter(self, text):
         """Show only the matching nodes in the tree: starts the
         BACKGROUND scan and shows its INSTANT first view (only the
@@ -4389,6 +4449,10 @@ class Command:
 
         self.tree_filter = text
         if text:
+            # the applied keyword goes into the HISTORY (the combo's
+            # dropdown): a REPEATED keyword is not re-listed, only
+            # moved to the top (the most-recent-first list is capped)
+            self._filter_history_add(text)
             self._filter_start(text)
         else:
             self._filter_cancel_scan()
@@ -5827,7 +5891,17 @@ class Command:
         FOLDER instead — no session is touched at all (a folder is not a
         session, issue #6624). Returns True when the close completed,
         False when the user cancelled it (used by
-        _open_folder_independent)."""
+        _open_folder_independent).
+
+        With NEITHER a project NOR an opened folder: does NOTHING
+        (status hint) — there is nothing to close, and the fall-through
+        would load DEF_SES for no reason (the menu entry is greyed out
+        the same way; the command palette / hotkey still reaches this
+        guard, which prints the hint)."""
+
+        if not self.project_file_path and not self.options.get('opened_folder'):
+            msg_status(_('No project is loaded to close. Create or open a project first'))
+            return True
 
         if not self.project_file_path and self.options.get('opened_folder'):
             # "one folder" state: closing the folder only resets the panel
@@ -7034,6 +7108,16 @@ class Command:
         folder: and '?' for absent paths; Enter opens the pick."""
         _favorites.find_favorites()
 
+    def favorites_list_attached(self):
+        """'List attached files/folders...' as a command-palette command:
+        the filterable list of everything attached to a project - the
+        OPEN project when it has attachments, else the project
+        favorites with attachments (picked from a list when there are
+        several). Enter opens the picked file/folder. The same list
+        the Favorites window's Projects tab offers in its context
+        menu, available without opening the window."""
+        _favorites.list_attached()
+
     def favorites_add_current_file(self):
         """Bookmark the file open in the editor."""
         _favorites.add_current_file()
@@ -7239,14 +7323,26 @@ class Command:
             menu_added = self.add_context_menu_node(menu, action, item_caption)
             if item_hotkey:
                 menu_proc(menu_added, MENU_SET_HOTKEY, item_hotkey)
-            # Save / Save-as need a project to save: greyed out with
-            # none open (see action_save_project_as — running them
-            # would create a project without its session, 'a project is
-            # a session'). The command palette / hotkeys still reach
-            # the guarded methods, which print the hint themselves.
+            # Save / Save-as / Backup / Open project folder / Project
+            # properties need a project to act on: greyed out with none
+            # open (see the guards in action_save_project_as,
+            # action_backup_project_now, action_open_project_folder,
+            # config_proj - running them would print the same 'No
+            # project open' hint). 'Close project' stays ENABLED with
+            # no project when the "Open folder" state is active (issue
+            # #6624: closing then closes the FOLDER, no session is
+            # touched); with neither a project nor a folder it is
+            # greyed too. The command palette / hotkeys still reach the
+            # guarded methods, which print the hint themselves.
             if (not self.project_file_path) and item_action in (
                     "cuda_project_man.action_save_project",
-                    "cuda_project_man.action_save_project_as"):
+                    "cuda_project_man.action_save_project_as",
+                    "cuda_project_man.action_backup_project_now",
+                    "cuda_project_man.action_open_project_folder",
+                    "cuda_project_man.action_project_properties",
+                    "cuda_project_man.action_close_project") \
+                    and not (item_action == "cuda_project_man.action_close_project"
+                             and self.options.get('opened_folder')):
                 menu_proc(menu_added, MENU_SET_ENABLED, command=False)
             if item_action == "collect_recent_projects":
                 for path in self.options["recent_projects"]:
@@ -7872,8 +7968,14 @@ class Command:
 
     @_with_backup_cause('on project save')
     def config_proj(self):
-        if not self.tree:
-            msg_status(_('No project open'))
+        """'Project properties...' menu command: the dialog edits the
+        OPEN project's options (root captions, ignore masks, the
+        project-specific options live in the project file). No project
+        open: does nothing but the status hint - with only the 'Open
+        folder' state there is no project to edit (greyed out in the
+        menus the same way)."""
+        if not self.project_file_path:
+            msg_status(_('No project is loaded to edit. Create or open a project first'))
             return
 
         from .projman_dlg import dialog_proj_prop
@@ -8839,23 +8941,56 @@ class Command:
             else: node_type = NODE_FILE
         return node_type
 
+    def _filter_search_running(self):
+        """True while the background filter scan is RUNNING (the
+        worker exists and is not done yet) - the state ESC's first
+        press targets (see form_key_down)."""
+        w = self._filter_worker
+        return (w is not None) and (not w.done)
+
+    def _esc_on_filter(self):
+        """ESC pressed with an active tree filter (the field focused
+        or anywhere in the panel). TWO-STEP (the request):
+          1. a RUNNING search is STOPPED first - the findings so far
+             stay visible and browsable, the keyword stays in the
+             field (exactly what the (x) tile's click does - the
+             partial result is promoted to a finished-style lazy
+             index, the status line reports what was found);
+          2. the second ESC then CLEARS the filter box and restores
+             the full tree.
+        With NO search running, ONE ESC clears it (the pre-two-step
+        behavior). Returns True when the key was handled (the caller
+        blocks the key)."""
+        if not self.tree:
+            return False
+        if self._filter_search_running():
+            # first ESC: stop the running search only - the tree keeps
+            # the findings so far, the keyword stays (a second ESC
+            # clears). Same path as the (x) tile's cancel branch
+            self.panel_filter_cancel_click(0, 0)
+            return True
+        self.clear_panel_filter()
+        return True
+
     def form_key_down(self, id_dlg, id_ctl, data):
         reg_key = ('a' in data) or ('c' in data) or ('s' in data) or ('m' in data)
 
         if self._filter_edit_focused():
-            # the user types in the tree filter field: Esc clears it,
-            # everything else belongs to the edit (the form has
-            # keypreview=True, so every keystroke passes here first)
+            # the user types in the tree filter field: Esc is the
+            # two-step stop/clear (see _esc_on_filter), everything
+            # else belongs to the edit (the form has keypreview=True,
+            # so every keystroke passes here first)
             if id_ctl == VK_ESCAPE and not reg_key and self.tree_filter:
-                self.clear_panel_filter()
-                return False  # block key
+                if self._esc_on_filter():
+                    return False  # block key
             return None
 
-        # Esc anywhere else in the panel: clear the active tree filter
+        # Esc anywhere else in the panel: the same two-step stop/clear
+        # of the active tree filter
         if id_ctl == VK_ESCAPE and not reg_key:
             if self.tree_filter:
-                self.clear_panel_filter()
-                return False  # block key
+                if self._esc_on_filter():
+                    return False  # block key
 
         # type-ahead: plain letters/digits jump to the node starting
         # with the typed text (Explorer-like)

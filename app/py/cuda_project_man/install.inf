@@ -239,6 +239,11 @@ section=commands
 caption=&Project Manager\Favorites\Add &opened...
 method=favorites_add_opened
 
+[item49]
+section=commands
+caption=&Project Manager\Favorites\List attached files/f&olders...
+method=favorites_list_attached
+
 [item200]
 section=commands
 caption=&Project Manager\-

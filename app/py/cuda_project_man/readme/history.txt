@@ -1,4 +1,43 @@
 2026.12.03 (@badrelmers)
++ The "Project file" menu items 'Backup project file now', 'Open
+  project folder', 'Project properties...' and 'Close project' are
+  GREYED OUT with no project open, like Save/Save-as (their commands
+  also print a status hint when reached via the palette/hotkeys).
+  'Close project' stays ENABLED when the "Open folder" state is
+  active — closing then closes the FOLDER (issue #6624), which is
+  its documented job; with neither a project nor a folder it is
+  greyed too. Project properties got the proper guard itself (the
+  old check only tested the panel tree, an "Open folder" state would
+  open the dialog on nothing).
++ The Favorites window keeps its POSITION across CudaText restarts,
+  like its size (and the maximized state): saved from the NORMAL
+  window state (a maximized window's live position is the OS's
+  maximize slot, not its own — the remembered last normal position is
+  saved then), restored on the next open, and CLAMPED to the current
+  monitor so an unplugged/docked-away monitor can never leave the
+  window off-screen with no part to grab.
++ Command palette: 'Project Manager\Favorites\List attached
+  files/folders...' — the filterable list of everything attached to
+  a project (the open project first, else the project favorites with
+  attachments, picked when several) without opening the Favorites
+  window. Enter opens the picked file/folder.
++ Both filter fields (the project tree's and the Favorites window's)
+  are now 'editor_combo' with a HISTORY of the searched keywords:
+  the arrow button drops down the recent searches (the API the
+  built-in Preferences dialog's filter uses — PROP_COMBO_ITEMS).
+  Most recent first, a repeated keyword moves to the top, capped at
+  12, committed when the typing settles (the Favorites one is
+  debounced so per-keystroke prefixes don't flood it). The two
+  histories are SEPARATE: the tree's lives in the plugin's options,
+  the Favorites window's in its own '_ui' store. The plugin's own
+  (x) cancel tile stays: the combo's arrow opens the dropdown only —
+  there is no native clear button in that control.
++ The tree filter's Esc is now TWO-STEP while a search is RUNNING:
+  the first Esc STOPS the search only (the findings so far stay
+  visible and browsable, the keyword stays in the field — exactly
+  what the (x) tile's click does), the second Esc then clears the
+  filter and restores the full tree. With no search running, one Esc
+  clears it as before.
 + FIXED: 'Save project' / 'Save project as...' with NO project open
   created a project without its session — the worst violation of 'a
   project is a session' (a project must never be loaded without
