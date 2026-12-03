@@ -5803,12 +5803,22 @@ class Command:
 
     @_with_backup_cause('on project save')
     def action_save_project(self):
-        """Save project in place. Falls back to Save as... if no path yet."""
-        if self.project_file_path:
-            self.action_save_project_as(self.project_file_path)
-        else:
-            self.action_save_project_as()
+        """Save project in place. Falls back to Save as... if no path yet.
 
+        No project open: does NOTHING (status bar hint). Saving is a
+        project command; with no project loaded there is no session to
+        keep in step with it ('a project is a session': a project must
+        never become loaded without loading its internal session), and
+        the old fall-through created exactly that broken state — the
+        file was written, the project became 'open', but no session of
+        it was ever created or loaded, while the external session (e.g.
+        default.cuda-session) kept owning the tabs. The user must
+        create or open a project first ('Create new empty project...',
+        'Create new project from open tabs...', 'Open project...')."""
+        if not self.project_file_path:
+            msg_status(_('No project is loaded to save. Create or open a project first'))
+            return
+        self.action_save_project_as(self.project_file_path)
     @_with_backup_cause('on project close')
     def action_close_project(self):
         """Close the current project: save session, close all tabs, load
@@ -6801,6 +6811,26 @@ class Command:
     @_with_backup_cause('on project save')
     def action_save_project_as(self, path=None):
 
+        # No project open: REFUSE. Save-As must not create a project
+        # — with no project loaded, no session of it exists and none
+        # would be created here (session_save_as below skips the embed
+        # when no session slot is active), so the file would be written
+        # and the plugin would switch to it with the project 'open' but
+        # WITHOUT its internal session loaded: the external session
+        # (e.g. default.cuda-session) would keep owning the tabs, in
+        # violation of 'a project is a session' (a project must never
+        # be loaded without loading its internal session). Creating a
+        # project is the job of the dedicated commands ('Create new
+        # empty project...', 'Create new project from open tabs...',
+        # 'Open project...'), which create/load the session properly —
+        # repeating that flow here would only duplicate them (and drift
+        # apart). The menu items are greyed out the same way (see
+        # fill_project_file_menu); this guard also covers the command
+        # palette / hotkeys / the tree context menu.
+        if not self.project_file_path:
+            msg_status(_('No project is loaded to save. Create or open a project first'))
+            return
+
         need_refresh = path is None
         if path is None:
             # the configured default projects folder wins; without it the
@@ -7209,6 +7239,15 @@ class Command:
             menu_added = self.add_context_menu_node(menu, action, item_caption)
             if item_hotkey:
                 menu_proc(menu_added, MENU_SET_HOTKEY, item_hotkey)
+            # Save / Save-as need a project to save: greyed out with
+            # none open (see action_save_project_as — running them
+            # would create a project without its session, 'a project is
+            # a session'). The command palette / hotkeys still reach
+            # the guarded methods, which print the hint themselves.
+            if (not self.project_file_path) and item_action in (
+                    "cuda_project_man.action_save_project",
+                    "cuda_project_man.action_save_project_as"):
+                menu_proc(menu_added, MENU_SET_ENABLED, command=False)
             if item_action == "collect_recent_projects":
                 for path in self.options["recent_projects"]:
                     if os.sep in path:

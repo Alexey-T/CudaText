@@ -1,3 +1,31 @@
+2026.12.03 (@badrelmers)
++ FIXED: 'Save project' / 'Save project as...' with NO project open
+  created a project without its session — the worst violation of 'a
+  project is a session' (a project must never be loaded without
+  loading its internal session; a project must never stay loaded when
+  an external session or another project's session is active). The flow
+  wrote the file, switched the plugin to it (project 'open', on_start
+  subscribed for the next start), but NO internal session existed or
+  was ever created or loaded: session_save_as's no-active-slot step
+  correctly skipped the embed, so the external session (e.g.
+  default.cuda-session) kept owning the open tabs while the panel
+  showed a project whose sessions menu holds a single disabled
+  placeholder. Both commands now refuse with a status-bar hint ('No
+  project is loaded to save. Create or open a project first') and the
+  two menu entries are GREYED OUT with no project open (the guard also
+  covers the command palette, hotkeys and the tree context menu —
+  statically registered commands cannot be greyed). Creating a
+  project stays the job of the dedicated commands ('Create new empty
+  project...', 'Create new project from open tabs...', 'Open
+  project...'), which create/load the session properly — duplicating
+  their flow inside save would only drift apart. Audited every other
+  place that sets the project open or touches the session pointer
+  (action_open_project's three session branches, _create_project_file,
+  new_project/_close_project_silent, the on_state external-switch
+  guard, the node-add/remove commands' guarded saves, config_proj /
+  backup / session_* commands' existing 'No project open' guards): no
+  other rule-breaking path exists.
+
 2026.12.02 (@badrelmers)
 + FIXED: severe data loss when the default session file was deleted
   (CudaText issue #6735): 'Close project' with NO settings/default.
