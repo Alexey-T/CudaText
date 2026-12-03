@@ -1,4 +1,26 @@
 2026.12.03 (@badrelmers)
++ NEW met1+ lazy auto-refresh of the project tree (issues #6721,
+  #6328): folders are re-scanned at the moments the user interacts
+  with the tree - on a CLICK on any folder node (a clicked FILE
+  re-scans its PARENT folder), on keyboard navigation once the
+  selection rests ~0.35 s on a folder, and on focus return for the
+  visible unfolded folders (at most 50, throttled to one round per
+  2 s). One re-scan is ONE os.scandir of ONE folder plus an
+  in-memory snapshot compare (the same scan_dir_entries rules the
+  expand uses), so an unchanged folder is not touched at all, and a
+  changed one gets only its changed rows added/removed IN PLACE -
+  the expanded state, the selection (re-selected by path), the
+  icons and the scroll never jump. No watcher threads, no polling
+  timers, no per-plugin monitors; the scans run in ONE background
+  worker thread (the filter-worker pattern - a slow network folder
+  never freezes the panel), requests pile into a deduplicated queue
+  and are never dropped. Guards: never during Ctrl/Shift
+  multi-selection and drag&drop gestures, never while the tree
+  filter or its background scan runs, never inside the Favorites
+  section, path-less nodes are skipped. New option
+  'autorefresh' (default on) in the options dialog.
+
+2026.12.03 (@badrelmers)
 + The tree filter field is a PLAIN 'combo' control now (the dialog
   API the built-in dlg_proc test plugin's test_combo uses), not
   'editor_combo': the editor combo ships a NATIVE 'x' (clear) button,

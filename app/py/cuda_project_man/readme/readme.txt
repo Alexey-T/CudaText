@@ -655,6 +655,24 @@ panel context menu (at the bottom), or CudaText's Settings menu.
   Ignore all hidden
   files/folders:          Hides files/folders with the hidden attribute.
 
+  Auto-refresh folders
+  of the tree:           Lazily re-scans a folder of the tree exactly
+                          at the moments the user interacts with it
+                          (no watcher threads, no polling): on a CLICK
+                          on any folder node (the file's PARENT folder
+                          for a clicked file), on keyboard navigation
+                          after the selection rests ~0.35 s on a
+                          folder, and on focus return for the VISIBLE
+                          unfolded folders (at most 50, at most once
+                          per 2 s - one os.scandir per folder, only
+                          the changed rows are added/removed in place,
+                          the expanded state and the selection are
+                          kept, an unchanged folder is not touched at
+                          all). Never during Ctrl/Shift multi-selection,
+                          drag&drop, or while the tree filter runs.
+                          Default: on.
+
+
   Read '.gitignore' of
   root folders:           The '.gitignore' file of every ROOT node
                           folder (level-1 nodes only - the

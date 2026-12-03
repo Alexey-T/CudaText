@@ -599,6 +599,11 @@ def dialog_config(op):
     # two mask options; default off
     check('gitignore', _("Read '.gitignore' of &root folders"), op.get('gitignore', False))
     check('no_hidden', _('Ignore all &hidden files/folders'), op.get('no_hidden', True))
+    # met1+ lazy auto-refresh (see projman_autorefresh): re-scan the
+    # folder under a click / the resting key selection / the visible
+    # unfolded folders on focus return - one scandir per interaction,
+    # no watchers; default on
+    check('autorefresh', _('&Auto-refresh folders of the tree (on click, keys, focus)'), op.get('autorefresh', True))
     # separator line (request): the recent-projects list is its own group,
     # not another tree option - it gets the visual break the other groups
     # between the sections have
@@ -775,6 +780,7 @@ def dialog_config(op):
         op['no_dirs'] = str(state.get('no_dirs', '')).strip()
         op['gitignore'] = _val_bool(state.get('gitignore'))
         op['no_hidden'] = _val_bool(state.get('no_hidden'))
+        op['autorefresh'] = _val_bool(state.get('autorefresh'))
 
         # the "Recent projects" editor keeps one project per line -
         # plain '\n' lines now (no TAB/chr(3) escaping anymore)

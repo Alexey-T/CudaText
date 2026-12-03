@@ -15,6 +15,7 @@ from .projman_glob import *
 from .store import (STATE_KEYS, migrate_options_file, store_read,
                     store_update)
 from .projman_backup import ProjectFileBackups, DEFAULT_BACKUP_COUNT, DEFAULT_BACKUP_FOLDER
+from . import projman_autorefresh as _ar
 from .projman_os_sort import os_name_key
 from .projman_trash import (send_to_trash, trash_label,
                              trash_supported, delete_permanently)
@@ -1313,6 +1314,12 @@ class Command:
         "goto_open": False,
         "sort_order": "ext",
         "always_sync": False,
+        # met1+ lazy auto-refresh of the tree (see projman_autorefresh):
+        # re-scan the folder under a click / the resting key selection /
+        # the visible unfolded folders on focus return; default on - it
+        # costs one scandir per user interaction and never rebuilds an
+        # unchanged level
+        "autorefresh": True,
         "on_start": False,
         "on_start_activate": False,
         "favorites_add_opened_projects": False,
@@ -1450,6 +1457,32 @@ class Command:
     _ta_time = 0.0
     #: gap (seconds) after the last typed char which resets the buffer
     TYPEAHEAD_TIMEOUT = 1.2
+
+    #--- met1+ lazy auto-refresh state (see projman_autorefresh) -----
+    #: the running _RescanWorker (one at a time; None = idle)
+    _ar_worker = None
+    #: folder paths queued while the worker runs (a set: one pending
+    #: copy per folder, requests are NEVER dropped)
+    _ar_pending = None
+    #: {folder path: (name, path, is_dir)[]} cached row snapshot of
+    #: every folder this module re-scanned (the diff base)
+    _ar_snapshots = None
+    #: {folder path: monotonic stamp} of the last accepted scan of the
+    #: folder (the per-folder TTL: a scan inside the window is a no-op)
+    _ar_scanned_at = None
+    #: True while the auto-refresh applies its rows to the tree:
+    #: blocks its own tree_on_unfold hook (TREE_ITEM_UNFOLD below would
+    #: refill the level the applier is filling right now)
+    _ar_applying = False
+    #: tree node handle the selection last reported (keynav requests
+    #: only fire when the selection really MOVED)
+    _ar_last_sel = None
+    #: monotonic stamp of the last focus-triggered rescan round (the
+    #: focus throttle: at most one round per AUTOREFRESH_FOCUS_MIN_SEC)
+    _ar_focus_stamp = 0.0
+    #: options snapshot handed to the running/next worker (built on the
+    #: UI thread - the worker never touches the plugin state)
+    _ar_opts = None
 
     # "the clipboard content was written by action_cut": paste then
     # MOVES the paths instead of copying. Every clipboard writer must
@@ -4143,6 +4176,12 @@ class Command:
         finally:
             tree_proc(self.tree, TREE_UNLOCK)
 
+        # a full refresh rebuilt the tree: the met1+ cached snapshots
+        # belong to the old node handles - drop them (the TTL stamps
+        # too: every level was just re-read from disk)
+        if parent is None:
+            self._autorefresh_reset()
+
         if sel_fn:
             #print('sel to:', sel_fn)
             self.enum_all_sel(sel_fn)
@@ -4283,6 +4322,343 @@ class Command:
 
         if unfold:
             tree_proc(self.tree, TREE_ITEM_UNFOLD, parent)
+
+    #------------- met1+ lazy auto-refresh (see projman_autorefresh) --
+
+    def _autorefresh_blocked(self):
+        """True when NO auto-refresh may run right now. The guards:
+
+        - the option is off;
+        - the panel/tree is not there;
+        - a drag&drop is in progress: the inner mouse-tracked drag
+          (_tree_drag_mode), the Windows OLE round-trip of our own
+          drag-out (_tree_drag_out_item / _drag_hover_kind), or an OS
+          file manager drag hovering the panel (_drag_hover_kind) -
+          the tree is mid-gesture, rows must not move under it;
+        - the tree filter is active or its background scan is running
+          (the filtered tree has its own lazy refills - a rescan would
+          fight them);
+        - the filter's live rebuild is filling levels right now
+          (_filter_rebuilding), or this module is applying its own
+          rows (_ar_applying) - the tree_on_unfold hook of the
+          programmatic unfolds below must not re-refill levels being
+          filled."""
+        if not self.options.get('autorefresh', True):
+            return True
+        if not self.tree:
+            return True
+        if self._tree_drag_mode or self._tree_drag_out_item:
+            return True
+        if self._drag_hover_kind:
+            return True
+        if self.tree_filter or self._filter_search_running():
+            return True
+        if self._filter_rebuilding or self._ar_applying:
+            return True
+        return False
+
+    def _autorefresh_folder_of_item(self, item):
+        """Folder path to re-scan for the tree node `item`: the node
+        itself when it is a folder; the node's PARENT when it is a file
+        (a file's rows live in its parent's level); '' when the node
+        must not be re-scanned (path-less nodes: the project root, the
+        'Favorites' section header - data='' would scandir('.') like
+        the same guard in action_refresh_int; Favorites-section nodes
+        - the favorites are their own view, refresh is not their verb;
+        a dead handle)."""
+        if item is None:
+            return ''
+        prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, item)
+        if not prop or not prop.get('data'):
+            return ''
+        path = str(prop['data'])
+        if self._in_favorites_section(item):
+            return ''
+        if prop.get('icon', -1) == self.ICON_DIR:
+            return path if os.path.isdir(path) else ''
+        # a file node (and a dead node: its parent level still shows
+        # the rows which must go) - the parent folder owns its rows
+        d = os.path.dirname(path)
+        return d if d and os.path.isdir(d) else ''
+
+    def _autorefresh_queue(self, path, fresh=False):
+        """Queue ONE folder for a lazy re-scan. `fresh=True` ignores
+        the per-folder TTL (the click trigger: the user explicitly
+        pointed AT the folder). The TTL (a scan inside
+        AUTOREFRESH_DIR_TTL_MS) makes the repeated triggers free: the
+        app-focus spam of alt-tabbing never re-reads a folder twice
+        inside the window."""
+        if not path:
+            return
+        if self._ar_snapshots is None:
+            self._ar_snapshots = {}
+        if self._ar_scanned_at is None:
+            self._ar_scanned_at = {}
+        now = time.monotonic()
+        if not fresh:
+            stamp = self._ar_scanned_at.get(path)
+            if stamp is not None and (now - stamp) * 1000.0 < _ar.AUTOREFRESH_DIR_TTL_MS:
+                return
+        self._ar_scanned_at[path] = now
+        if self._ar_worker is not None:
+            if self._ar_pending is None:
+                self._ar_pending = set()
+            self._ar_pending.add(path)
+            return
+        self._autorefresh_start(path)
+
+    def _autorefresh_start(self, path):
+        """Start the ONE background re-scan of `path` (a worker is
+        never started while another runs - the pending set collects
+        the requests instead; they are NEVER dropped). The options are
+        snapshotted HERE on the UI thread: the worker never touches the
+        plugin state (the CudaText API is not thread-safe)."""
+        opts = {
+            'no_hidden': bool(self.options.get('no_hidden', True)),
+            'no_files': str(self.options.get('no_files', '') or ''),
+            'no_dirs': str(self.options.get('no_dirs', '') or ''),
+            'gitignore': self._gitignore_snapshot(),
+            'sort_order': self.options.get('sort_order', 'ext'),
+            'proj_file': str(self.project_file_path or ''),
+        }
+        self._ar_opts = opts
+        w = _ar._RescanWorker(path, opts)
+        try:
+            w.start()
+        except Exception:
+            # cannot start a thread (exotic): run the scan INLINE - one
+            # local scandir beats a broken feature
+            log_error('Project Manager: cannot start the '
+                      'auto-refresh thread')
+            w.run()
+            self._autorefresh_apply(w)
+            self._autorefresh_pump()
+            return
+        self._ar_worker = w
+        timer_proc(TIMER_START, self._autorefresh_tick,
+                   _ar.AUTOREFRESH_POLL_MS)
+
+    def _autorefresh_tick(self, tag=''):
+        """Repeating UI timer which polls the running re-scan worker
+        (the _filter_progress_tick pattern). When the worker finished,
+        its rows are applied to the tree, the timer stops, and the
+        requests which piled up meanwhile are pumped."""
+        w = self._ar_worker
+        if w is None:
+            self._autorefresh_timer_stop()
+            return
+        if not w.done:
+            return
+        self._ar_worker = None
+        self._autorefresh_timer_stop()
+        self._autorefresh_apply(w)
+        self._autorefresh_pump()
+
+    def _autorefresh_timer_stop(self):
+        timer_proc(TIMER_STOP, self._autorefresh_tick, 0)
+
+    def _autorefresh_apply(self, w):
+        """Apply one finished worker's rows to the tree (UI thread).
+        The folder's node is found BY PATH (the tree may have been
+        rebuilt while the scan ran); its children rows are diffed
+        against the cached snapshot and only the changed spans are
+        deleted/inserted in place, under TREE_LOCK, with the folder's
+        own unfold state kept. An unreadable folder marks its node
+        ICON_BAD like the expand does; an unchanged level is not
+        touched at all."""
+        if not self.tree:
+            return
+        path = w.path
+        rows = w.rows
+        if self._ar_snapshots is None:
+            self._ar_snapshots = {}
+        old = self._ar_snapshots.get(path)
+        # find the folder's node by path: the fresh scan only makes
+        # sense for a node which is on screen
+        node = None
+
+        def cb(fn, h):
+            nonlocal node
+            if fn == path:
+                node = h
+                # keep walking: the same path can sit in the tree
+                # TWICE (a Favorites-section copy next to the real
+                # node, issue #6681) - the real node must win
+                return self._in_favorites_section(h)
+            return True
+
+        self.enum_all(cb)
+        if node is None:
+            # the node is gone (the user folded it away / the tree was
+            # rebuilt): drop the stale snapshot, nothing to update
+            self._ar_snapshots.pop(path, None)
+            return
+        if rows is None:
+            # the folder cannot be read: mark the node like the expand
+            # does (ICON_BAD), the next F5 / expand handles the rest
+            tree_proc(self.tree, TREE_ITEM_SET_ICON, node,
+                      image_index=self.ICON_BAD)
+            return
+        kids = [it for it in (tree_proc(self.tree,
+                                        TREE_ITEM_ENUM_EX, node) or [])
+                if it.get('data')]
+        if old is None:
+            # NO cached snapshot (the first scan of this folder, or the
+            # cache was reset): diff against the rows the LEVEL really
+            # shows now - rows an expand already placed are kept, not
+            # duplicated, and rows the expand showed but the scan does
+            # not find anymore are deleted like any change
+            old = []
+            for it in kids:
+                p = tree_proc(self.tree, TREE_ITEM_GET_PROPS, it['id'])
+                if p:
+                    old.append((p.get('text', ''), p.get('data', ''),
+                                bool(p.get('sub_items'))))
+        if _ar.rows_equal(old, rows):
+            # unchanged: refresh the snapshot stamp only - no tree call
+            # at all (no repaint, no selection churn)
+            self._ar_snapshots[path] = rows
+            return
+        # remember the selection to restore: the diff can delete its
+        # node (the file went away) - it is re-selected by PATH when it
+        # still exists
+        sel_path = ''
+        sel = self.selected
+        if sel:
+            prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, sel)
+            if prop:
+                sel_path = str(prop.get('data', '') or '')
+        old_rows = old
+        dels, ins = _ar.rows_diff(old_rows, rows)
+        self._ar_applying = True
+        tree_proc(self.tree, TREE_LOCK)
+        try:
+            # delete back-to-front: the indices of `dels` are into the
+            # OLD row list and stay valid that way
+            for idx in sorted(set(dels), reverse=True):
+                if idx < len(kids):
+                    tree_proc(self.tree, TREE_ITEM_DELETE,
+                              kids[idx]['id'])
+            # insert ASCENDING by the FINAL position: each insert lands
+            # where the row belongs in the new list (rows_diff gives
+            # positions in `rows`), the tail shifts as they come
+            for at, row in sorted(ins, key=lambda p: p[0]):
+                sname, spath, is_dir = row
+                child = tree_proc(self.tree, TREE_ITEM_ADD, node, at,
+                                  sname,
+                                  self._node_icon(spath, sname, is_dir),
+                                  data=spath)
+                if child and is_dir:
+                    tree_proc(self.tree, TREE_ITEM_ADD, child, -1,
+                              'dummy', -1)
+        finally:
+            tree_proc(self.tree, TREE_UNLOCK)
+            self._ar_applying = False
+        self._ar_snapshots[path] = rows
+        if sel_path:
+            self._filter_select_by_path(sel_path)
+
+    def _autorefresh_pump(self):
+        """A worker just finished: start the next queued folder, if any
+        (the pending set is never dropped - see _autorefresh_queue).
+        Takes the queue in a stable order (sorted by path) so repeated
+        rounds visit the folders deterministically."""
+        pending = self._ar_pending
+        if not pending:
+            return
+        # one round takes ONE folder: the timer-driven loop keeps the
+        # panel responsive between scans
+        path = sorted(pending)[0]
+        pending.discard(path)
+        self._autorefresh_start(path)
+
+    def _autorefresh_keynav_arm(self, moved_to=None):
+        """(Re)arm the one-shot keynav debounce: the folder under the
+        selection is queued only after the user stops moving it
+        (AUTOREFRESH_KEY_DEBOUNCE_MS after the last navigation key).
+        `moved_to` records where the selection is now; a request fires
+        only when it really moved (the engine can report key events
+        which keep the same node selected)."""
+        if self._autorefresh_blocked():
+            return
+        sel = self.selected
+        if sel is None or sel == self._ar_last_sel:
+            return
+        self._ar_last_sel = sel if moved_to is None else moved_to
+        timer_proc(TIMER_STOP, self._autorefresh_keynav_fire, 0)
+        timer_proc(TIMER_START_ONE, self._autorefresh_keynav_fire,
+                   _ar.AUTOREFRESH_KEY_DEBOUNCE_MS)
+
+    def _autorefresh_keynav_fire(self, tag=None):
+        """The keynav debounce passed: the selection rested - queue the
+        folder under it (a folder node itself, a file node's parent)."""
+        if self._autorefresh_blocked():
+            return
+        sel = self.selected
+        if sel is None or sel != self._ar_last_sel:
+            return
+        self._autorefresh_queue(self._autorefresh_folder_of_item(sel))
+
+    def _autorefresh_on_click(self, item):
+        """The click trigger (the agreed #6721 behavior): the clicked
+        node's folder is re-scanned FRESH (the TTL is ignored - the
+        user explicitly pointed at the node). Multi-selection clicks
+        (Ctrl/Shift held) and drag gestures never reach here - the
+        guards below keep them pure selection/move gestures."""
+        if self._autorefresh_blocked():
+            return
+        if ('c' in self._tree_press_state) or ('s' in self._tree_press_state):
+            return
+        if self._tree_suppress_click:
+            return
+        self._autorefresh_queue(self._autorefresh_folder_of_item(item),
+                                fresh=True)
+
+    def _autorefresh_on_unfold(self, item):
+        """The expand trigger: tree_on_unfold already re-reads the level
+        (action_refresh_int), so no scan is needed - only the snapshot
+        cache is dropped: the refill placed rows the module did not see,
+        and the TTL clock starts now (a click right after the expand
+        must not re-scan the same folder)."""
+        if not self.options.get('autorefresh', True) or not self.tree:
+            return
+        path = ''
+        prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, item) \
+            if item else None
+        if prop and prop.get('data'):
+            path = str(prop['data'])
+        if path and not self._in_favorites_section(item):
+            if self._ar_snapshots is not None:
+                self._ar_snapshots.pop(path, None)
+            if self._ar_scanned_at is None:
+                self._ar_scanned_at = {}
+            self._ar_scanned_at[path] = time.monotonic()
+
+    def _autorefresh_on_focus(self):
+        """The focus trigger (on_tab_change fires on app focus-in too):
+        the user came back to CudaText - queue the VISIBLE UNFOLDED
+        folders (the filled levels only, capped). Throttled to one
+        round per AUTOREFRESH_FOCUS_MIN_SEC: the alt-tab spam stays
+        free, and the per-folder TTL covers the rest."""
+        if self._autorefresh_blocked():
+            return
+        now = time.monotonic()
+        if now - self._ar_focus_stamp < _ar.AUTOREFRESH_FOCUS_MIN_SEC:
+            return
+        self._ar_focus_stamp = now
+        for path in _ar.visible_unfolded_folders(self):
+            self._autorefresh_queue(path)
+
+    def _autorefresh_reset(self):
+        """Drop every auto-refresh state (project switch, full refresh:
+        the snapshots belong to the old tree). Timers and the running
+        worker are left to die out on their own (a worker touches only
+        the disk; its result finds no node and is discarded)."""
+        self._ar_snapshots = {}
+        self._ar_scanned_at = {}
+        self._ar_pending = None
+        self._ar_last_sel = None
+        timer_proc(TIMER_STOP, self._autorefresh_keynav_fire, 0)
 
     #------------- tree filter (the field above the tree)
 
@@ -7873,6 +8249,10 @@ class Command:
         # stop the background filter scan and its progress timer: no
         # dialog/tree updates may run after this point
         self._filter_cancel_scan()
+        # stop the met1+ auto-refresh timers as well (its worker only
+        # touches the disk and can die out on its own; the timers
+        # would fire into a closing panel)
+        self._autorefresh_reset()
         if self.project_file_path:
             self.action_save_project_as(self.project_file_path)
         else:
@@ -8493,6 +8873,14 @@ class Command:
 
         if info.image != self.ICON_DIR:
             return
+
+        # met1+ auto-refresh: the level the expand is about to refill
+        # is re-read from disk right here - drop this folder's cached
+        # snapshot and start its TTL window, so a click right after an
+        # expand does not re-scan the same folder (see
+        # _autorefresh_on_unfold)
+        self._autorefresh_on_unfold(data)
+
         items = tree_proc(self.tree, TREE_ITEM_ENUM_EX, data)
         if items:
             for item in items:
@@ -8674,6 +9062,13 @@ class Command:
         item = self._tree_click_item(data)
         if item is None:
             return
+
+        # met1+ auto-refresh (see projman_autorefresh): the folder under
+        # the CLICK is re-scanned - the agreed #6721 behavior. Runs after
+        # the drag/multi-select guards above, so a Ctrl/Shift click and a
+        # drag-release click never refresh anything; 'fresh' bypasses
+        # the TTL because the user explicitly pointed at this node
+        self._autorefresh_on_click(item)
 
         # set folder in project as current folder for Open/Save-as dialogs
         node = self.selected
@@ -9042,6 +9437,18 @@ class Command:
         # with the typed text (Explorer-like)
         if not reg_key and self._typeahead_key(id_ctl):
             return False  # block key
+
+        # met1+ auto-refresh: a NAVIGATION key (Up/Down/PgUp/PgDn/Home/
+        # End) arms the debounce - the folder under the RESTING selection
+        # is re-scanned once the user stops moving it (the selection
+        # must really move: a key which kept the same node is not a
+        # navigation). Must run BEFORE LCL moves the selection would be
+        # too late - it runs here only to arm; _autorefresh_keynav_fire
+        # reads the selection when the debounce has passed.
+        if not reg_key and id_ctl in _ar.NAVIG_KEYS:
+            # the key is handled by the tree itself - arm the debounce,
+            # do not block the key
+            self._autorefresh_keynav_arm()
 
         # the two open styles of issue #6441: Space opens like a click
         # and the focus STAYS on the file-list (keyboard browsing
@@ -10054,6 +10461,14 @@ class Command:
         return any(path_equals(n, str(path)) for n in self.project['nodes'])
 
     def on_tab_change(self, ed_self):
+
+        # met1+ auto-refresh: the focus trigger. on_tab_change fires
+        # when the user comes back to CudaText too (app focus-in re-
+        # reports the current tab), which is exactly when the tree is
+        # stalest (files were changed in the terminal / the file
+        # manager / another tool). Re-scans the VISIBLE UNFOLDED
+        # folders, throttled (see _autorefresh_on_focus).
+        self._autorefresh_on_focus()
 
         if self.options.get('always_sync', False):
             if self.tree:
