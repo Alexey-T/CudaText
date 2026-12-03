@@ -18,9 +18,8 @@ from .projman_backup import ProjectFileBackups, DEFAULT_BACKUP_COUNT, DEFAULT_BA
 from .projman_os_sort import os_name_key
 from .projman_trash import (send_to_trash, trash_label,
                              trash_supported, delete_permanently)
-from .utils import (MIN_PLAUSIBLE_CELL, app_font_scale,
-                    editor_default_metrics, font_row_h,
-                    font_size_to_cell, log_error, option_font_size)
+from .utils import (editor_default_metrics, font_row_h,
+                    log_error, option_font_size)
 
 from cudatext import *
 from cudatext_keys import *
@@ -230,9 +229,16 @@ sort_order = 'ext'
 FILTER_PROGRESS_MS = 150
 
 #: how many search keywords the filter field's history keeps (the
-#: dropdown of its 'editor_combo'): enough to be useful, small enough
-#: that the dropdown never needs scrolling
-FILTER_HISTORY_MAX = 12
+#: dropdown of its 'combo'): 30 - roomy (the request), and the combo's
+#: DropDownCount is 20 so the list scrolls only past that, fine
+FILTER_HISTORY_MAX = 30
+
+#: debounce (ms) of the applied tree-filter keyword's commit into the
+#: history: the typing must pause this long for the keyword to count
+#: as settled (committing per keystroke would fill the history with
+#: every prefix of what the user typed). The same value the Favorites
+#: window's filter uses - one rule for both fields
+FILTER_HISTORY_DELAY_MS = 3000
 
 
 def _secs_str(secs):
@@ -1332,16 +1338,15 @@ class Command:
         # font. See utils.option_font_size.
         "ui_font_size": "",
         "edit_font_size": "",
-        # the search-keyword HISTORY of the PROJECT TREE's filter
-        # field (the dropdown of its 'editor_combo', most recent
-        # first, see _filter_history_add). The Favorites window's
-        # filter keeps its OWN separate history in its store - the
-        # two must not mix. Internal (not in the options dialog).
-        "filter_history": [],
     }
     # Default options used as the base when loading from disk: any key
     # missing from the loaded file is filled in from here, so settings
-    # stay fresh after adding/removing options in code.
+    # stay fresh after adding/removing options in code. The
+    # search-keyword HISTORY of the PROJECT TREE's filter is NOT here:
+    # it is STATE, not a setting - it lives in the store file
+    # cuda_project_man_store.json (STATE_KEYS, see store.py), like
+    # recent_projects/opened_folder, and the Favorites window's filter
+    # keeps its OWN separate history in its own store.
 
     tree = None
     tree_index = None
@@ -1362,8 +1367,10 @@ class Command:
     #--- tree filter (the field above the tree) and type-ahead state
     #: current filter text ('' = no filtering)
     tree_filter = ''
-    #: Editor object of the filter field ('editor_edit' control, set
-    #: in init_form_main); None before the panel is built
+    #: obsolete - was the Editor object of the 'editor_edit' filter
+    #: field; the field is a plain 'combo' now, its text lives in the
+    #: dialog 'val' prop (kept None; class attr for old pickled
+    #: nothing - safe placeholder)
     filter_ed = None
     #: index of the filter field's control (set in init_form_main;
     #: -1 before the panel is built, so key handling before that
@@ -1394,6 +1401,12 @@ class Command:
     #: change (issue #6730: an unchanged caption must not cost an LCL
     #: relayout + repaint round-trip)
     _filter_label_last_cap = None
+    #: the pixel height the filter status label was CREATED with
+    #: ('lbl_fstat', grown by 'edit_font_size'): the height restored
+    #: when the label gets a caption again - it is collapsed to 0
+    #: while there is none (no filtering), so the tree under it moves
+    #: up and no empty bar stays under the filter field
+    _filter_stat_h = 17
     #: seconds the last finished/cancelled search took (restored with
     #: the count when the filter text is edited back to the same value)
     _filter_rows_secs = None
@@ -1595,6 +1608,11 @@ class Command:
                 self.options[key] = migrated[key]
         self.options.setdefault('recent_projects', [])
         self.options.setdefault('opened_folder', '')
+        # the tree filter's search-keyword history: a plain string
+        # list; junk entries are dropped entry-wise
+        self.options['filter_history'] = [
+            k for k in self.options.get('filter_history', [])
+            if isinstance(k, str) and k.strip()][:FILTER_HISTORY_MAX]
 
         # the Favorites window reports its attachment changes (attach
         # / detach / delete / rename / move) back here, so the tree's
@@ -1843,15 +1861,16 @@ class Command:
             'act': True,
             'on_change': self.panel_filter_cancel_click,
         })
-        # 'editor_combo' (TATComboEdit), not 'editor_edit': the combo
-        # keeps the one-line edit's behavior (typing fires on_change)
-        # and adds the HISTORY ARROW - the dropdown of the recent
-        # search keywords (PROP_COMBO_ITEMS), the API the built-in
-        # Preferences dialog's filter uses. The list is refreshed on
-        # every applied search (see _filter_history_add); the plugin's
-        # own (x) cancel tile stays: the combo's arrow button opens
-        # the dropdown only, there is no native clear button
-        n = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='editor_combo')
+        # 'combo' (TComboBox, csDropDown - the API the dialog-API test
+        # plugin's test_combo uses), NOT 'editor_combo' (TATComboEdit):
+        # the editor combo's own native 'x' clear button would DOUBLE
+        # the panel's own (x) cancel tile right next to it, while the
+        # plain combo shows only the dropdown arrow and its 'items'
+        # list carries the same HISTORY of the recent search keywords
+        # (TAB-separated here; PROP_COMBO_ITEMS of the editor combo
+        # used '\n'). The text is readable/writable with the dialog
+        # 'val' prop, and typing fires on_change like the edit did
+        n = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='combo')
         # stored for _filter_edit_focused(): the form's 'focused' prop
         # is a control index, like this n
         self.filter_ctl_index = n
@@ -1874,31 +1893,21 @@ class Command:
             'hint': _('Show only the files/folders whose name matches.\rThe arrow button drops down the recent searches;\rEsc stops the running search, second Esc clears it'),
             'on_change': self.panel_filter_on_change,
         })
-        # Editor object of the filter field: its text cannot be read
-        # with the dialog 'val' prop (editor controls are outside it)
+        # the HISTORY of the searched keywords (the combo's 'items'
+        # dropdown list, TAB-separated): offered at once, updated on
+        # every applied search. Kept in the plugin's store file - the
+        # Favorites window's filter has its OWN separate history in
+        # its own store
         try:
-            self.filter_ed = Editor(
-                dlg_proc(self.h_dlg, DLG_CTL_HANDLE, index=n) or 0)
-        # intentional silence: the control was not created (an old
-        # CudaText build) - the filter field is optional
+            dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='f_filter',
+                     prop={'items': '\t'.join(
+                         self.options.get('filter_history', []))})
         except Exception:
-            self.filter_ed = None
-        # the HISTORY of the searched keywords (the combo's dropdown
-        # list): offered at once, updated on every applied search.
-        # Kept in the plugin's own options - the Favorites window's
-        # filter has its OWN separate history in its store
-        if self.filter_ed:
-            try:
-                self.filter_ed.set_prop(PROP_COMBO_ITEMS,
-                                         '\n'.join(self.options.get(
-                                             'filter_history', [])))
-            except Exception:
-                log_error('Project Manager: cannot fill the filter '
-                          'history dropdown')
-        # 'edit_font_size' override: the engine default of dialog
-        # editor controls is the EDITOR font (EditorOps.OpFontSize) -
-        # oversized in the small one-line box for people who edit at
-        # 15-16 px, which is exactly the case the option solves
+            log_error('Project Manager: cannot fill the filter '
+                      'history dropdown')
+        # 'edit_font_size' override: a plain LCL combo renders at the
+        # UI font - the same oversized-in-the-small-box problem the
+        # option solves for the editor combos
         if edit_fs:
             dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='f_filter',
                      prop={'font_size': edit_fs})
@@ -1949,7 +1958,17 @@ class Command:
                                        app_proc(
                                            PROC_GET_SYSTEM_PPI,
                                            '') or 96)
+        # remember the real height (grown by the font override above):
+        # the collapsed state (no caption) restores to exactly it
+        self._filter_stat_h = lbl_prop['h']
         dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, index=n, prop=lbl_prop)
+        # start COLLAPSED (no filter is active at panel build): hidden,
+        # zero height - the tree moves up against the filter field, no
+        # empty bar under it; a caption expands the line again
+        # (_filter_label). Anchors keep their paddings, so the small
+        # gaps remain, but no 17-px dead row
+        dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='lbl_fstat',
+                 prop={'vis': False, 'h': 0})
 
         n = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='treeview')
         self.tree_index = n
@@ -4269,12 +4288,13 @@ class Command:
 
     def _filter_text(self):
         """Current text of the tree filter field, '' on any error. The
-        field is an 'editor_edit' control: its text lives in the Editor
-        object, the dialog 'val' prop does not serve editor controls."""
+        field is a plain 'combo' control: its text is the dialog 'val'
+        prop (csDropDown keeps it an editable text field)."""
         try:
-            return self.filter_ed.get_text_all() if self.filter_ed else ''
-        # intentional silence: documented '' contract - the editor
-        # object is dead only while the dialog is closing
+            return str(dlg_proc(self.h_dlg, DLG_CTL_PROP_GET,
+                                name='f_filter').get('val', ''))
+        # intentional silence: documented '' contract - the dialog is
+        # gone only while it is closing
         except Exception:
             return ''
 
@@ -4282,8 +4302,8 @@ class Command:
         """Programmatically replace the tree filter field's text (used
         to clear it); never raises."""
         try:
-            if self.filter_ed:
-                self.filter_ed.set_text_all(text)
+            dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='f_filter',
+                     prop={'val': text})
         # intentional silence: documented never-raises contract (used
         # while the dialog closes)
         except Exception:
@@ -4391,16 +4411,15 @@ class Command:
                       'the filter cancel button')
 
     def _filter_history_add(self, text):
-        """A keyword was APPLIED to the tree filter (a search started):
-        put it into the search-keyword history - the dropdown list of
-        the 'editor_combo' filter field (PROP_COMBO_ITEMS), offered
+        """Put a keyword into the search-keyword history - the dropdown
+        list of the 'combo' filter field (its 'items' prop), offered
         since the panel was built and refreshed here. Most recent
         first, duplicates only re-order (a repeated keyword moves to
-        the top), capped at 12 entries (the old ones drop off). The
-        history lives in the plugin's own options (the Favorites
-        window's filter keeps its OWN separate history in its store);
-        it is written to disk with the options on exit, and re-fed to
-        the combo on the next panel build."""
+        the top), capped at FILTER_HISTORY_MAX entries (the old ones
+        drop off). The history lives in the plugin's store file (the
+        Favorites window's filter keeps its OWN separate history in
+        its own store); it is saved with the store's state and re-fed
+        to the combo on the next panel build."""
         text = text.strip()
         if not text:
             return
@@ -4410,14 +4429,42 @@ class Command:
         items.insert(0, text)
         del items[FILTER_HISTORY_MAX:]
         self.options['filter_history'] = items
-        if self.filter_ed:
-            try:
-                self.filter_ed.set_prop(PROP_COMBO_ITEMS,
-                                         '\n'.join(items))
-            # intentional silence: a dead editor object (the panel is
-            # being destroyed) - the history itself is already updated
-            except Exception:
-                pass
+        # the store is the truth: write at once (atomic), so a crash
+        # cannot lose the just-searched keyword. _save_state writes it
+        # together with the other state keys on the normal paths
+        try:
+            store_update(filter_history=items)
+        except Exception:
+            log_error('Project Manager: cannot save '
+                      'the filter history to the store')
+        try:
+            dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='f_filter',
+                     prop={'items': '\t'.join(items)})
+        # intentional silence: the dialog is closing (or the control
+        # was not created) - the history itself is already updated
+        except Exception:
+            pass
+
+    def _filter_history_commit(self, tag=None):
+        """The debounce delay passed: the applied keyword is final -
+        commit it into the history. Reads the CURRENT tree_filter
+        (the keyword the search actually runs with), not the text
+        the timer was armed for: the timer may coexist with further
+        edits, the applied one wins."""
+        self._filter_history_add(self.tree_filter)
+
+    def _filter_history_schedule(self):
+        """The tree filter was APPLIED (a search started): arm the
+        DEBOUNCE timer of the history commit. Committing per keystroke
+        would fill the history with every prefix of what the user
+        typed; the keyword counts as settled only after the typing
+        pauses FILTER_HISTORY_DELAY_MS. Re-arming on every apply
+        resets the pause, and a CLEARED filter cancels the pending
+        commit - clearing the box is not a search (see
+        apply_tree_filter(''))."""
+        timer_proc(TIMER_STOP, self._filter_history_commit, 0)
+        timer_proc(TIMER_START_ONE, self._filter_history_commit,
+                   FILTER_HISTORY_DELAY_MS)
 
     def apply_tree_filter(self, text):
         """Show only the matching nodes in the tree: starts the
@@ -4450,11 +4497,16 @@ class Command:
         self.tree_filter = text
         if text:
             # the applied keyword goes into the HISTORY (the combo's
-            # dropdown): a REPEATED keyword is not re-listed, only
-            # moved to the top (the most-recent-first list is capped)
-            self._filter_history_add(text)
+            # dropdown) - after the DEBOUNCE pause (the commit reads
+            # the tree_filter, the keyword the search really runs with;
+            # a cleared filter below cancels the pending commit)
+            self._filter_history_schedule()
             self._filter_start(text)
         else:
+            # the box was CLEARED: not a search - any pending history
+            # commit of the previous keyword is dropped (a keyword the
+            # user immediately erased must not be remembered)
+            timer_proc(TIMER_STOP, self._filter_history_commit, 0)
             self._filter_cancel_scan()
             self._filter_label_clear()
             # the (x) button hides with the scan stopped and (normally)
@@ -5129,8 +5181,13 @@ class Command:
         self._filter_label('')
 
     def _filter_label(self, cap):
-        """Set the caption of the status line under the filter field
-        (empty = no filtering: no text is shown, as promised).
+        """Set the caption of the status line under the filter field.
+        Empty caption = no filtering: the line is not merely emptied -
+        it is HIDDEN and collapsed to zero height, so the tree below
+        moves up against the filter field and no empty bar stays under
+        it (the old behavior: the bar appears only while a search is
+        active). A non-empty caption restores the recorded height
+        (_filter_stat_h) and shows the line again.
 
         Issue #6730: skip the dlg_proc call when the caption did not
         change. Setting the caption - even to the SAME text - costs an
@@ -5145,8 +5202,22 @@ class Command:
             return
         self._filter_label_last_cap = cap
         try:
-            dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='lbl_fstat',
-                     prop={'cap': cap})
+            if cap:
+                # restore the height FIRST, then show+caption: the
+                # anchor relayout of the showing control sizes right
+                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='lbl_fstat',
+                         prop={'h': self._filter_stat_h, 'vis': True,
+                               'cap': cap})
+            else:
+                # hide AND collapse to zero height: a merely-hidden
+                # control keeps its bounds, and the tree is ANCHORED to
+                # the label's bottom edge - the empty 17 px row would
+                # stay between the filter and the tree (that is the
+                # 'always visible bar' this replaces). The anchors'
+                # sp_t/sp_b paddings remain - the small gaps the panel
+                # always had - but no dead row
+                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='lbl_fstat',
+                         prop={'cap': '', 'vis': False, 'h': 0})
         except Exception:
             # the caption state is unknown after a failure: allow the
             # next call to retry the dlg_proc set
@@ -5436,21 +5507,14 @@ class Command:
                 # FONT (see utils.editor_default_metrics): grow the row
                 # to the real metrics too (runtime px, like the panel)
                 cell_h, _pitch = editor_default_metrics()
-                if not cell_h:
-                    # no measurable main editor (the panel is BUILT
-                    # before the session's editors exist): the filter
-                    # field itself is an editor control the engine
-                    # just created with the user's editor font - its
-                    # reported SIZE drives the same growth
-                    cell_h = self._filter_editor_cell()
                 if cell_h:
                     h = max(h, cell_h + 8)
             prop = {'h': h}
             if edit_fs:
                 prop['font_size'] = edit_fs
             else:
-                # cleared: back to the engine default = the current
-                # editor's font; unreadable -> only the height resets
+                # cleared: back to the default = the current editor's
+                # font; unreadable -> only the height resets
                 try:
                     prop['font_size'] = int(ed.get_prop(PROP_FONT)[1])
                 except Exception:
@@ -5462,26 +5526,38 @@ class Command:
             # the status line under the field is in the EDIT font
             # domain too (not 'ui_font_size'): it shows at the font
             # the FIELD renders - the override when set, else the
-            # field's own engine default, read from the control
-            # itself (a label gets no editor font from the engine,
-            # and the empty startup editor may be unreadable)
+            # main editor's font (a plain LCL combo has no readable
+            # per-control font API, and the empty startup editor may
+            # be unreadable)
             lbl_fs = edit_fs
             if not lbl_fs:
                 try:
-                    lbl_fs = int(self.filter_ed.get_prop(PROP_FONT)[1])
+                    lbl_fs = int(ed.get_prop(PROP_FONT)[1])
                 except Exception:
-                    # intentional silence: no readable field font -
+                    # intentional silence: no readable editor font -
                     # the label keeps its current font and height
                     lbl_fs = None
             if lbl_fs:
-                # 17 = the label's base height (its creation h)
-                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
-                         name='lbl_fstat',
-                         prop={'font_size': lbl_fs,
-                               'h': font_row_h(
-                                   17, lbl_fs,
+                # 17 = the label's base height (its creation h);
+                # remember the grown height for the next caption
+                # (_filter_label restores it when the collapsed line
+                # expands again), and apply it NOW only when the line
+                # is expanded (a caption exists) - collapsed-with-no-
+                # caption is the state _filter_label clears to, the
+                # h=0 of the collapsed line must survive this pass
+                lbl_h = font_row_h(17, lbl_fs,
                                    app_proc(PROC_GET_SYSTEM_PPI,
-                                            '') or 96)})
+                                            '') or 96)
+                self._filter_stat_h = lbl_h
+                if self._filter_label_last_cap:
+                    dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
+                             name='lbl_fstat',
+                             prop={'font_size': lbl_fs, 'h': lbl_h})
+                else:
+                    # collapsed stays collapsed at the new font size
+                    dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
+                             name='lbl_fstat',
+                             prop={'font_size': lbl_fs})
             # the x tile keeps the field's height via its anchors;
             # its cached WIDTH is the same value (a square tile)
             self._filter_cancel_w = h
@@ -5496,46 +5572,6 @@ class Command:
         except Exception:
             log_error('Project Manager: cannot apply '
                       'the panel font options')
-
-    def _filter_editor_cell(self):
-        """Estimated char cell (runtime px) of the filter field's OWN
-        font - the source for the panel BUILD, which runs before
-        CudaText loads the session (no current editor yet, nothing
-        for utils.editor_default_metrics to measure): the engine
-        creates the field with the user's editor font (raw points, a
-        plain property readable at any time) and renders it scaled by
-        the app's GLOBAL font scale (dialog controls have no
-        per-editor zoom). When the font property is unreadable on
-        the control, the field's own pixel cell (PROP_CELL_SIZE) is
-        the fallback. None when nothing about the field's font can
-        be read - a pixel cell below utils.MIN_PLAUSIBLE_CELL
-        (garbage from a not-yet-rendered control) counts as
-        unreadable."""
-        if self.filter_ed is None:
-            return None
-        try:
-            fs = int(self.filter_ed.get_prop(PROP_FONT)[1])
-        except Exception:
-            # intentional silence, with a fallback: PROP_FONT
-            # unreadable on the control - its own PIXEL cell (the
-            # rendered size of its font) is the next best source
-            try:
-                cell = self.filter_ed.get_prop(PROP_CELL_SIZE)
-                # a garbage cell from a not-yet-rendered control
-                # (see MIN_PLAUSIBLE_CELL) is no source at all
-                if cell and int(cell[1]) >= MIN_PLAUSIBLE_CELL:
-                    return int(cell[1])
-            except Exception:
-                # intentional silence: no readable cell either
-                pass
-            return None
-        try:
-            scale = app_font_scale()
-            ppi = int(app_proc(PROC_GET_SYSTEM_PPI, '')) or 96
-            return font_size_to_cell(fs * scale / 100.0, ppi)
-        except Exception:
-            # intentional silence: no readable scale/DPI - 100%, 96
-            return font_size_to_cell(fs, 96)
 
     def _filter_edit_focused(self):
         """True while the user types in the panel's filter field (those
@@ -7573,16 +7609,18 @@ class Command:
         write_json_file(self.options_filename, d)
 
     def _save_state(self):
-        """Persist the state keys (recent_projects, opened_folder) to
-        the store file - they are not in the options file anymore. Like
-        the old options save, paths are stored macro-collapsed, so a
-        folder inside the app dir keeps working after the app dir
-        moves."""
+        """Persist the state keys (recent_projects, opened_folder, and
+        the tree filter's search-keyword history) to the store file -
+        they are not in the options file anymore. Like the old options
+        save, paths are stored macro-collapsed, so a folder inside the
+        app dir keeps working after the app dir moves."""
         store_update(
             recent_projects=[collapse_macros('', fn)
                              for fn in self.options.get('recent_projects', [])],
             opened_folder=(collapse_macros('', self.options['opened_folder'])
                            if self.options.get('opened_folder') else ''),
+            filter_history=[str(k) for k in
+                            self.options.get('filter_history', [])],
         )
 
     def menu_recents(self):
@@ -8421,6 +8459,14 @@ class Command:
         """ Jump to active editor file, if it's in project """
         if not self.tree:
             msg_status(_('No project open'))
+            return
+
+        # 'always sync' fires on EVERY tab switch; with neither a
+        # project nor an "Open folder" folder loaded there is nothing
+        # to sync to (the tree is just the empty untitled panel) - the
+        # 'Not found in project' line would only spam the status bar
+        # on every switch of the editor tabs. Silently skip instead.
+        if not self.project_file_path and not self.options.get('opened_folder'):
             return
 
         fn = ed.get_prop(PROP_FN, '*')

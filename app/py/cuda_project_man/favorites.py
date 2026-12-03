@@ -317,17 +317,18 @@ FORM_MIN_H = 410
 OPEN_DELAY_MS = 400
 
 #: how many search keywords the filter field's history keeps (the
-#: dropdown of its 'editor_combo'): the same size the Project tree
+#: dropdown of its 'editor_combo'): the same 30 the Project tree
 #: filter's history uses - the two histories are SEPARATE (this one
 #: lives in the window's '_ui' store, that one in the plugin's
-#: options), but there is no reason for different sizes
-FILTER_HISTORY_MAX = 12
+#: store file), but there is no reason for different sizes
+FILTER_HISTORY_MAX = 30
 
 #: debounce (ms) of the filter keyword's commit into the history: the
 #: typing must pause this long for the keyword to count as settled
 #: (committing per keystroke would fill the history with every
-#: prefix of what the user typed)
-FILTER_HISTORY_DELAY_MS = 800
+#: prefix of what the user typed). The same value as the Project
+#: tree filter's commit - one rule for both fields
+FILTER_HISTORY_DELAY_MS = 3000
 
 def _unscale_px(v, scale, default):
     """Unscaled layout value of a DPI-scaled pixel size.

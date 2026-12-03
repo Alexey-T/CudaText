@@ -1,4 +1,40 @@
 2026.12.03 (@badrelmers)
++ The tree filter field is a PLAIN 'combo' control now (the dialog
+  API the built-in dlg_proc test plugin's test_combo uses), not
+  'editor_combo': the editor combo ships a NATIVE 'x' (clear) button,
+  which doubled the panel's own (x) cancel tile next to the field;
+  the plain combo has only the history dropdown arrow - the (x) tile
+  is the single clear button again. The history dropdown works the
+  same (the combo's 'items' list), the text is read/written through
+  the dialog 'val' prop, and the texthint/hint/Esc handling are
+  unchanged. The Favorites window's filter KEEPS its 'editor_combo'
+  (its native 'x' is fine there - the window has no cancel tile).
++ FIXED: the filter STATUS LINE under the tree's filter field stayed
+  as a permanent empty bar - the label control always reserved its
+  17 px row even with no caption. Restored the old behavior: the
+  line is COLLAPSED (hidden, zero height - the tree moves up against
+  the filter field) whenever there is no caption, and expands again
+  when a search runs or finishes with matches; the collapsed state
+  survives the font-options re-apply pass.
++ The search-keyword histories of both filter fields are capped at 30
+  entries now (was 12).
++ The tree filter's history commit is DEBOUNCED now, like the
+  Favorites one - 3 s after the last applied change (one rule for
+  both fields; was immediate for the tree, 800 ms for Favorites).
+  Clearing the box cancels the pending commit (an immediately erased
+  keyword is not remembered).
++ The tree filter's 'filter_history' lives in the STORE file
+  cuda_project_man_store.json now (STATE_KEYS, written at every
+  commit and with the state on exit) - the options file
+  cuda_project_man.json keeps only settings, like recent_projects
+  and opened_folder. No migration of the old place is kept (the code
+  never shipped).
++ FIXED: with 'always sync current file in project tree' on and
+  NEITHER a project nor an "Open folder" folder loaded, every editor
+  tab switch printed 'Not found in project: ...' to the status bar -
+  there was nothing to sync to at all. The sync is skipped silently
+  in that state now; with a project or folder loaded it works as
+  before.
 + The "Project file" menu items 'Backup project file now', 'Open
   project folder', 'Project properties...' and 'Close project' are
   GREYED OUT with no project open, like Save/Save-as (their commands
