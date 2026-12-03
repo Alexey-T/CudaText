@@ -143,6 +143,48 @@ AUTO_IMPORT_TAG = ' auto-imported'
 # section (tests assert the file exists and that the readme mentions it).
 DOC_FILE_V2 = 'upgrade_v2.txt'
 
+def _ensure_default_session_file():
+    """Make sure settings/DEF_SES exists on disk, creating an EMPTY
+    session file when it does not (issue #6735).
+
+    The plugin's 'Close project' switches the app session to DEF_SES and
+    loads its file; CudaText's load exits BEFORE closing any tab when the
+    target file is missing, so without this helper a deleted default
+    session forced the close into the close_all_tabs fallback, whose
+    `if ed_handles()` cancel-check can never see an empty editor
+    (cmd_FileCloseAll always leaves one fresh empty Untitled tab) - every
+    close read as cancelled, the app session was re-pointed at the just
+    closed project, and the ~40 s session autosave then wrote the
+    current state into that unloaded project file. Recreating the file
+    here keeps the normal load path (which closes the tabs itself,
+    promptless, under APPSTATE_SESSION_LOAD_BEGIN_PRE) alive.
+
+    The empty file carries the group-view defaults the core itself would
+    write (DoOps_SaveHistory_GroupView: 'groups' and 'grp' sub-keys, with
+    the core's own default values) - the same shape a brand-new
+    default.cuda-session gets from CudaText's own session save, so the
+    load restores the single default tab group instead of keeping
+    whatever group layout the closed project left on screen.
+
+    Best effort: an unwritable settings dir (read-only install, locked
+    file) is reported to the console/statusbar and the caller keeps
+    working (the fallback branch of 'Close project' still handles a
+    missing file). Returns True when the file exists afterwards."""
+    fn = os.path.join(app_path(APP_DIR_SETTINGS), DEF_SES)
+    if os.path.isfile(fn):
+        return True
+    try:
+        _write_text_file_atomic(fn, '{\n  "groups": 0,\n  "grp": {\n    "panel": "5000,5000",\n    "pages": "5000,5000;"\n  }\n}\n')
+    except OSError as ex:
+        # not log_error(): no exception is being handled here, the plain
+        # OSError message is the whole story
+        print(_('Project Manager: cannot create the default session file'
+                ' %s: %s') % (fn, ex))
+        msg_status(_('Cannot create the default session file'))
+        return False
+    msg_status(_('Created empty default session: ') + DEF_SES)
+    return True
+
 global_project_info = {}
 sort_order = 'ext'
 
@@ -5837,20 +5879,41 @@ class Command:
         # then re-points the app session back to the project's slot, so
         # the ~40 s session autosave cannot write the still-open project
         # tabs into default.cuda-session.
+        # The default session FILE is recreated empty when the user
+        # deleted it (issue #6735): without it the load would exit
+        # before closing any tab and fall into the close_all_tabs
+        # fallback below, whose `if ed_handles()` cancel-check can never
+        # see an empty editor (cmd_FileCloseAll always leaves one fresh
+        # empty Untitled tab), so every close read as cancelled and the
+        # app session was re-pointed at the just-closed project -- letting
+        # the autosave write the state into that unloaded project file.
+        # The user must never be left in a no-session state either: with
+        # the file back, the app session is a real session again.
         self._set_session(DEF_SES)
         default_sess_path = os.path.join(app_path(APP_DIR_SETTINGS), DEF_SES)
         aborted = False
-        if os.path.isfile(default_sess_path):
+        if _ensure_default_session_file():
             if saved:
                 self._clear_modified_all_tabs()
             ok = self._load_session_repairing_abort(default_sess_path,
                 old_ptr, _('Project close cancelled; tabs kept'))
-            aborted = (not ok) and bool(ed_handles())
+            # _real_tabs_left(), not ed_handles(): a completed close
+            # (or a failed parse of the session file) leaves ONE fresh
+            # empty Untitled tab behind, which must not read as
+            # 'cancelled' (issue #6735)
+            aborted = (not ok) and self._real_tabs_left()
         else:
-            # No default session file: PROC_LOAD_SESSION exits BEFORE
-            # closing any tab (the file must exist), so close here.
+            # The empty file could not be created (unwritable settings
+            # dir): the old close_all_tabs fallback, kept as the last
+            # resort -- PROC_LOAD_SESSION exits BEFORE closing any tab
+            # when the target file is missing, so close here.
             self.close_all_tabs(silent=saved)
-            if ed_handles():
+            # _real_tabs_left(), not ed_handles(): after a completed
+            # close_all_tabs only the fresh empty Untitled tab remains,
+            # which must not read as 'cancelled' (issue #6735); a
+            # cancelled 'save changes?' confirm keeps REAL tabs open
+            # and still reads as cancelled below
+            if self._real_tabs_left():
                 # The close was cancelled in its own confirm: same repair
                 # as a load abort -- the still-open tabs belong to old_ptr,
                 # and the autosave must not write them into DEF_SES.
@@ -9120,7 +9183,13 @@ class Command:
             ok = self._load_session_repairing_abort(ptr,
                 str(fn) + '|/sessions/' + name,
                 _('Session delete cancelled; session kept'))
-            if not ok and ed_handles():
+            # _real_tabs_left(), not ed_handles(): a completed close
+            # (or a failed parse of the replacement's session data)
+            # leaves only the fresh empty Untitled tab behind, which
+            # must not stop the deletion (issue #6735); only REAL
+            # still-open tabs -- a cancelled 'save changes?' confirm or
+            # a cancelled load -- keep the doomed session alive
+            if not ok and self._real_tabs_left():
                 return
 
         # 1. delete the session from the .cuda-proj file
@@ -9553,6 +9622,54 @@ class Command:
                 return fn_proj + '|/sessions/' + cur
         return app_path(APP_FILE_SESSION)
 
+    @staticmethod
+    def _real_tabs_left():
+        """True when the editor holds at least one REAL tab: one with a
+        file name, or unsaved changes, or text (also in the secondary
+        editor of a split tab -- ed_handles() enumerates only the
+        primary one, but a split tab's second half carries its own
+        buffer, exactly like _clear_modified_all_editors walks it).
+
+        A plain `bool(ed_handles())` cannot answer this: closing ALL
+        tabs in CudaText always leaves exactly ONE fresh empty Untitled
+        tab behind (cmd_FileCloseAll / DoCloseAllTabs keep one frame so
+        the editor is never frameless), so ed_handles() is non-empty
+        even on a fully-closed editor. Every post-close/abort check
+        that used its truthiness therefore misread a completed close as
+        a cancelled one (issue #6735: 'Close project' reported
+        'cancelled; tabs kept' and re-pointed the app session at the
+        just-closed project, whose file the autosave then clobbered;
+        _load_session_repairing_abort diagnosed a failed parse (tabs
+        closed, nothing restored) as an abort and re-pointed too;
+        session_delete of the active session silently kept a session
+        whose tabs were already closed).
+
+        The fresh leftover Untitled tab is indistinguishable from a
+        REAL untitled scratch tab by handle count -- only by content:
+        a real tab has a filename, a modified flag, or some text.
+        (An untitled UNMODIFIED tab with text cannot exist: touching an
+        untitled buffer sets the modified flag, so an unmodified
+        untitled tab's buffer is empty and get_text_all() is cheap.)"""
+        for h in ed_handles():
+            e = Editor(h)
+            if e.get_filename():
+                return True
+            if e.get_prop(PROP_MODIFIED):
+                return True
+            if e.get_text_all():
+                return True
+            # secondary editor of a split tab: own buffer, own flag
+            h2 = e.get_prop(PROP_HANDLE_SECONDARY)
+            if h2:
+                e2 = Editor(h2)
+                if e2.get_filename():
+                    return True
+                if e2.get_prop(PROP_MODIFIED):
+                    return True
+                if e2.get_text_all():
+                    return True
+        return False
+
     def _load_session_repairing_abort(self, ptr_new, ptr_old, cancelled_msg):
         """app_proc(PROC_LOAD_SESSION, ptr_new) with repair of the aborted
         state. Returns the load's bool result.
@@ -9579,7 +9696,7 @@ class Command:
         ok = bool(app_proc(PROC_LOAD_SESSION, ptr_new))
         if ok:
             return True
-        if ed_handles():
+        if self._real_tabs_left():
             # abort: the confirm was cancelled before any close
             if ptr_old and ptr_old != ptr_new:
                 self._set_session(ptr_old)
@@ -9590,7 +9707,12 @@ class Command:
                 msg_status(cancelled_msg)
                 print(_('Project Manager: session load cancelled; tabs kept'))
         else:
-            # fail: the tabs are closed, nothing was restored
+            # fail: the tabs are closed, nothing was restored (only the
+            # fresh empty Untitled tab of the closed editor remains --
+            # _real_tabs_left(), not ed_handles(), tells the two apart,
+            # issue #6735: the old check misread this as an abort and
+            # re-pointed the app session to ptr_old, whose slot the
+            # autosave then wiped with the now-empty state)
             msg_status(_('Session file could not be loaded; tabs were closed'))
             print(_('Project Manager: session file could not be parsed;'
                     ' tabs were closed, nothing restored'))

@@ -1,3 +1,36 @@
+2026.12.02 (@badrelmers)
++ FIXED: severe data loss when the default session file was deleted
+  (CudaText issue #6735): 'Close project' with NO settings/default.
+  cuda-session on disk closed the project's tabs via the close_all_tabs
+  fallback and then checked `if ed_handles():` to detect a cancelled
+  close -- but closing all tabs in CudaText always leaves ONE fresh
+  empty Untitled tab behind, so the check was always true, every close
+  read as 'Project close cancelled; tabs kept', and the repair
+  re-pointed the app session at the JUST-CLOSED project: the ~40 s
+  session autosave (and the exit save) then wrote the current state
+  into that unloaded project's file. 'Close project' must load a
+  session (a close that leaves the user in a NO-session state gets
+  confusing 'save tabs?' prompts at exit), so the default session FILE
+  is recreated EMPTY when missing (_ensure_default_session_file, atomic
+  write, carrying the group-view defaults the core writes into every
+  session: 'groups' + 'grp') and the load path is kept alive; the old
+  close_all_tabs fallback remains only for the case the file cannot be
+  created (unwritable settings dir). All four post-close/abort checks
+  of the same class were fixed the same way, counting only REAL tabs
+  (_real_tabs_left: filename, modified flag, or text -- in the primary
+  AND the secondary editor of split tabs) instead of ed_handles()
+  truthiness: the abort-flag of 'Close project' (both branches), the
+  ABORT/FAIL discrimination in _load_session_repairing_abort (a failed
+  parse left the tabs closed but was misread as a cancel, re-pointing
+  the app session to ptr_old whose slot the autosave then wiped with
+  the empty state), and the post-load return of session_delete (a
+  completed close/failed parse silently kept a session whose tabs were
+  already gone). The reporter's analysis and _real_tabs_left predicate
+  (Alexey-T issue #6735) verified correct; the fork's other suggested
+  change -- not loading the default session on project close -- is NOT
+  taken (a preference, and the no-session state confuses users with
+  save-tabs prompts at exit).
+
 2026.11.28 (@badrelmers)
 + FIXED: over-long items of the plugin's dlg_menu list dialogs were
   hard-cut at the dialog's right edge with no ellipsis, so the END of
