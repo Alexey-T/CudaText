@@ -1,3 +1,342 @@
+2026.12.07 (@badrelmers)
++ CHANGED: the two folder-refresh options are ONE section now -
+  "Auto-refresh of folders" at the end of the options dialog:
+  "Auto-refresh while the tree is used" (the old lazy click/keys/
+  expand/focus trigger, moved out of the "Project tree" section) and
+  "Timer auto-refresh (periodic scan)" next to it, with the period
+  field. One question - WHEN the tree re-reads a folder - answered
+  by two clearly named halves, instead of two similarly sounding
+  options in unrelated sections.
++ CHANGED: the periodic scan defaults ON now (60 s). The whole note
+  under the options is hand-wrapped short hint lines: a hint label
+  is one 16px line, the old single long sentence overflowed the
+  scrollbox and showed a horizontal scrollbar.
+
+2026.12.07 (@badrelmers)
++ FIXED: switching the file-type icon set showed wrong file icons (a
+  text file could wear the Favorites star) until a restart. The
+  file-name icon cache (_node_icon's (name, is_dir, locked) ->
+  index map) kept indices into the CLEARED imagelist - the refill
+  restarts indices at 0, so an old slot can point anywhere in the
+  new list. tree_icons_reload now clears that cache together with
+  the red-icon cache (batch-4): both are rebuilt on demand into the
+  refilled list, no restart.
++ FIXED: after a refresh restored the selection (F5), Left/Right
+  no longer look dead on the restored node until a click. The
+  restore used to run INSIDE the refresh's TREE_LOCK, which left
+  LCL's multiselection chain (FTreeNodes.FLastMultiSelected - what
+  the tree's KeyDown actually moves for Left/Right) pointing at a
+  node of the OLD tree. The restore now runs AFTER TREE_UNLOCK, and
+  refresh_int's own in-lock select is gone (the fill's anchor
+  project-node select is skipped when a restore is pending, so a
+  nested file/folder selection no longer leaves the project node
+  selected next to it either).
++ FIXED: a node whose folder was deleted while EXPANDED lost its
+  expander arrow for good: the dead-mark cleared its rows (batch-4),
+  and when the folder came back on disk the node stayed childless -
+  no [+], nothing to expand, until a full refresh. The alive-mark
+  now re-adds the empty placeholder child (the same trick every
+  lazy folder uses), so the returned folder has its arrow at once.
++ CHANGED: the dead-node marker's '!' is redrawn like a real
+  exclamation: a ROUND dot and a TAPERED bar (widest at the top,
+  narrower below, rounded cap and corners), antialiased by 2x2
+  subsampling, generated at the imagelist's current size (16..64).
++ ADDED: an optional LIGHTWEIGHT POLLING mode ("Background polling"
+  in the options): a repeating timer (every 60 s by default, never
+  below 5 s - the dialog enforces the floor and a note says what it
+  costs) whose round is exactly the two cheap halves of the focus
+  trigger: an existence pass over every root node (one
+  os.path.exists per root) and a one-level scandir of the ROOT
+  FOLDERS of the UNFOLDED nodes. No watchers, no threads, no
+  recursive walks. OFF by default: with it disabled the zero-cost
+  interaction-driven auto-refresh (click / keys / expand / focus)
+  works exactly as before.
+
+2026.12.06 (@badrelmers)
++ FIXED: a refresh no longer jumps/keeps the wrong node selected when
+  the same path sits in the tree twice (a file inside a folder AND
+  tracked as its own root node, a folder nested in one node AND
+  tracked as another). The selection's identity is now captured as
+  its CONTEXT - the path PLUS the parent's path plus the
+  favorites-section flag - and the restore re-selects the EXACT node
+  by that context, never a sibling by bare path. And the restore is
+  a single select on a cleared selection, so the project node can
+  never linger selected next to it anymore (that was the third
+  report: folder selected -> refresh -> project + folder both
+  selected).
++ FIXED: an expanded dead node no longer keeps showing its content.
+  A folder deleted in the file manager used to keep its rows visible
+  if it was expanded when it died (the red icon appeared, the stale
+  children stayed). One shared marker (_node_mark_dead) now clears
+  the rows and collapses the node at every dead-mark site: the
+  expand's dead branch, the focus existence pass, and the
+  auto-refresh apply's unreadable-folder path.
++ CHANGED: the dead-node marker is a white "!" on a red face now,
+  not an X (a cross reads as "delete me"; an exclamation reads as
+  the alert it is).
++ FIXED: the marker icon was pixelated on the bigger file-type icon
+  sets and stopped appearing after an icon-theme change until a
+  restart. The bitmap is now DRAWN at the imagelist's current size
+  (16..64 px - no stretching, no pixelation), and its cache is reset
+  by tree_icons_reload, so changing the icon set re-adds it to the
+  refilled imagelist at once (no restart, no stale index).
+
+2026.12.05 (@badrelmers)
++ FIXED: the filter's red cancel tile is CANCEL-ONLY now: clearing
+  the text is the combo's own native 'x' job, the duplicate clear
+  verb is gone. The tile is visible ONLY while a background search
+  actually runs (red face, white x) and disappears the moment the
+  search ends or is cancelled - with no search there is simply no
+  tile, the field stretches over the full row.
++ FIXED: the double selection after a tree refresh for real this
+  time: the tree is multi-select and a programmatic select only
+  ADDS a node, so the old "select the project node, then re-select
+  the user's node" left BOTH selected. The anchor selection is now
+  skipped whenever a selection is being restored, and the restore
+  clears the selection first - exactly ONE node stays selected (the
+  file, the folder, or - when its row is gone - the project node).
++ CHANGED: the focus round no longer CONTENT-scans root folders: a
+  collapsed root shows no rows, the scan was pure waste (the expand
+  re-reads the level on demand). Roots get the CHEAP existence pass
+  instead - one os.path.exists per root, flipping the red dead-icon
+  on/off - and the content round covers only the VISIBLE UNFOLDED
+  levels, exactly as the readme model describes.
++ FIXED (audit): the auto-refresh worker could die without setting
+  its done flag (an import error inside run) - the polling timer then
+  waited forever and every later trigger (click, arrows, app
+  activation) piled into a queue which never ran again: the feature
+  looked completely dead while only the expand (which bypasses the
+  worker) kept refreshing. run() is now try/finally-done, and a
+  20 s watchdog abandons a worker stuck on a wedged network mount
+  and pumps the queue - one bad folder can never kill the feature.
++ README: the "How the folder auto-refresh works" section was fully
+  reconciled with the code (the trigger list, what is and is never
+  refreshed); the VSCode comparison was corrected - VSCode has NO
+  watcher-less fallback mode (its watchers only degrade to polling,
+  fs.watchFile) - the lazy-consistency idea is what this plugin took
+  all the way.
+
+2026.12.04 (@badrelmers)
++ FIXED: the filter field's red CANCEL button is back next to it (it
+  was lost when the field became the themed 'editor_combo'): the tile
+  cancels a running search and keeps the findings so far (red face
+  while the search runs), or clears the filter when none runs - the
+  combo's own native x only clears text.
++ FIXED: the auto-refresh focus round now re-scans EVERY root node's
+  own folder (the root level only, never its subfolders) when the app
+  is activated again - a file deleted in the file manager disappears
+  from the tree the moment you come back, even when the root node is
+  collapsed (before, only the visible UNFOLDED levels were scanned,
+  so a collapsed root never refreshed until you expanded it).
++ FIXED: the tree no longer shows a bogus file named "dummy" in any
+  folder: the placeholder child of a folded folder (it exists only to
+  show the fold arrow) now has an EMPTY caption - nothing readable
+  where no file exists.
++ FIXED: the selection survives a full refresh: the selected node's
+  path is re-selected after the rebuild for files AND folders (a
+  selected folder used to fall back to the project node); when the
+  selected row is gone the selection lands on the project node alone
+  - never both at once.
++ NEW: dead root nodes (path gone on disk) are now marked with a RED
+  error icon (generated by the plugin, no theme file needed) instead
+  of the plain gray one, so a gone path stands out at a glance.
++ README: new section "How the folder auto-refresh works" explaining
+  the lazy-consistency model in detail (what triggers a refresh, what
+  exactly is refreshed, what never refreshes in the background) -
+  the model differs from watcher-based updates of other editors and
+  needed an explicit explanation.
+
+2026.12.03 (@badrelmers)
++ FIXED: the project tree's filter field followed NO theme - the
+  former plain OS 'combo' (TComboBox) is painted by the OS in OS
+  colors. It is an 'editor_combo' (TATComboEdit) now, the same themed
+  control the options dialog's "Sorting order" rows and the Favorites
+  window's filter use: the engine applies the UI theme itself (at
+  creation and on every theme change), to the edit box, the border,
+  the texthint AND the dropdown list. The control's own native 'x'
+  clear button REPLACED the plugin's former (x) tile (two clear
+  buttons side by side would only confuse); Esc keeps the
+  cancel-the-running-search verb. The search-keyword history moved
+  with it: PROP_COMBO_ITEMS ('\n'-separated) instead of the combo's
+  TAB-separated 'items' prop; the text is read/written through the
+  Editor object now.
++ FIXED: the lazy folder auto-refresh fired its focus trigger from
+  on_tab_change (which only reports tab switches, not app
+  activation). The trigger is on_app_activate now (the app-activation
+  event, subscribed lazily 'on_app_activate~' in install.inf - the
+  core fires it with a ~500 ms debounce when CudaText becomes the
+  active app again).
++ FIXED: the keyboard navigation of the tree never re-scanned
+  anything: the debounce was armed BEFORE the tree moved the
+  selection, so the fire always saw a moved selection and bailed.
+  The arm only starts the timer now; the fire reads the selection
+  AFTER the move settles.
++ FIXED: a root node whose folder/file was removed from the disk was
+  silently dropped from the tree by a full refresh or an expand.
+  Root nodes are the user's explicit tracking - they are NEVER
+  auto-removed: the node stays, marked with the error icon
+  (ICON_BAD), exactly like a broken entry; "Stop tracking" or "Clean
+  up missing paths..." is the explicit way to remove it. The error
+  icon clears again when the path becomes readable once more.
+
+2026.12.03 (@badrelmers)
++ NEW lazy auto-refresh of the project tree (issues #6721,
+  #6328): folders are re-scanned at the moments the user interacts
+  with the tree - on a CLICK on any folder node (a clicked FILE
+  re-scans its PARENT folder), on keyboard navigation once the
+  selection rests ~0.35 s on a folder, and on focus return for the
+  visible unfolded folders (at most 50, throttled to one round per
+  2 s). One re-scan is ONE os.scandir of ONE folder plus an
+  in-memory snapshot compare (the same scan_dir_entries rules the
+  expand uses), so an unchanged folder is not touched at all, and a
+  changed one gets only its changed rows added/removed IN PLACE -
+  the expanded state, the selection (re-selected by path), the
+  icons and the scroll never jump. No watcher threads, no polling
+  timers, no per-plugin monitors; the scans run in ONE background
+  worker thread (the filter-worker pattern - a slow network folder
+  never freezes the panel), requests pile into a deduplicated queue
+  and are never dropped. Guards: never during Ctrl/Shift
+  multi-selection and drag&drop gestures, never while the tree
+  filter or its background scan runs, never inside the Favorites
+  section, path-less nodes are skipped. New option
+  'autorefresh' (default on) in the options dialog.
+
+2026.12.03 (@badrelmers)
++ The tree filter field is a PLAIN 'combo' control now (the dialog
+  API the built-in dlg_proc test plugin's test_combo uses), not
+  'editor_combo': the editor combo ships a NATIVE 'x' (clear) button,
+  which doubled the panel's own (x) cancel tile next to the field;
+  the plain combo has only the history dropdown arrow - the (x) tile
+  is the single clear button again. The history dropdown works the
+  same (the combo's 'items' list), the text is read/written through
+  the dialog 'val' prop, and the texthint/hint/Esc handling are
+  unchanged. The Favorites window's filter KEEPS its 'editor_combo'
+  (its native 'x' is fine there - the window has no cancel tile).
++ FIXED: the filter STATUS LINE under the tree's filter field stayed
+  as a permanent empty bar - the label control always reserved its
+  17 px row even with no caption. Restored the old behavior: the
+  line is COLLAPSED (hidden, zero height - the tree moves up against
+  the filter field) whenever there is no caption, and expands again
+  when a search runs or finishes with matches; the collapsed state
+  survives the font-options re-apply pass.
++ The search-keyword histories of both filter fields are capped at 30
+  entries now (was 12).
++ The tree filter's history commit is DEBOUNCED now, like the
+  Favorites one - 3 s after the last applied change (one rule for
+  both fields; was immediate for the tree, 800 ms for Favorites).
+  Clearing the box cancels the pending commit (an immediately erased
+  keyword is not remembered).
++ The tree filter's 'filter_history' lives in the STORE file
+  cuda_project_man_store.json now (STATE_KEYS, written at every
+  commit and with the state on exit) - the options file
+  cuda_project_man.json keeps only settings, like recent_projects
+  and opened_folder. No migration of the old place is kept (the code
+  never shipped).
++ FIXED: with 'always sync current file in project tree' on and
+  NEITHER a project nor an "Open folder" folder loaded, every editor
+  tab switch printed 'Not found in project: ...' to the status bar -
+  there was nothing to sync to at all. The sync is skipped silently
+  in that state now; with a project or folder loaded it works as
+  before.
++ The "Project file" menu items 'Backup project file now', 'Open
+  project folder', 'Project properties...' and 'Close project' are
+  GREYED OUT with no project open, like Save/Save-as (their commands
+  also print a status hint when reached via the palette/hotkeys).
+  'Close project' stays ENABLED when the "Open folder" state is
+  active — closing then closes the FOLDER (issue #6624), which is
+  its documented job; with neither a project nor a folder it is
+  greyed too. Project properties got the proper guard itself (the
+  old check only tested the panel tree, an "Open folder" state would
+  open the dialog on nothing).
++ The Favorites window keeps its POSITION across CudaText restarts,
+  like its size (and the maximized state): saved from the NORMAL
+  window state (a maximized window's live position is the OS's
+  maximize slot, not its own — the remembered last normal position is
+  saved then), restored on the next open, and CLAMPED to the current
+  monitor so an unplugged/docked-away monitor can never leave the
+  window off-screen with no part to grab.
++ Command palette: 'Project Manager\Favorites\List attached
+  files/folders...' — the filterable list of everything attached to
+  a project (the open project first, else the project favorites with
+  attachments, picked when several) without opening the Favorites
+  window. Enter opens the picked file/folder.
++ Both filter fields (the project tree's and the Favorites window's)
+  are now 'editor_combo' with a HISTORY of the searched keywords:
+  the arrow button drops down the recent searches (the API the
+  built-in Preferences dialog's filter uses — PROP_COMBO_ITEMS).
+  Most recent first, a repeated keyword moves to the top, capped at
+  12, committed when the typing settles (the Favorites one is
+  debounced so per-keystroke prefixes don't flood it). The two
+  histories are SEPARATE: the tree's lives in the plugin's options,
+  the Favorites window's in its own '_ui' store. The plugin's own
+  (x) cancel tile stays: the combo's arrow opens the dropdown only —
+  there is no native clear button in that control.
++ The tree filter's Esc is now TWO-STEP while a search is RUNNING:
+  the first Esc STOPS the search only (the findings so far stay
+  visible and browsable, the keyword stays in the field — exactly
+  what the (x) tile's click does), the second Esc then clears the
+  filter and restores the full tree. With no search running, one Esc
+  clears it as before.
++ FIXED: 'Save project' / 'Save project as...' with NO project open
+  created a project without its session — the worst violation of 'a
+  project is a session' (a project must never be loaded without
+  loading its internal session; a project must never stay loaded when
+  an external session or another project's session is active). The flow
+  wrote the file, switched the plugin to it (project 'open', on_start
+  subscribed for the next start), but NO internal session existed or
+  was ever created or loaded: session_save_as's no-active-slot step
+  correctly skipped the embed, so the external session (e.g.
+  default.cuda-session) kept owning the open tabs while the panel
+  showed a project whose sessions menu holds a single disabled
+  placeholder. Both commands now refuse with a status-bar hint ('No
+  project is loaded to save. Create or open a project first') and the
+  two menu entries are GREYED OUT with no project open (the guard also
+  covers the command palette, hotkeys and the tree context menu —
+  statically registered commands cannot be greyed). Creating a
+  project stays the job of the dedicated commands ('Create new empty
+  project...', 'Create new project from open tabs...', 'Open
+  project...'), which create/load the session properly — duplicating
+  their flow inside save would only drift apart. Audited every other
+  place that sets the project open or touches the session pointer
+  (action_open_project's three session branches, _create_project_file,
+  new_project/_close_project_silent, the on_state external-switch
+  guard, the node-add/remove commands' guarded saves, config_proj /
+  backup / session_* commands' existing 'No project open' guards): no
+  other rule-breaking path exists.
+
+2026.12.02 (@badrelmers)
++ FIXED: severe data loss when the default session file was deleted
+  (CudaText issue #6735): 'Close project' with NO settings/default.
+  cuda-session on disk closed the project's tabs via the close_all_tabs
+  fallback and then checked `if ed_handles():` to detect a cancelled
+  close -- but closing all tabs in CudaText always leaves ONE fresh
+  empty Untitled tab behind, so the check was always true, every close
+  read as 'Project close cancelled; tabs kept', and the repair
+  re-pointed the app session at the JUST-CLOSED project: the ~40 s
+  session autosave (and the exit save) then wrote the current state
+  into that unloaded project's file. 'Close project' must load a
+  session (a close that leaves the user in a NO-session state gets
+  confusing 'save tabs?' prompts at exit), so the default session FILE
+  is recreated EMPTY when missing (_ensure_default_session_file, atomic
+  write, carrying the group-view defaults the core writes into every
+  session: 'groups' + 'grp') and the load path is kept alive; the old
+  close_all_tabs fallback remains only for the case the file cannot be
+  created (unwritable settings dir). All four post-close/abort checks
+  of the same class were fixed the same way, counting only REAL tabs
+  (_real_tabs_left: filename, modified flag, or text -- in the primary
+  AND the secondary editor of split tabs) instead of ed_handles()
+  truthiness: the abort-flag of 'Close project' (both branches), the
+  ABORT/FAIL discrimination in _load_session_repairing_abort (a failed
+  parse left the tabs closed but was misread as a cancel, re-pointing
+  the app session to ptr_old whose slot the autosave then wiped with
+  the empty state), and the post-load return of session_delete (a
+  completed close/failed parse silently kept a session whose tabs were
+  already gone). The reporter's analysis and _real_tabs_left predicate
+  (Alexey-T issue #6735) verified correct; the fork's other suggested
+  change -- not loading the default session on project close -- is NOT
+  taken (a preference, and the no-session state confuses users with
+  save-tabs prompts at exit).
+
 2026.11.28 (@badrelmers)
 + FIXED: over-long items of the plugin's dlg_menu list dialogs were
   hard-cut at the dialog's right edge with no ellipsis, so the END of
