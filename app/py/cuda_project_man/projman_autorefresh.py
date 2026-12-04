@@ -201,17 +201,28 @@ def rows_diff(old, new):
     return dels, ins
 
 
-def visible_unfolded_folders(cmd):
-    """Folder paths whose tree nodes are FILLED-IN and UNFOLDED right
-    now (the walk visits only levels with rows - the top level and the
-    levels under unfolded folder nodes), in tree order, at most
-    AUTOREFRESH_FOCUS_MAX_DIRS entries. This is exactly what the user
-    can see of the tree: the focus trigger re-scans only that."""
+def focus_round_folders(cmd):
+    """Folder paths the FOCUS trigger re-scans when the user comes
+    back to CudaText:
+
+    - every ROOT node's own folder, whatever its fold state - a root
+      node is what the user tracks, and the case #6721 was filed for
+      is exactly 'deleted a root folder in the file manager, came
+      back, the node still shows the gone file'. Root nodes are few,
+      so their rows are always worth one scandir each. Their LEVEL
+      only: the walk never descends into a root's children.
+    - every folder whose node is FILLED-IN and UNFOLDED (the deeper
+      levels the user is actually looking at), in tree order - each
+      capped by the other's budget.
+
+    At most AUTOREFRESH_FOCUS_MAX_DIRS entries in total, the unfolded
+    walk first (what the user sees ranks above a collapsed root)."""
     res = []
     if not cmd.tree:
         return res
     limit = AUTOREFRESH_FOCUS_MAX_DIRS
 
+    # unfolded visible levels first
     def walk(node):
         for it in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, node) or []:
             if len(res) >= limit:
@@ -227,4 +238,44 @@ def visible_unfolded_folders(cmd):
     items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
     if items:
         walk(items[0]['id'])
+
+    # then every root node's own folder (root LEVEL only, never
+    # deeper): a root is exactly the level-1 child of the tree root -
+    # this covers both a root FILE node (the file's PARENT folder is
+    # where its row lives) and a root FOLDER node (collapsed or not -
+    # a collapsed root would be invisible to the walk above, yet it is
+    # the user's tracked path). Never double-listed with the walk's
+    # find: `res` is de-duplicated by the set below.
+    if items:
+        root_lvl = items[0]['id']
+        seen = set(res)
+        for it in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, root_lvl) or []:
+            if len(res) >= limit + _ROOTS_BUDGET:
+                break
+            d = str(it.get('data', '') or '')
+            if not d or d == '.' or d in seen:
+                continue
+            # a favorites-section child is a copy, its real node (or
+            # nothing) is in the project level - skip the copies. The
+            # icon key differs by caller: the engine's ENUM_EX dict
+            # says 'img', GET_PROPS says 'icon' - read either
+            ico = it.get('img', it.get('icon', -1))
+            if ico == cmd.ICON_FAV:
+                continue
+            # skip the 'Favorites' section header itself (no data)
+            seen.add(d)
+            if os.path.isdir(d):
+                res.append(d)
+            else:
+                # a root FILE node: its row lives in the parent
+                # folder - re-scan that
+                parent = os.path.dirname(d)
+                if parent and parent not in seen:
+                    seen.add(parent)
+                    res.append(parent)
     return res
+
+#: how many ROOT nodes the focus round scans beyond the visible
+#: unfolded budget (the roots are the user's tracked paths - they
+#: always get their scandir, only a huge list is capped)
+_ROOTS_BUDGET = 200

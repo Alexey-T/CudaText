@@ -1383,6 +1383,13 @@ class Command:
     #: when the control was not created - an old CudaText build; every
     #: read/write then sees '' and never raises)
     _filter_ed = None
+    #: full (shown) width of the filter's (x) button, set in
+    #: init_form_main; the hidden state collapses the button to w=0
+    #: (see _filter_cancel_btn_update)
+    _filter_cancel_w = 0
+    #: image index of the red error icon (the dead-node marker);
+    #: None until _icon_bad_red_index builds it once
+    _icon_bad_red = None
     #: folds/selection captured when the filtering started, restored
     #: when it is cleared
     _filter_saved_folds = None
@@ -1810,6 +1817,81 @@ class Command:
             cell_h, _pitch = editor_default_metrics()
             if cell_h:
                 EH = max(EH, cell_h + 8)
+        #---- cancel (x) tile at the right of the filter field ----
+        # ONE control for BOTH states - the SAME design, only the
+        # color changes. The control is a 'colorpanel'
+        # (TATPanelColor): a windowed control that paints its whole
+        # face from its Color/Font.Color properties (what the dialog
+        # API can actually recolor at runtime), centers its caption
+        # itself, and fires 'on_click' (the engine wires click events
+        # for every control). CanFocus()=false in TATPanelColor, so
+        # clicking it never steals the keyboard focus from the
+        # filter field.
+        # Created BEFORE the combo: the combo's right edge is anchored
+        # to this tile's left edge (the anchor chain survives,
+        # because the tile is never hidden-with-width-0 while text
+        # exists).
+        # Clicking it cancels a RUNNING search (the tree keeps its
+        # current content, the status line reports what was found so
+        # far); when no search is running it clears the filter, like
+        # the x of a usual search box.
+        # COLORS: the passive look comes from the UI THEME
+        # (ButtonBgPassive / ButtonFont - the colors CudaText's own
+        # buttons use, so the tile blends with the theme on light and
+        # dark themes alike); a running search turns the face red and
+        # the glyph white (_filter_cancel_btn_update). apply_panel_
+        # theme() re-reads the passive pair when the theme changes.
+        # GEOMETRY - ANCHORS ONLY, no x/y/w/h at runtime:
+        #   a_r ('', ']') + sp_r 2   right edge glued to the panel
+        #                             edge, 2px from it
+        #   a_l None                  no left anchor: the tile keeps
+        #                             its width and only MOVES with
+        #                             the panel's right edge
+        #   a_t/a_b ('f_filter',     vertical glue to the filter
+        #   '['/']' + sp 0)          field - the same height as it at
+        #                             every DPI / GUI height
+        # 'a_l': None is REQUIRED: the LCL default is akLeft=on, and
+        # with the left anchor kept, the left edge stays pinned while
+        # the right edge follows the panel - the tile would stretch
+        # across the whole filter row. With akLeft removed, setting
+        # 'w': 0 (the idle state) moves the left edge to the panel's
+        # right edge, which is what lets the combo grow over the row.
+        # The tile's TOP+BOTTOM are re-anchored to the combo AFTER the
+        # combo is created (below): the engine resolves the control
+        # name of an anchor only if that control already exists.
+        colors = _favorites.get_theme_ui_colors()
+        self._filter_x_passive_bg = colors['btn_bg'] \
+            if colors['btn_bg'] is not None else 0xCCCCCC
+        self._filter_x_passive_font = colors['btn_font'] \
+            if colors['btn_font'] is not None else 0x000000
+        n_x = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='colorpanel')
+        dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, index=n_x, prop={
+            'name': 'pnl_fcancel',
+            'a_t': ('bar', ']'),
+            'sp_t': 2,
+            'a_l': None,
+            'a_r': ('', ']'),
+            'sp_r': 2,
+            'w': EH,
+            'h': EH,
+            'cap': '×',
+            'color': self._filter_x_passive_bg,
+            'font_color': self._filter_x_passive_font,
+            'vis': False,
+            'hint': _('Cancel the running search\r(or clear the filter when no search is running)'),
+            # CLICK WIRING - the engine PRE-ASSIGNS the colorpanel's
+            # OnClick to DoOnChange (the 'colorpanel' creation block in
+            # proc_customdialog.pas), so the generic DoOnClick wiring
+            # (which fires the 'on_click' prop) is SKIPPED for this
+            # control type ('if not Assigned(Ctl.OnClick)'). A click
+            # therefore fires 'on_change' - and ONLY with 'act': True,
+            # for DoOnChange gates on FActive, which is false by
+            # default and auto-true only for 'button*' types. This is
+            # the EXACT wiring of the old button_ex cancel button,
+            # which worked via on_change + the button's act=True.
+            'act': True,
+            'on_change': self.panel_filter_cancel_click,
+        })
         #---- filter field: 'editor_combo' (TATComboEdit) ----
         # The THEMED one-line combo - the same control the options
         # dialog's "Sorting order" rows and the Favorites window's
@@ -1822,12 +1904,10 @@ class Command:
         # same reason the options dialog moved off 'combo_ro',
         # issue #6634): its edit box, its dropdown list, the border
         # and the texthint are all theme-painted.
-        # The control brings its own native 'x' clear button at the
-        # right end, which REPLACED the plugin's former (x) 'pnl_fcancel'
-        # tile (two clear buttons side by side would only confuse) -
-        # the engine paints it, it follows the theme, and it shows
-        # only while the field has text. The search-cancel verb of
-        # the old tile lives on the Esc key (_esc_on_filter).
+        # The plugin's own (x) tile stays at the right of the row -
+        # the tile carries the CANCEL-THE-RUNNING-SEARCH verb (red
+        # face while a search runs), the combo's own native 'x' only
+        # clears text; they do different jobs, so both live.
         # The dropdown arrow shows the HISTORY of the recent searches
         # (PROP_COMBO_ITEMS, '\n'-separated). The text is read/written
         # through the Editor object (the dialog 'val' prop does not
@@ -1851,7 +1931,7 @@ class Command:
             'sp_t': 2,
             'a_l': ('', '['),
             'sp_l': 2,
-            'a_r': ('', ']'),
+            'a_r': ('pnl_fcancel', '['),
             'sp_r': 2,
             'h': EH,
             'act': True,
@@ -1882,6 +1962,20 @@ class Command:
         if edit_fs:
             dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='f_filter',
                      prop={'font_size': edit_fs})
+        # 'f_filter' exists now: glue the cancel tile's top and bottom
+        # edges to the combo's ones (0 spacing) - the tile always keeps
+        # the same height as the filter field, at any DPI / GUI height
+        dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='pnl_fcancel', prop={
+            'a_t': ('f_filter', '['),
+            'sp_t': 0,
+            'a_b': ('f_filter', ']'),
+            'sp_b': 0,
+        })
+        # the tile starts HIDDEN and collapsed: with no filter text
+        # and no running search there is nothing it could do (every
+        # later filter change calls _filter_cancel_btn_update)
+        self._filter_cancel_w = EH
+        self._filter_cancel_btn_update()
         #---- filter status line (between the filter and the tree) ----
         # While the filter field is not empty, it ALWAYS shows what the
         # background search is doing: "searching... N match(es) so far"
@@ -2002,11 +2096,16 @@ class Command:
             if lbl:
                 dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='lbl_fstat',
                          prop=lbl)
-            # the filter field needs no theme work of ours anymore: the
-            # 'editor_combo' is re-themed by the engine itself (its pass
+            # the combo is re-themed by the engine itself (its pass
             # over the docked plugin dialogs re-applies
-            # EditorApplyTheme to every TATSynEdit-family control) -
-            # the former (x) tile's passive colors are gone with the tile
+            # EditorApplyTheme to every TATSynEdit-family control);
+            # the cancel tile's passive colors follow the theme too
+            # (its red running face is a state, not a theme color):
+            # re-read them and re-assert on the current state
+            if colors['btn_bg'] is not None:
+                self._filter_x_passive_bg = colors['btn_bg']
+            if colors['btn_font'] is not None:
+                self._filter_x_passive_font = colors['btn_font']
             self._filter_cancel_btn_update()
         except Exception:
             log_error('Project Manager: cannot apply the UI theme '
@@ -2018,6 +2117,9 @@ class Command:
             ui_fs = option_font_size(self.options.get('ui_font_size'))
             if ui_fs:
                 dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='tree',
+                         prop={'font_size': ui_fs})
+                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
+                         name='pnl_fcancel',
                          prop={'font_size': ui_fs})
         except Exception:
             log_error('Project Manager: cannot re-apply '
@@ -2248,7 +2350,7 @@ class Command:
             tree_proc(self.tree, TREE_ITEM_SELECT, item)
 
     def _is_draggable(self, item):
-        """Not the project root node, not a 'dummy' node: has a data-path."""
+        """Not the project root node, not an empty placeholder: has a data-path."""
         props = tree_proc(self.tree, TREE_ITEM_GET_PROPS, item)
         return bool(props and props.get('data', ''))
 
@@ -2836,7 +2938,8 @@ class Command:
             n = self.get_info(self.selected).image
             if n == self.ICON_PROJ: node_type = NODE_PROJECT
             elif n == self.ICON_DIR: node_type = NODE_DIR
-            elif n == self.ICON_BAD: node_type = NODE_BAD
+            # the red dead-node variant is the same node kind
+            elif n in (self.ICON_BAD, self._icon_bad_red_index()): node_type = NODE_BAD
             elif n == self.ICON_FAV: node_type = NODE_FAV
             else: node_type = NODE_FILE
 
@@ -4103,7 +4206,12 @@ class Command:
 
         if sel_fn:
             #print('sel to:', sel_fn)
-            self.enum_all_sel(sel_fn)
+            # path-based restore: a FOLDER node keeps its selection
+            # across a refresh too (enum_all_sel only re-selected FILE
+            # nodes - a selected folder always fell back to the
+            # project node)
+            if not self._select_by_path(sel_fn):
+                self.enum_all_sel(sel_fn)
 
 
     def get_project_name(self):
@@ -4143,7 +4251,13 @@ class Command:
 
         unfold = parent is None
         dead_roots = set()
+        sel_restore = ''
         if parent is None:
+            # the FULL refresh is a rebuild: capture the selection's
+            # PATH FIRST, while the old tree (and its selected node)
+            # still exists - after the clear below the node's props
+            # are gone and nothing could be restored
+            sel_restore = self._selected_path()
             # clear tree
             tree_proc(self.tree, TREE_ITEM_DELETE, 0)
             project_name = self.get_project_name()
@@ -4157,6 +4271,8 @@ class Command:
                 self.ICON_PROJ,
             )
 
+            # the initial anchor selection (replaced by the restore
+            # at the end when something is to be restored)
             #select 1st node
             items_root = tree_proc(self.tree, TREE_ITEM_ENUM_EX, 0)
             tree_proc(self.tree, TREE_ITEM_SELECT, items_root[0]['id'])
@@ -4205,7 +4321,8 @@ class Command:
                     else:
                         nodes = sorted(Path(fn).iterdir(), key=Command.node_ordering)
             except Exception:
-                tree_proc(self.tree, TREE_ITEM_SET_ICON, parent, image_index=self.ICON_BAD)
+                tree_proc(self.tree, TREE_ITEM_SET_ICON, parent,
+                          image_index=self._icon_bad_red_index())
                 raise # good to see the error
 
         for path in nodes:
@@ -4231,7 +4348,8 @@ class Command:
                 continue
 
             if spath in dead_roots:
-                imageindex = self.ICON_BAD
+                # the RED error icon: the path is gone on disk
+                imageindex = self._icon_bad_red_index()
             else:
                 imageindex = self._node_icon(spath, sname, is_dir)
 
@@ -4245,19 +4363,34 @@ class Command:
                 data=spath
                 )
 
-            # dummy nested node for folders
+            # an EMPTY-CAPTION child for folders: the node only
+            # exists to give the folder its fold arrow (the real rows
+            # are filled in on the expand, tree_on_unfold); its
+            # caption stays EMPTY so nothing readable is ever shown -
+            # the rows the fill did not place yet are simply not there
             if imageindex == self.ICON_DIR:
                 tree_proc(
                     self.tree,
                     TREE_ITEM_ADD,
                     index,
                     -1,
-                    'dummy',
+                    '',
                     -1
                     )
 
         if unfold:
             tree_proc(self.tree, TREE_ITEM_UNFOLD, parent)
+        # the FULL refresh is a rebuild: restore the selection the
+        # user had (by PATH, files and folders both - the 'select 1st
+        # node' above is only the anchor of the nothing-to-restore
+        # case). When its node is gone, the fallback keeps the
+        # project node selected, never a double selection.
+        if unfold and sel_restore:
+            if not self._select_by_path(sel_restore):
+                items_root = tree_proc(self.tree, TREE_ITEM_ENUM_EX, 0)
+                if items_root:
+                    tree_proc(self.tree, TREE_ITEM_SELECT,
+                              items_root[0]['id'])
 
     #------------- lazy auto-refresh (see projman_autorefresh) ------
 
@@ -4431,9 +4564,10 @@ class Command:
             return
         if rows is None:
             # the folder cannot be read: mark the node like the expand
-            # does (ICON_BAD), the next F5 / expand handles the rest
+            # does (the red error icon), the next F5 / expand handles
+            # the rest
             tree_proc(self.tree, TREE_ITEM_SET_ICON, node,
-                      image_index=self.ICON_BAD)
+                      image_index=self._icon_bad_red_index())
             return
         kids = [it for it in (tree_proc(self.tree,
                                         TREE_ITEM_ENUM_EX, node) or [])
@@ -4456,7 +4590,8 @@ class Command:
             # READS again after a failed scan (marked ICON_BAD, a dead
             # or unreachable path which came back) loses the error icon
             prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, node)
-            if prop and prop.get('icon', -1) == self.ICON_BAD:
+            if prop and prop.get('icon', -1) in (self.ICON_BAD,
+                                                 self._icon_bad_red_index()):
                 tree_proc(self.tree, TREE_ITEM_SET_ICON, node,
                           image_index=self._node_icon(
                               path, os.path.basename(path), True))
@@ -4493,7 +4628,7 @@ class Command:
                                   data=spath)
                 if child and is_dir:
                     tree_proc(self.tree, TREE_ITEM_ADD, child, -1,
-                              'dummy', -1)
+                              '', -1)
         finally:
             tree_proc(self.tree, TREE_UNLOCK)
             self._ar_applying = False
@@ -4585,8 +4720,12 @@ class Command:
 
     def _autorefresh_on_focus(self):
         """The focus trigger (on_app_activate - the user came back to
-        CudaText): queue the VISIBLE UNFOLDED folders (the filled
-        levels only, capped). Throttled to one round per
+        CudaText): queue a re-scan round of (a) EVERY root node's
+        own folder - the root LEVEL only, never its subfolders, so
+        a file/folder deleted inside a tracked root disappears from
+        the tree the moment the user returns, even when the root is
+        collapsed - and (b) the VISIBLE UNFOLDED deeper levels (see
+        focus_round_folders). Throttled to one round per
         AUTOREFRESH_FOCUS_MIN_SEC: the alt-tab spam stays free, and
         the per-folder TTL covers the rest."""
         if self._autorefresh_blocked():
@@ -4595,7 +4734,7 @@ class Command:
         if now - self._ar_focus_stamp < _ar.AUTOREFRESH_FOCUS_MIN_SEC:
             return
         self._ar_focus_stamp = now
-        for path in _ar.visible_unfolded_folders(self):
+        for path in _ar.focus_round_folders(self):
             self._autorefresh_queue(path)
 
     def _autorefresh_reset(self):
@@ -4688,15 +4827,57 @@ class Command:
         self.apply_tree_filter(text)
 
     def _filter_cancel_btn_update(self):
-        """Former state sync of the (x) 'pnl_fcancel' tile of the filter
-        row: the tile is GONE - the filter field is an 'editor_combo'
-        (TATComboEdit) whose OWN native 'x' clear button took the job
-        (engine-painted, theme-following, shown only while the field
-        has text). The search-cancel verb of the old tile lives on the
-        Esc key (see _esc_on_filter). The calls are kept as no-ops so
-        the filter state machine is untouched; they can all go away in
-        a later cleanup."""
-        return
+        """Show the filter's (x) tile only while it can do something:
+        while the filter field has text, or a background search is
+        running. It is ONE 'colorpanel' control for both states, so
+        the design is IDENTICAL in both - only the COLORS change:
+        the passive theme pair (ButtonBgPassive/ButtonFont, see
+        init_panel) normally, red face + white glyph while a search
+        runs. With no text and no search the tile is hidden AND
+        collapsed to zero width, so the filter field stretches over
+        the full row (the field's right edge is anchored to the
+        tile's LEFT edge; a hidden control keeps its bounds, so only
+        hiding it would leave an empty gap at the right of the
+        field). Called at panel build, on every filter-field change
+        and whenever a scan starts or ends."""
+        if not self.h_dlg:
+            return
+        text = self._filter_text()
+        w = self._filter_worker
+        searching = (w is not None) and (not w.done)
+        try:
+            if searching:
+                # red face, white glyph: a clear signal that the click
+                # cancels the RUNNING search. Geometry keeps the
+                # cached square width (a search runs only with text,
+                # so the tile is already placed - only colors change)
+                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
+                         name='pnl_fcancel', prop={
+                             'w': self._filter_cancel_w,
+                             'vis': True,
+                             'color': 0x0000FF,        # red (BGR)
+                             'font_color': 0xFFFFFF,   # white glyph
+                         })
+            elif text:
+                # passive look: the theme colors captured at panel
+                # build (re-read by apply_panel_theme on theme change)
+                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
+                         name='pnl_fcancel', prop={
+                             'w': self._filter_cancel_w,
+                             'vis': True,
+                             'color': self._filter_x_passive_bg,
+                             'font_color': self._filter_x_passive_font,
+                         })
+            else:
+                # idle: hidden and collapsed, the field takes the row
+                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
+                         name='pnl_fcancel', prop={
+                             'w': 0,
+                             'vis': False,
+                         })
+        except Exception:
+            log_error('Project Manager: cannot update '
+                      'the filter cancel button')
 
     def _filter_history_add(self, text):
         """Put a keyword into the search-keyword history - the dropdown
@@ -5273,7 +5454,7 @@ class Command:
             for it in tree_proc(self.tree, TREE_ITEM_ENUM_EX, node) or []:
                 d = it.get('data', '')
                 if not d:
-                    continue    # dummy / project node
+                    continue    # empty placeholder / project node
                 if it.get('sub_items'):
                     prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS,
                                      it['id'])
@@ -5289,6 +5470,49 @@ class Command:
         if items:
             walk(items[0]['id'])
         return res
+
+    def _selected_path(self):
+        """Path of the CURRENT selection (file or folder node), '' when
+        nothing usable is selected (no panel, no selection, or the
+        path-less project/Favorites-section node)."""
+        if not self.tree:
+            return ''
+        sel = self.selected
+        if not sel:
+            return ''
+        prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, sel)
+        if not prop:
+            return ''
+        return str(prop.get('data', '') or '')
+
+    def _select_by_path(self, path):
+        """Select (and show) the node whose data is `path` - a FILE or
+        a FOLDER node (enum_all_sel can only re-select file nodes: its
+        walk treats every sub-item node as a folder to recurse into).
+        Returns True when a node was selected."""
+        if not path or not self.tree:
+            return False
+        found = []
+
+        def cb(fn, node):
+            if fn == path:
+                found.append(node)
+                # issue #6681: keep walking while only the 'Favorites'
+                # section's copy matched - the real node wins
+                return self._in_favorites_section(node)
+            return True
+
+        self.enum_all(cb)
+        if not found:
+            return False
+        node = found[0]
+        for h in found:
+            if not self._in_favorites_section(h):
+                node = h
+                break
+        tree_proc(self.tree, TREE_ITEM_SELECT, node)
+        tree_proc(self.tree, TREE_ITEM_SHOW, node)
+        return True
 
     def _filter_select_by_path(self, path):
         """Select (and show) the tree node whose data is `path` - file OR
@@ -5381,7 +5605,7 @@ class Command:
         and the selected node stay where they were.
 
         The tree stays LAZY: every folder which is not unfolded gets a
-        'dummy' child, and its real rows are added on the expand
+        'empty placeholder' child, and its real rows are added on the expand
         (tree_on_unfold -> _filter_refill_children) - so even a match
         list of many thousands of rows (a single common letter can
         match that many files) never floods the tree at once, and
@@ -5432,7 +5656,7 @@ class Command:
         filled recursively and STAYS unfolded - the on_unfold event of
         that programmatic unfold is blocked by _filter_rebuilding, so
         it cannot re-refill the level; every other folder gets a
-        'dummy' child, so expanding it later fires tree_on_unfold,
+        'empty placeholder' child, so expanding it later fires tree_on_unfold,
         which lazily refills the real (filtered) children."""
         for sname, spath, is_dir in self._filter_rows_for(key, index,
                                                           live):
@@ -5444,8 +5668,9 @@ class Command:
                                         expanded)
                 tree_proc(self.tree, TREE_ITEM_UNFOLD, child)
             else:
+                # empty-caption placeholder: only the fold arrow
                 tree_proc(self.tree, TREE_ITEM_ADD, child, -1,
-                          'dummy', -1)
+                          '', -1)
 
     def _filter_label_running(self, count, seconds=None):
         cap = _('Filter: searching... {} match(es) so far').format(count)
@@ -5605,10 +5830,10 @@ class Command:
                     name += ' (' + collapse_filename(dirname) + ')'
             index = self._add_tree_node(section, name, path, is_dir)
             if is_dir:
-                # the dummy child gives the fold arrow; the real
-                # children are scanned on unfold, exactly like the
-                # tree's own folder nodes
-                tree_proc(self.tree, TREE_ITEM_ADD, index, -1, 'dummy', -1)
+                # the empty-caption child gives the fold arrow; the
+                # real children are scanned on unfold, exactly like
+                # the tree's own folder nodes
+                tree_proc(self.tree, TREE_ITEM_ADD, index, -1, '', -1)
 
     def _favorites_section_handle(self):
         """Handle of the tree's 'Favorites' section node (the level-1
@@ -5692,7 +5917,7 @@ class Command:
         children of the project root taken from `rows` - the explicit
         rows of the INSTANT name-only view a scan starts with (only the
         root nodes whose own name matches: everything else hides until
-        the scan finds a match inside it). Each folder gets a 'dummy'
+        the scan finds a match inside it). Each folder gets an empty placeholder
         child so it can be expanded. Deeper levels are added LAZILY
         when their folder is expanded, and the whole visible tree is
         refreshed with the findings so far by _filter_rebuild while the
@@ -5715,11 +5940,11 @@ class Command:
             for sname, spath, is_dir in rows:
                 node = self._add_tree_node(parent, sname, spath, is_dir)
                 if is_dir:
-                    # dummy child: gives the folder its +/- expander;
-                    # expanding it fires tree_on_unfold, which refills
-                    # the real (filtered) children lazily
+                    # empty-caption child: gives the folder its +/-
+                    # expander; expanding it fires tree_on_unfold, which
+                    # refills the real (filtered) children lazily
                     tree_proc(self.tree, TREE_ITEM_ADD, node, -1,
-                              'dummy', -1)
+                              '', -1)
             tree_proc(self.tree, TREE_ITEM_UNFOLD, parent)
             items_root = tree_proc(self.tree, TREE_ITEM_ENUM_EX, 0)
             if items_root:
@@ -5744,7 +5969,7 @@ class Command:
         It NEVER walks a folder recursively on the UI thread (the old
         implementation re-scanned whole subtrees here: expanding a
         drive-sized folder while a search was running hung CudaText
-        and ate RAM). Every folder child gets a 'dummy' node, so the
+        and ate RAM). Every folder child gets an empty placeholder node, so the
         deeper levels keep loading the same lazy way."""
         if not self.tree or not self.tree_filter:
             return
@@ -5757,7 +5982,7 @@ class Command:
                 child = self._add_tree_node(node, sname, spath, is_dir)
                 if is_dir:
                     tree_proc(self.tree, TREE_ITEM_ADD, child, -1,
-                              'dummy', -1)
+                              '', -1)
         finally:
             tree_proc(self.tree, TREE_UNLOCK)
 
@@ -5847,9 +6072,16 @@ class Command:
                     dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
                              name='lbl_fstat',
                              prop={'font_size': lbl_fs})
+            # the x tile keeps the field's height via its anchors;
+            # its cached WIDTH is the same value (a square tile)
+            self._filter_cancel_w = h
+            self._filter_cancel_btn_update()
             ui_fs = option_font_size(self.options.get('ui_font_size'))
             if ui_fs:
                 dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='tree',
+                         prop={'font_size': ui_fs})
+                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
+                         name='pnl_fcancel',
                          prop={'font_size': ui_fs})
         except Exception:
             log_error('Project Manager: cannot apply '
@@ -5916,7 +6148,7 @@ class Command:
                 continue
             caption = prop.get('text', '')
             if not caption or not prop.get('data', ''):
-                continue  # skip the 'dummy' placeholders of folded dirs
+                continue  # skip the empty placeholders of folded dirs
             if caption.lower().startswith(text):
                 if select:
                     tree_proc(self.tree, TREE_ITEM_SELECT, node)
@@ -8781,7 +9013,7 @@ class Command:
             # tracking" is the explicit way to remove it.
             if info.image != self.ICON_BAD:
                 tree_proc(self.tree, TREE_ITEM_SET_ICON, data,
-                          image_index=self.ICON_BAD)
+                          image_index=self._icon_bad_red_index())
             return
 
         if info.image != self.ICON_DIR:
@@ -8839,7 +9071,8 @@ class Command:
         if info.image == self.ICON_DIR:
             tree_proc(self.tree, TREE_ITEM_UNFOLD if tree_proc(self.tree, TREE_ITEM_GET_PROPS, self.selected)['folded'] else TREE_ITEM_FOLD, self.selected)
             return
-        elif info.image in [self.ICON_BAD, self.ICON_PROJ, self.ICON_FAV]:
+        elif info.image in [self.ICON_BAD, self._icon_bad_red_index(),
+                            self.ICON_PROJ, self.ICON_FAV]:
             return
 
         if not os.path.isfile(str(path)):
@@ -8863,6 +9096,7 @@ class Command:
                 path_h = self.get_location_by_index(h)
                 if (not info_h) or (not path_h) \
                         or info_h.image in (self.ICON_DIR, self.ICON_BAD,
+                                            self._icon_bad_red_index(),
                                             self.ICON_PROJ):
                     continue
                 s_loc = str(path_h)
@@ -9151,6 +9385,52 @@ class Command:
         theme_name = self.toolbar_icons_effective()
         if theme_name != self._toolbar_icons_name:
             self.toolbar_icons_load(theme_name)
+
+    def _icon_bad_red_index(self):
+        """Image index of the RED variant of the error icon (the
+        dead-node marker): the normal _bad icon recolored to a red
+        face so a gone path stands out at a glance next to the other
+        themed icons. Generated ONCE into the settings folder as a
+        small PNG (pure stdlib: zlib + struct - no Pillow dependency),
+        then loaded into the tree imagelist like any theme icon. Any
+        failure falls back to the plain _bad index (the marker still
+        works, only less loud)."""
+        if self._icon_bad_red is not None:
+            return self._icon_bad_red
+        try:
+            import zlib
+            import struct
+            import uuid
+            size = 16
+            red = (0xB0, 0x1E, 0x2C)     # dark red, readable on light+dark
+            white = (255, 255, 255)
+            px = [[red for _ in range(size)] for _ in range(size)]
+            # a white X across the face (2px thick)
+            for i in range(3, size - 3):
+                for d in (0, 1):
+                    px[i][i + d] = white
+                    px[i][i + 1 + d] = white
+                    px[i][size - 1 - i - d] = white
+                    px[i][size - 2 - i - d] = white
+            raw = b''.join(b'\x00' + b''.join(bytes(p) for p in row)
+                           for row in px)
+            def chunk(tag, data):
+                c = struct.pack('>I', len(data)) + tag + data
+                return c + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+            ihdr = struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0)
+            png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr)
+                   + chunk(b'IDAT', zlib.compress(raw, 9))
+                   + chunk(b'IEND', b''))
+            fn = os.path.join(app_path(APP_DIR_SETTINGS),
+                              'projman_icon_bad_red_%dx%d.png' % (size, size))
+            with open(fn, 'wb') as f:
+                f.write(png)
+            n = imagelist_proc(self.tree_imglist, IMAGELIST_ADD, value=fn)
+            self._icon_bad_red = n if n is not None else self.ICON_BAD
+        except Exception:
+            log_error('Project Manager: cannot build the red error icon')
+            self._icon_bad_red = self.ICON_BAD
+        return self._icon_bad_red
 
     def icon_init(self):
 
