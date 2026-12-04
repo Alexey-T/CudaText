@@ -1,4 +1,4 @@
-"""met1+ lazy auto-refresh of the project tree (issues #6721/#6328).
+"""Lazy auto-refresh of the project tree (issues #6721/#6328):
 
 Folders are re-scanned at the MOMENTS the user interacts with the tree,
 never in the background: no watcher threads, no polling timers, no
@@ -24,7 +24,7 @@ TRIGGERS (each one guarded - see _autorefresh_blocked):
   that file's PARENT folder). The selection must really have MOVED
   since the previous request (a key event which kept the same node is
   not a navigation).
-- FOCUS RETURN (on_tab_change - fired on app focus-in as well): the
+- FOCUS RETURN (on_app_activate - the app-activation event): the
   user came back from the file manager/terminal/browser, the tree is
   stalest now. Queues the folders whose nodes are VISIBLE and UNFOLDED
   (a walk over the FILLED levels only - never deeper), at most

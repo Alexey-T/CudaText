@@ -1,5 +1,38 @@
 2026.12.03 (@badrelmers)
-+ NEW met1+ lazy auto-refresh of the project tree (issues #6721,
++ FIXED: the project tree's filter field followed NO theme - the
+  former plain OS 'combo' (TComboBox) is painted by the OS in OS
+  colors. It is an 'editor_combo' (TATComboEdit) now, the same themed
+  control the options dialog's "Sorting order" rows and the Favorites
+  window's filter use: the engine applies the UI theme itself (at
+  creation and on every theme change), to the edit box, the border,
+  the texthint AND the dropdown list. The control's own native 'x'
+  clear button REPLACED the plugin's former (x) tile (two clear
+  buttons side by side would only confuse); Esc keeps the
+  cancel-the-running-search verb. The search-keyword history moved
+  with it: PROP_COMBO_ITEMS ('\n'-separated) instead of the combo's
+  TAB-separated 'items' prop; the text is read/written through the
+  Editor object now.
++ FIXED: the lazy folder auto-refresh fired its focus trigger from
+  on_tab_change (which only reports tab switches, not app
+  activation). The trigger is on_app_activate now (the app-activation
+  event, subscribed lazily 'on_app_activate~' in install.inf - the
+  core fires it with a ~500 ms debounce when CudaText becomes the
+  active app again).
++ FIXED: the keyboard navigation of the tree never re-scanned
+  anything: the debounce was armed BEFORE the tree moved the
+  selection, so the fire always saw a moved selection and bailed.
+  The arm only starts the timer now; the fire reads the selection
+  AFTER the move settles.
++ FIXED: a root node whose folder/file was removed from the disk was
+  silently dropped from the tree by a full refresh or an expand.
+  Root nodes are the user's explicit tracking - they are NEVER
+  auto-removed: the node stays, marked with the error icon
+  (ICON_BAD), exactly like a broken entry; "Stop tracking" or "Clean
+  up missing paths..." is the explicit way to remove it. The error
+  icon clears again when the path becomes readable once more.
+
+2026.12.03 (@badrelmers)
++ NEW lazy auto-refresh of the project tree (issues #6721,
   #6328): folders are re-scanned at the moments the user interacts
   with the tree - on a CLICK on any folder node (a clicked FILE
   re-scans its PARENT folder), on keyboard navigation once the

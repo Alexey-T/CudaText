@@ -599,7 +599,7 @@ def dialog_config(op):
     # two mask options; default off
     check('gitignore', _("Read '.gitignore' of &root folders"), op.get('gitignore', False))
     check('no_hidden', _('Ignore all &hidden files/folders'), op.get('no_hidden', True))
-    # met1+ lazy auto-refresh (see projman_autorefresh): re-scan the
+    # lazy auto-refresh (see projman_autorefresh): re-scan the
     # folder under a click / the resting key selection / the visible
     # unfolded folders on focus return - one scandir per interaction,
     # no watchers; default on

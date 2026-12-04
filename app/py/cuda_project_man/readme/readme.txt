@@ -368,11 +368,13 @@ The search runs in the background, so even a huge folder tree never
 hangs CudaText, and the result is LIVE: rows appear while the scan runs
 (a status line under the field counts the matches), and deeper levels
 load lazily when you expand them - a big match list never floods the
-tree at once. The x button at the right of the field cancels a running
-search and KEEPS everything found so far; with no search running, x (or
-Esc) clears the filter and restores the tree with the folds and the
-selection from before the filtering. The scan starts 0.4 s after the
-typing pauses, not on every keystroke.
+tree at once. Esc cancels a running search and KEEPS everything found
+so far (a second Esc clears the filter and restores the tree with the
+folds and the selection from before the filtering); the field's own
+x button clears the text like any search box. The field is a themed
+control (it follows light/dark UI themes), its dropdown arrow drops
+down the history of the recent searches. The scan starts 0.4 s after
+the typing pauses, not on every keystroke.
 
 The scan order is PRIORITIZED, so what you are most likely looking for
 is found first, and each priority region is scanned to its FULL END
@@ -385,9 +387,7 @@ anything else starts), and the path down to it is walked first. While
 a filter is active, the selection and the expansions from before the
 typing stay in effect for every re-scan. Nothing changes about WHAT is
 found - only the order in which matches appear while the scan runs.
-While a search is running, the x button turns RED - a clear signal
-that clicking it cancels the running search and keeps everything
-found so far. The result tree grows WITHOUT flicker: new findings
+The result tree grows WITHOUT flicker: new findings
 are inserted in place while the scan runs (only new rows appear,
 nothing jumps), and the tree is refilled once when the search
 finishes.
@@ -662,15 +662,20 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                           on any folder node (the file's PARENT folder
                           for a clicked file), on keyboard navigation
                           after the selection rests ~0.35 s on a
-                          folder, and on focus return for the VISIBLE
-                          unfolded folders (at most 50, at most once
-                          per 2 s - one os.scandir per folder, only
-                          the changed rows are added/removed in place,
-                          the expanded state and the selection are
-                          kept, an unchanged folder is not touched at
-                          all). Never during Ctrl/Shift multi-selection,
-                          drag&drop, or while the tree filter runs.
-                          Default: on.
+                          folder, and when the app is activated again
+                          (on_app_activate) for the VISIBLE unfolded
+                          folders (at most 50, at most once per 2 s -
+                          one os.scandir per folder, only the changed
+                          rows are added/removed in place, the expanded
+                          state and the selection are kept, an
+                          unchanged folder is not touched at all). A
+                          dead root node (its folder/file was removed
+                          from the disk) is NEVER auto-removed from
+                          the tree - it stays marked with the error
+                          icon; only "Stop tracking" or "Clean up
+                          missing paths" removes it. Never during
+                          Ctrl/Shift multi-selection, drag&drop, or
+                          while the tree filter runs. Default: on.
 
 
   Read '.gitignore' of

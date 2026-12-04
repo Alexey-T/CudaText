@@ -1314,7 +1314,7 @@ class Command:
         "goto_open": False,
         "sort_order": "ext",
         "always_sync": False,
-        # met1+ lazy auto-refresh of the tree (see projman_autorefresh):
+        # lazy auto-refresh of the tree (see projman_autorefresh):
         # re-scan the folder under a click / the resting key selection /
         # the visible unfolded folders on focus return; default on - it
         # costs one scandir per user interaction and never rebuilds an
@@ -1375,18 +1375,14 @@ class Command:
     #: current filter text ('' = no filtering)
     tree_filter = ''
     #: obsolete - was the Editor object of the 'editor_edit' filter
-    #: field; the field is a plain 'combo' now, its text lives in the
-    #: dialog 'val' prop (kept None; class attr for old pickled
-    #: nothing - safe placeholder)
-    filter_ed = None
     #: index of the filter field's control (set in init_form_main;
     #: -1 before the panel is built, so key handling before that
     #: treats every keystroke as a tree keystroke)
     filter_ctl_index = -1
-    #: full (shown) width of the filter's (x) button, set in
-    #: init_form_main; the hidden state collapses the button to w=0
-    #: (see _filter_cancel_btn_update)
-    _filter_cancel_w = 0
+    #: Editor object of the 'editor_combo' filter field (None only
+    #: when the control was not created - an old CudaText build; every
+    #: read/write then sees '' and never raises)
+    _filter_ed = None
     #: folds/selection captured when the filtering started, restored
     #: when it is cleared
     _filter_saved_folds = None
@@ -1458,7 +1454,7 @@ class Command:
     #: gap (seconds) after the last typed char which resets the buffer
     TYPEAHEAD_TIMEOUT = 1.2
 
-    #--- met1+ lazy auto-refresh state (see projman_autorefresh) -----
+    #--- lazy auto-refresh state (see projman_autorefresh) -----
     #: the running _RescanWorker (one at a time; None = idle)
     _ar_worker = None
     #: folder paths queued while the worker runs (a set: one pending
@@ -1814,106 +1810,48 @@ class Command:
             cell_h, _pitch = editor_default_metrics()
             if cell_h:
                 EH = max(EH, cell_h + 8)
-        #---- cancel (x) tile at the right of the filter field ----
-        # ONE control for BOTH states - the SAME design, only the
-        # color changes (this is the fix for the styling mismatch of
-        # the earlier two-control pair: a themed button_ex next to a
-        # colored panel can never look the same, and the panel missed
-        # the 2px margin the button had). The control is a
-        # 'colorpanel' (TATPanelColor): a windowed control that paints
-        # its whole face from its Color/Font.Color properties (what
-        # the dialog API can actually recolor at runtime - a
-        # button_ex is a TATButton which paints from its theme record
-        # and cannot be recolored), centers its caption itself, and
-        # fires 'on_click' (the engine wires click events for every
-        # control, DoControl_InitPropsObject). CanFocus()=false in
-        # TATPanelColor, so clicking it never steals the keyboard
-        # focus from the filter field.
-        # Created BEFORE the edit: the edit's right edge is anchored
-        # to this tile's left edge (that is what keeps the 2px margin
-        # between them - the anchor chain survives, because the tile
-        # is never hidden-with-width-0 while text exists).
-        # Clicking it cancels a RUNNING search (the tree keeps its
-        # current content, the status line reports what was found so
-        # far); when no search is running it clears the filter, like
-        # the x of a usual search box.
-        # COLORS: the passive look comes from the UI THEME
-        # (ButtonBgPassive / ButtonFont - the colors CudaText's own
-        # buttons use, so the tile blends with the theme on light and
-        # dark themes alike); a running search turns the face red and
-        # the glyph white (_filter_cancel_btn_update). apply_panel_
-        # theme() re-reads the passive pair when the theme changes.
-        # GEOMETRY - ANCHORS ONLY, no x/y/w/h at runtime:
-        #   a_r ('', ']') + sp_r 2   right edge glued to the panel
-        #                             edge, 2px from it
-        #   a_l None                  no left anchor: the tile keeps
-        #                             its width and only MOVES with
-        #                             the panel's right edge
-        #   a_t/a_b ('f_filter',     vertical glue to the filter
-        #   '['/']' + sp 0)          field - the same height as it at
-        #                             every DPI / GUI height
-        # 'a_l': None is REQUIRED: the LCL default is akLeft=on, and
-        # with the left anchor kept, the left edge stays pinned while
-        # the right edge follows the panel - the tile would stretch
-        # across the whole filter row. With akLeft removed, setting
-        # 'w': 0 (the idle state) moves the left edge to the panel's
-        # right edge, which is what lets the edit grow over the row.
-        # The tile's TOP+BOTTOM are re-anchored to the edit AFTER the
-        # edit is created (below): the engine resolves the control
-        # name of an anchor only if that control already exists.
-        colors = _favorites.get_theme_ui_colors()
-        self._filter_x_passive_bg = colors['btn_bg'] \
-            if colors['btn_bg'] is not None else 0xCCCCCC
-        self._filter_x_passive_font = colors['btn_font'] \
-            if colors['btn_font'] is not None else 0x000000
-        n = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='colorpanel')
-        dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, index=n, prop={
-            'name': 'pnl_fcancel',
-            'a_t': ('bar', ']'),
-            'sp_t': 2,
-            'a_l': None,
-            'a_r': ('', ']'),
-            'sp_r': 2,
-            'w': EH,
-            'h': EH,
-            'cap': '×',
-            'color': self._filter_x_passive_bg,
-            'font_color': self._filter_x_passive_font,
-            'vis': False,
-            'hint': _('Cancel the running search\r(or clear the filter when no search is running)'),
-            # CLICK WIRING - the engine PRE-ASSIGNS the colorpanel's
-            # OnClick to DoOnChange (the 'colorpanel' creation block in
-            # proc_customdialog.pas), so the generic DoOnClick wiring
-            # (which fires the 'on_click' prop) is SKIPPED for this
-            # control type ('if not Assigned(Ctl.OnClick)'). A click
-            # therefore fires 'on_change' - and ONLY with 'act': True,
-            # for DoOnChange gates on FActive, which is false by
-            # default and auto-true only for 'button*' types. This is
-            # the EXACT wiring of the old button_ex cancel button,
-            # which worked via on_change + the button's act=True.
-            'act': True,
-            'on_change': self.panel_filter_cancel_click,
-        })
-        # 'combo' (TComboBox, csDropDown - the API the dialog-API test
-        # plugin's test_combo uses), NOT 'editor_combo' (TATComboEdit):
-        # the editor combo's own native 'x' clear button would DOUBLE
-        # the panel's own (x) cancel tile right next to it, while the
-        # plain combo shows only the dropdown arrow and its 'items'
-        # list carries the same HISTORY of the recent search keywords
-        # (TAB-separated here; PROP_COMBO_ITEMS of the editor combo
-        # used '\n'). The text is readable/writable with the dialog
-        # 'val' prop, and typing fires on_change like the edit did
-        n = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='combo')
+        #---- filter field: 'editor_combo' (TATComboEdit) ----
+        # The THEMED one-line combo - the same control the options
+        # dialog's "Sorting order" rows and the Favorites window's
+        # filter use. The engine itself applies EditorApplyTheme to
+        # every TATSynEdit-family control at creation AND on every
+        # UI-theme change (its pass over the docked plugin dialogs),
+        # so the field follows light/dark themes with zero plugin
+        # code - the plain OS 'combo' (TComboBox) it replaced was
+        # painted by the OS in OS colors and ignored every theme (the
+        # same reason the options dialog moved off 'combo_ro',
+        # issue #6634): its edit box, its dropdown list, the border
+        # and the texthint are all theme-painted.
+        # The control brings its own native 'x' clear button at the
+        # right end, which REPLACED the plugin's former (x) 'pnl_fcancel'
+        # tile (two clear buttons side by side would only confuse) -
+        # the engine paints it, it follows the theme, and it shows
+        # only while the field has text. The search-cancel verb of
+        # the old tile lives on the Esc key (_esc_on_filter).
+        # The dropdown arrow shows the HISTORY of the recent searches
+        # (PROP_COMBO_ITEMS, '\n'-separated). The text is read/written
+        # through the Editor object (the dialog 'val' prop does not
+        # serve editor-family controls).
+        n = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='editor_combo')
         # stored for _filter_edit_focused(): the form's 'focused' prop
         # is a control index, like this n
         self.filter_ctl_index = n
+        # the Editor of the combo: kept None only when the control was
+        # not created (an old CudaText build) - every read/write then
+        # sees '' and never raises
+        try:
+            self._filter_ed = Editor(
+                dlg_proc(self.h_dlg, DLG_CTL_HANDLE, index=n) or 0)
+        except Exception:
+            log_error('Project Manager: cannot access the filter field')
+            self._filter_ed = None
         dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, index=n, prop={
             'name': 'f_filter',
             'a_t': ('bar', ']'),
             'sp_t': 2,
             'a_l': ('', '['),
             'sp_l': 2,
-            'a_r': ('pnl_fcancel', '['),
+            'a_r': ('', ']'),
             'sp_r': 2,
             'h': EH,
             'act': True,
@@ -1926,38 +1864,24 @@ class Command:
             'hint': _('Show only the files/folders whose name matches.\rThe arrow button drops down the recent searches;\rEsc stops the running search, second Esc clears it'),
             'on_change': self.panel_filter_on_change,
         })
-        # the HISTORY of the searched keywords (the combo's 'items'
-        # dropdown list, TAB-separated): offered at once, updated on
-        # every applied search. Kept in the plugin's store file - the
-        # Favorites window's filter has its OWN separate history in
-        # its own store
-        try:
-            dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='f_filter',
-                     prop={'items': '\t'.join(
-                         self.options.get('filter_history', []))})
-        except Exception:
-            log_error('Project Manager: cannot fill the filter '
-                      'history dropdown')
-        # 'edit_font_size' override: a plain LCL combo renders at the
-        # UI font - the same oversized-in-the-small-box problem the
-        # option solves for the editor combos
+        # the HISTORY of the searched keywords (the combo's dropdown
+        # list, PROP_COMBO_ITEMS, '\n'-separated): offered at once,
+        # updated on every applied search. Kept in the plugin's store
+        # file - the Favorites window's filter has its OWN separate
+        # history in its own store
+        if self._filter_ed:
+            try:
+                self._filter_ed.set_prop(PROP_COMBO_ITEMS, '\n'.join(
+                    self.options.get('filter_history', [])))
+            except Exception:
+                log_error('Project Manager: cannot fill the filter '
+                          'history dropdown')
+        # 'edit_font_size' override: the combo is a TATSynEdit subclass,
+        # the ctl 'font_size' prop works on it (it paints with its own
+        # font) - the same override the options dialog's combos take
         if edit_fs:
             dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='f_filter',
                      prop={'font_size': edit_fs})
-        # 'f_filter' exists now: glue the cancel tile's top and bottom
-        # edges to the edit's ones (0 spacing) - the tile always keeps
-        # the same height as the filter field, at any DPI / GUI height
-        dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='pnl_fcancel', prop={
-            'a_t': ('f_filter', '['),
-            'sp_t': 0,
-            'a_b': ('f_filter', ']'),
-            'sp_b': 0,
-        })
-        # the tile starts HIDDEN and collapsed: with no filter text
-        # and no running search there is nothing it could do (every
-        # later filter change calls _filter_cancel_btn_update)
-        self._filter_cancel_w = EH
-        self._filter_cancel_btn_update()
         #---- filter status line (between the filter and the tree) ----
         # While the filter field is not empty, it ALWAYS shows what the
         # background search is doing: "searching... N match(es) so far"
@@ -2078,13 +2002,11 @@ class Command:
             if lbl:
                 dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='lbl_fstat',
                          prop=lbl)
-            # the cancel tile's passive colors follow the theme too
-            # (its red running face is a state, not a theme color):
-            # re-read them and re-assert on the current state
-            if colors['btn_bg'] is not None:
-                self._filter_x_passive_bg = colors['btn_bg']
-            if colors['btn_font'] is not None:
-                self._filter_x_passive_font = colors['btn_font']
+            # the filter field needs no theme work of ours anymore: the
+            # 'editor_combo' is re-themed by the engine itself (its pass
+            # over the docked plugin dialogs re-applies
+            # EditorApplyTheme to every TATSynEdit-family control) -
+            # the former (x) tile's passive colors are gone with the tile
             self._filter_cancel_btn_update()
         except Exception:
             log_error('Project Manager: cannot apply the UI theme '
@@ -2096,9 +2018,6 @@ class Command:
             ui_fs = option_font_size(self.options.get('ui_font_size'))
             if ui_fs:
                 dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='tree',
-                         prop={'font_size': ui_fs})
-                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
-                         name='pnl_fcancel',
                          prop={'font_size': ui_fs})
         except Exception:
             log_error('Project Manager: cannot re-apply '
@@ -4176,7 +4095,7 @@ class Command:
         finally:
             tree_proc(self.tree, TREE_UNLOCK)
 
-        # a full refresh rebuilt the tree: the met1+ cached snapshots
+        # a full refresh rebuilt the tree: the auto-refresh cached snapshots
         # belong to the old node handles - drop them (the TTL stamps
         # too: every level was just re-read from disk)
         if parent is None:
@@ -4223,6 +4142,7 @@ class Command:
         sort_order = self.options.get('sort_order', 'ext')
 
         unfold = parent is None
+        dead_roots = set()
         if parent is None:
             # clear tree
             tree_proc(self.tree, TREE_ITEM_DELETE, 0)
@@ -4246,9 +4166,17 @@ class Command:
             # node (see _add_favorites_section)
             self._add_favorites_section(parent)
 
-            nodes = map(Path, self.project.get("nodes", []))
+            # the nodes list is snapshotted first (sorted like the
+            # tree shows them); the DEAD ones (path gone on disk) are
+            # kept in the list below, marked ICON_BAD - a root node is
+            # the user's explicit tracking, never auto-removed
+            nodes = list(map(Path, self.project.get("nodes", [])))
             if sort_order != '':
                 nodes = sorted(nodes, key=Command.node_ordering_direntry)
+            for pnode in nodes:
+                spath = str(pnode)
+                if not os.path.exists(spath):
+                    dead_roots.add(spath)
         else:
             fn = str(self.get_location_by_index(parent)) # str() is required for old Python 3.5 for os.scandir()
             # a path-less parent must never be scanned: the tree's
@@ -4290,6 +4218,11 @@ class Command:
             sname = path.name
             if is_win_root(spath) or (not sname):
                 sname = spath
+            elif spath in dead_roots:
+                # dead root: KEEP the node (never auto-untrack it), mark
+                # it with the error icon; the hidden/ignored checks do
+                # not apply to a path which does not exist at all
+                pass
             elif self.options.get("no_hidden", True) and is_hidden(spath):
                 continue
             elif self.is_filename_ignored(spath, is_dir):
@@ -4297,7 +4230,10 @@ class Command:
             elif self.is_opened_project_file(spath):
                 continue
 
-            imageindex = self._node_icon(spath, sname, is_dir)
+            if spath in dead_roots:
+                imageindex = self.ICON_BAD
+            else:
+                imageindex = self._node_icon(spath, sname, is_dir)
 
             index = tree_proc(
                 self.tree,
@@ -4323,7 +4259,7 @@ class Command:
         if unfold:
             tree_proc(self.tree, TREE_ITEM_UNFOLD, parent)
 
-    #------------- met1+ lazy auto-refresh (see projman_autorefresh) --
+    #------------- lazy auto-refresh (see projman_autorefresh) ------
 
     def _autorefresh_blocked(self):
         """True when NO auto-refresh may run right now. The guards:
@@ -4516,7 +4452,14 @@ class Command:
                                 bool(p.get('sub_items'))))
         if _ar.rows_equal(old, rows):
             # unchanged: refresh the snapshot stamp only - no tree call
-            # at all (no repaint, no selection churn)
+            # at all (no repaint, no selection churn). A folder which
+            # READS again after a failed scan (marked ICON_BAD, a dead
+            # or unreachable path which came back) loses the error icon
+            prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, node)
+            if prop and prop.get('icon', -1) == self.ICON_BAD:
+                tree_proc(self.tree, TREE_ITEM_SET_ICON, node,
+                          image_index=self._node_icon(
+                              path, os.path.basename(path), True))
             self._ar_snapshots[path] = rows
             return
         # remember the selection to restore: the diff can delete its
@@ -4572,31 +4515,37 @@ class Command:
         pending.discard(path)
         self._autorefresh_start(path)
 
-    def _autorefresh_keynav_arm(self, moved_to=None):
-        """(Re)arm the one-shot keynav debounce: the folder under the
-        selection is queued only after the user stops moving it
-        (AUTOREFRESH_KEY_DEBOUNCE_MS after the last navigation key).
-        `moved_to` records where the selection is now; a request fires
-        only when it really moved (the engine can report key events
-        which keep the same node selected)."""
+    def _autorefresh_keynav_arm(self):
+        """(Re)arm the one-shot keyboard-navigation debounce: the folder
+        under the selection is queued only after the selection RESTS
+        (AUTOREFRESH_KEY_DEBOUNCE_MS after the LAST navigation key), so
+        arrowing through a screenful of nodes fires ONE re-scan, of
+        the node it lands on.
+
+        Armed from form_key_down, which runs BEFORE the tree control
+        moves the selection with the key - so the arm must NOT read
+        the selection (it would record the PRE-move node, and the fire
+        would then always bail as 'the selection moved on'). The
+        current selection is read in fire(), after the move settles."""
         if self._autorefresh_blocked():
             return
-        sel = self.selected
-        if sel is None or sel == self._ar_last_sel:
-            return
-        self._ar_last_sel = sel if moved_to is None else moved_to
         timer_proc(TIMER_STOP, self._autorefresh_keynav_fire, 0)
         timer_proc(TIMER_START_ONE, self._autorefresh_keynav_fire,
                    _ar.AUTOREFRESH_KEY_DEBOUNCE_MS)
 
     def _autorefresh_keynav_fire(self, tag=None):
-        """The keynav debounce passed: the selection rested - queue the
-        folder under it (a folder node itself, a file node's parent)."""
+        """The keynav debounce passed: the selection rested somewhere -
+        queue the folder under it (a folder node itself, a file node's
+        parent folder). Skipped when the selection did not really move
+        since the last landing (repeated keys on the same node are not
+        a navigation - nothing new to look at), and when a click already
+        re-scanned the same node (_ar_last_sel is set there too)."""
         if self._autorefresh_blocked():
             return
         sel = self.selected
-        if sel is None or sel != self._ar_last_sel:
+        if sel is None or sel == self._ar_last_sel:
             return
+        self._ar_last_sel = sel
         self._autorefresh_queue(self._autorefresh_folder_of_item(sel))
 
     def _autorefresh_on_click(self, item):
@@ -4635,11 +4584,11 @@ class Command:
             self._ar_scanned_at[path] = time.monotonic()
 
     def _autorefresh_on_focus(self):
-        """The focus trigger (on_tab_change fires on app focus-in too):
-        the user came back to CudaText - queue the VISIBLE UNFOLDED
-        folders (the filled levels only, capped). Throttled to one
-        round per AUTOREFRESH_FOCUS_MIN_SEC: the alt-tab spam stays
-        free, and the per-folder TTL covers the rest."""
+        """The focus trigger (on_app_activate - the user came back to
+        CudaText): queue the VISIBLE UNFOLDED folders (the filled
+        levels only, capped). Throttled to one round per
+        AUTOREFRESH_FOCUS_MIN_SEC: the alt-tab spam stays free, and
+        the per-folder TTL covers the rest."""
         if self._autorefresh_blocked():
             return
         now = time.monotonic()
@@ -4664,11 +4613,14 @@ class Command:
 
     def _filter_text(self):
         """Current text of the tree filter field, '' on any error. The
-        field is a plain 'combo' control: its text is the dialog 'val'
-        prop (csDropDown keeps it an editable text field)."""
+        field is an 'editor_combo' (TATComboEdit): the text lives in
+        the Editor object, not in the dialog 'val' prop (which does
+        not serve editor-family controls)."""
+        ed_f = self._filter_ed
+        if ed_f is None:
+            return ''
         try:
-            return str(dlg_proc(self.h_dlg, DLG_CTL_PROP_GET,
-                                name='f_filter').get('val', ''))
+            return str(ed_f.get_text_all() or '')
         # intentional silence: documented '' contract - the dialog is
         # gone only while it is closing
         except Exception:
@@ -4677,9 +4629,11 @@ class Command:
     def _filter_set_text(self, text):
         """Programmatically replace the tree filter field's text (used
         to clear it); never raises."""
+        ed_f = self._filter_ed
+        if ed_f is None:
+            return
         try:
-            dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='f_filter',
-                     prop={'val': text})
+            ed_f.set_text_all(str(text))
         # intentional silence: documented never-raises contract (used
         # while the dialog closes)
         except Exception:
@@ -4734,57 +4688,15 @@ class Command:
         self.apply_tree_filter(text)
 
     def _filter_cancel_btn_update(self):
-        """Show the filter's (x) tile only while it can do something:
-        while the filter field has text, or a background search is
-        running. It is ONE 'colorpanel' control for both states, so
-        the design is IDENTICAL in both - only the COLORS change:
-        the passive theme pair (ButtonBgPassive/ButtonFont, see
-        init_panel) normally, red face + white glyph while a search
-        runs. With no text and no search the tile is hidden AND
-        collapsed to zero width, so the filter field stretches over
-        the full row (the field's right edge is anchored to the
-        tile's LEFT edge; a hidden control keeps its bounds, so only
-        hiding it would leave an empty gap at the right of the
-        field). Called at panel build, on every filter-field change
-        and whenever a scan starts or ends."""
-        if not self.h_dlg:
-            return
-        text = self._filter_text()
-        w = self._filter_worker
-        searching = (w is not None) and (not w.done)
-        try:
-            if searching:
-                # red face, white glyph: a clear signal that the click
-                # cancels the RUNNING search. Geometry keeps the
-                # cached square width (a search runs only with text,
-                # so the tile is already placed - only colors change)
-                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
-                         name='pnl_fcancel', prop={
-                             'w': self._filter_cancel_w,
-                             'vis': True,
-                             'color': 0x0000FF,        # red (BGR)
-                             'font_color': 0xFFFFFF,   # white glyph
-                         })
-            elif text:
-                # passive look: the theme colors captured at panel
-                # build (re-read by apply_panel_theme on theme change)
-                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
-                         name='pnl_fcancel', prop={
-                             'w': self._filter_cancel_w,
-                             'vis': True,
-                             'color': self._filter_x_passive_bg,
-                             'font_color': self._filter_x_passive_font,
-                         })
-            else:
-                # idle: hidden and collapsed, the field takes the row
-                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
-                         name='pnl_fcancel', prop={
-                             'w': 0,
-                             'vis': False,
-                         })
-        except Exception:
-            log_error('Project Manager: cannot update '
-                      'the filter cancel button')
+        """Former state sync of the (x) 'pnl_fcancel' tile of the filter
+        row: the tile is GONE - the filter field is an 'editor_combo'
+        (TATComboEdit) whose OWN native 'x' clear button took the job
+        (engine-painted, theme-following, shown only while the field
+        has text). The search-cancel verb of the old tile lives on the
+        Esc key (see _esc_on_filter). The calls are kept as no-ops so
+        the filter state machine is untouched; they can all go away in
+        a later cleanup."""
+        return
 
     def _filter_history_add(self, text):
         """Put a keyword into the search-keyword history - the dropdown
@@ -4813,9 +4725,11 @@ class Command:
         except Exception:
             log_error('Project Manager: cannot save '
                       'the filter history to the store')
+        ed_f = self._filter_ed
+        if ed_f is None:
+            return
         try:
-            dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='f_filter',
-                     prop={'items': '\t'.join(items)})
+            ed_f.set_prop(PROP_COMBO_ITEMS, '\n'.join(items))
         # intentional silence: the dialog is closing (or the control
         # was not created) - the history itself is already updated
         except Exception:
@@ -4906,17 +4820,16 @@ class Command:
                 self._filter_select_by_path(self._filter_saved_sel)
 
     def panel_filter_cancel_click(self, id_dlg, id_ctl, data='', info=''):
-        """The x button at the right of the filter field (it is only
-        visible while the field has text or a search is running - see
-        _filter_cancel_btn_update). While a search is RUNNING (the
-        background worker) it CANCELS the search: the tree is rebuilt
-        from the findings SO FAR, so they stay visible and browsable
-        (expanding their folders keeps refilling exactly those rows),
-        the status line reports what was found, and the filter text
-        stays - the user can keep browsing what is shown (so the
-        button stays visible). With no search running, it clears the
-        filter, like the x button of a usual search box - and the
-        button hides with the text gone."""
+        """Cancel the running tree filter search (Esc path - the former
+        (x) tile of the pre-editor_combo filter field; the combo's own
+        native 'x' only clears the text, this verb cancels the SEARCH).
+        While a search is RUNNING (the background worker) it CANCELS
+        the search: the tree is rebuilt from the findings SO FAR, so
+        they stay visible and browsable (expanding their folders keeps
+        refilling exactly those rows), the status line reports what
+        was found, and the filter text stays - the user can keep
+        browsing what is shown. With no search running, it clears the
+        filter, like the x button of a usual search box."""
         if not self.tree:
             return
         w = self._filter_worker
@@ -5934,16 +5847,9 @@ class Command:
                     dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
                              name='lbl_fstat',
                              prop={'font_size': lbl_fs})
-            # the x tile keeps the field's height via its anchors;
-            # its cached WIDTH is the same value (a square tile)
-            self._filter_cancel_w = h
-            self._filter_cancel_btn_update()
             ui_fs = option_font_size(self.options.get('ui_font_size'))
             if ui_fs:
                 dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, name='tree',
-                         prop={'font_size': ui_fs})
-                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
-                         name='pnl_fcancel',
                          prop={'font_size': ui_fs})
         except Exception:
             log_error('Project Manager: cannot apply '
@@ -8249,7 +8155,7 @@ class Command:
         # stop the background filter scan and its progress timer: no
         # dialog/tree updates may run after this point
         self._filter_cancel_scan()
-        # stop the met1+ auto-refresh timers as well (its worker only
+        # stop the auto-refresh timers as well (its worker only
         # touches the disk and can die out on its own; the timers
         # would fire into a closing panel)
         self._autorefresh_reset()
@@ -8865,16 +8771,23 @@ class Command:
         path = self.get_location_by_index(data)
 
         if not path.is_dir():
-            tree_proc(self.tree, TREE_ITEM_DELETE, data)
-            if str(path) in self.project["nodes"]:
-                self.project["nodes"].remove(str(path))
-                self._fire_project_nodes_removed()
+            # a DEAD node is never auto-removed: the user tracks the
+            # folder/file explicitly, only "Stop tracking" removes a
+            # root node. The node stays, marked with the error icon
+            # (ICON_BAD, the same marker a broken symlink's node gets)
+            # so the user sees it is gone on disk; its level cannot be
+            # refilled (nothing to scan), and the next F5 / expand
+            # keeps it visible. "Clean up missing paths..." or "Stop
+            # tracking" is the explicit way to remove it.
+            if info.image != self.ICON_BAD:
+                tree_proc(self.tree, TREE_ITEM_SET_ICON, data,
+                          image_index=self.ICON_BAD)
             return
 
         if info.image != self.ICON_DIR:
             return
 
-        # met1+ auto-refresh: the level the expand is about to refill
+        # auto-refresh: the level the expand is about to refill
         # is re-read from disk right here - drop this folder's cached
         # snapshot and start its TTL window, so a click right after an
         # expand does not re-scan the same folder (see
@@ -9063,7 +8976,7 @@ class Command:
         if item is None:
             return
 
-        # met1+ auto-refresh (see projman_autorefresh): the folder under
+        # auto-refresh (see projman_autorefresh): the folder under
         # the CLICK is re-scanned - the agreed #6721 behavior. Runs after
         # the drag/multi-select guards above, so a Ctrl/Shift click and a
         # drag-release click never refresh anything; 'fresh' bypasses
@@ -9438,16 +9351,15 @@ class Command:
         if not reg_key and self._typeahead_key(id_ctl):
             return False  # block key
 
-        # met1+ auto-refresh: a NAVIGATION key (Up/Down/PgUp/PgDn/Home/
-        # End) arms the debounce - the folder under the RESTING selection
-        # is re-scanned once the user stops moving it (the selection
-        # must really move: a key which kept the same node is not a
-        # navigation). Must run BEFORE LCL moves the selection would be
-        # too late - it runs here only to arm; _autorefresh_keynav_fire
-        # reads the selection when the debounce has passed.
+        # lazy folder auto-refresh: a NAVIGATION key (Up/Down/PgUp/
+        # PgDn/Home/End) arms the one-shot debounce - the folder under
+        # the RESTING selection is re-scanned once the user stops
+        # moving it (one re-scan for the whole key sweep, not one per
+        # key). This runs BEFORE the tree moves the selection with the
+        # key, so it only ARMS the timer; _autorefresh_keynav_fire
+        # reads the selection after the debounce, when it has settled.
         if not reg_key and id_ctl in _ar.NAVIG_KEYS:
-            # the key is handled by the tree itself - arm the debounce,
-            # do not block the key
+            # the key is handled by the tree itself - do not block it
             self._autorefresh_keynav_arm()
 
         # the two open styles of issue #6441: Space opens like a click
@@ -10462,17 +10374,24 @@ class Command:
 
     def on_tab_change(self, ed_self):
 
-        # met1+ auto-refresh: the focus trigger. on_tab_change fires
-        # when the user comes back to CudaText too (app focus-in re-
-        # reports the current tab), which is exactly when the tree is
-        # stalest (files were changed in the terminal / the file
-        # manager / another tool). Re-scans the VISIBLE UNFOLDED
-        # folders, throttled (see _autorefresh_on_focus).
-        self._autorefresh_on_focus()
-
         if self.options.get('always_sync', False):
             if self.tree:
                 self.sync_to_ed()
+
+    def on_app_activate(self, ed_self):
+        """App activation event (fired with a ~500 ms debounce by the
+        core when CudaText becomes the active app again - the lazy
+        subscription 'on_app_activate~' in install.inf keeps the
+        plugin load off a mere alt-tab when it is not loaded yet).
+
+        This is the focus trigger of the lazy folder auto-refresh: the
+        moment the user comes back from the terminal / the OS file
+        manager / the browser is exactly when the tree is stalest -
+        files may have changed while CudaText was in the background.
+        Re-scans the VISIBLE UNFOLDED folders, throttled to one round
+        per couple of seconds (see _autorefresh_on_focus) - alt-tab
+        spam costs nothing, the per-folder TTL covers the rest."""
+        self._autorefresh_on_focus()
 
     def on_state(self, ed_self, state):
         """App state events.
