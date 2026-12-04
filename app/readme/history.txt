@@ -6,7 +6,7 @@
 1.241.2 (2026/12)
 
 + add: Project Manager improvements; see changelog in py/cuda_project_man/readme/history.txt (by @badrelmers)
-+ add: 'fast way' of lexer-parsing is allowed is more cases, when option "lexer_folding_max_lines" takes effect (on big files), e.g. typing "+" inside identifier in JavaScript function-header now allows 'fast way' because folding is disabled and no folding cannot be broken by "+" (by Alexey with Z.ai)
++ add: 'fast way' of lexer-parsing is allowed is more cases, when option "lexer_folding_max_lines" takes effect (on big files), e.g. typing "+" inside an identifier in JavaScript function-header now allows 'fast way' because folding is disabled and no folding can be broken by "+" (by Alexey with Z.ai)
 
 1.241.1 (2026/12)
 
