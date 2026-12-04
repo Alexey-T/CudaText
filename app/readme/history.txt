@@ -6,6 +6,7 @@
 1.241.2 (2026/12)
 
 + add: Project Manager improvements; see changelog in py/cuda_project_man/readme/history.txt (by @badrelmers)
++ add: 'fast way' of lexer-parsing is allowed is more cases, when option "lexer_folding_max_lines" takes effect (on big files), e.g. typing "+" inside identifier in JavaScript function-header now allows 'fast way' because folding is disabled and no folding cannot be broken by "+" (by Alexey with Z.ai)
 
 1.241.1 (2026/12)
 
@@ -21,7 +22,7 @@
 
 1.241.0 (2026/12)
 
-+ add: new 'fast way' of lexer-parsing, without calling parser-thread (ie in the main thread), on editing inside a single line, with single caret. The effect of 'fast way' is visible mainly on big files (eg 10K lines C++ file) on older PCs (eg CPU Intel 3GHz)
++ add: new 'fast way' of lexer-parsing, without calling parser-thread (ie in the main thread), on editing inside a single line, with single caret. The effect of 'fast way' is visible mainly on big files (eg 10K lines C++ file) on older PCs (by Alexey with Z.ai)
 
 + add: Project Manager improvements: (by @badrelmers)
     - fix: a project did not reopen at CudaText start with "ui_reopen_session":false
