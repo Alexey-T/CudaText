@@ -1320,6 +1320,16 @@ class Command:
         # costs one scandir per user interaction and never rebuilds an
         # unchanged level
         "autorefresh": True,
+        # the optional lightweight POLLING mode: a repeating timer
+        # (every 'polling_seconds', 60 by default, min 5) which runs
+        # the two cheap halves of the focus round - the existence
+        # pass over the roots and a one-level scandir of the ROOT
+        # FOLDERS of the unfolded nodes. Off by default: the
+        # zero-cost interaction-driven model already covers a
+        # working session; the poll only adds 'what happens while I
+        # just sit and look at the tree'
+        "polling": False,
+        "polling_seconds": 60,
         "on_start": False,
         "on_start_activate": False,
         "favorites_add_opened_projects": False,
@@ -1455,6 +1465,15 @@ class Command:
     #: tree_on_unfold, whose refill would fight the rebuild's own
     #: programmatic unfolds
     _filter_rebuilding = False
+
+    #: True while a full refresh is about to re-apply the captured
+    #: selection after TREE_UNLOCK (refresh_int's fill skips its
+    #: anchor project-node select then - a restore is pending)
+    _refresh_restore_pending = False
+
+    #: True while the optional lightweight polling timer runs (the
+    #: 'polling' option) - started/stopped by _polling_apply_options
+    _polling_timer_on = False
     #: type-ahead buffer and the time of its last keystroke
     _ta_buf = ''
     _ta_time = 0.0
@@ -2053,6 +2072,11 @@ class Command:
 
         self.icon_init()
         self._tree_icon_constants()
+
+        # the optional lightweight polling timer (off by default):
+        # started here and re-started/stopped whenever the options
+        # change (see _polling_apply_options)
+        self._polling_apply_options()
 
         # color the form and the filter field with the current UI theme
         # (the tree and the toolbar are themed by the engine itself)
@@ -4145,6 +4169,9 @@ class Command:
             if prop:
                 sel_fn = prop.get('data', '')
                 sel_ctx = self._selected_context()
+        # tell refresh_int's fill whether the restore will re-select
+        # after the lock (its anchor select must be skipped then)
+        self._refresh_restore_pending = bool(sel_fn)
 
         # the Favorites section node is path-less (data=''), so
         # enum_all_getfolds cannot collect its unfold state the way it
@@ -4206,8 +4233,21 @@ class Command:
             # the context-aware single-select restore: a FOLDER node
             # keeps its selection across a refresh too, the EXACT node
             # of a twice-placed path is picked (not its root-node
-            # sibling), and exactly ONE node ends up selected
-            self._select_node(sel_fn, sel_ctx[1], sel_ctx[2])
+            # sibling), and exactly ONE node ends up selected.
+            # Runs OUTSIDE the tree lock: LCL's KeyDown handles
+            # Left/Right through FTreeNodes.FLastMultiSelected /
+            # Tree.Selected, and both the lock (BeginUpdate defers
+            # nothing here) and the selection-change rebind settle
+            # fully only after TREE_UNLOCK - re-selecting under the
+            # lock left the multiselect chain stale, and Left/Right
+            # then acted on a node that was no longer there (the keys
+            # looked dead until a click re-focussed a row).
+            if not self._select_node(sel_fn, sel_ctx[1], sel_ctx[2]):
+                items_root = tree_proc(self.tree, TREE_ITEM_ENUM_EX, 0)
+                if items_root:
+                    tree_proc(self.tree, TREE_ITEM_SELECT,
+                              items_root[0]['id'])
+        self._refresh_restore_pending = False
 
 
     def get_project_name(self):
@@ -4247,20 +4287,11 @@ class Command:
 
         unfold = parent is None
         dead_roots = set()
-        sel_restore = ''
-        sel_restore_ctx = ('', '', False)
         if parent is None:
-            # the FULL refresh is a rebuild: capture the selection's
-            # identity FIRST, while the old tree (and its selected
-            # node) still exists - after the clear below the node's
-            # props are gone and nothing could be restored. The
-            # CONTEXT (path + PARENT path + favorites flag), not the
-            # bare path: the same path can sit in the tree twice (a
-            # tracked root node next to the same folder nested in
-            # another node), and a bare-path restore picks the OTHER
-            # one of them - the user sees their selection jump
-            sel_restore_ctx = self._selected_context()
-            sel_restore = sel_restore_ctx[0]
+            # the FULL refresh is a rebuild: the caller (action_
+            # refresh) captures the selection's identity BEFORE the
+            # lock and re-selects it AFTER TREE_UNLOCK (see the
+            # comment at the method's tail) - nothing to do here
             # clear tree
             tree_proc(self.tree, TREE_ITEM_DELETE, 0)
             project_name = self.get_project_name()
@@ -4274,20 +4305,20 @@ class Command:
                 self.ICON_PROJ,
             )
 
-            # ANCHOR SELECTION - only when NOTHING is to be restored:
-            # the tree is multi-select (TREE_SET_MULSELECT), and LCL's
-            # TreeNode.Selected:=true ADDS to the selection - it never
-            # clears the previous one. Selecting the project node AND
-            # then the restored node would leave BOTH selected (the
-            # double-selection bug). With a restore pending, this
-            # anchor is skipped and the restore is the only
-            # selection; without one, the project node is the
-            # initial selection as before.
+            # ANCHOR SELECTION - only when NOTHING is to be restored
+            # by the caller: the tree is multi-select
+            # (TREE_SET_MULSELECT), and LCL's TreeNode.Selected:=true
+            # ADDS to the selection - it never clears the previous
+            # one. action_refresh skips this anchor when it captured
+            # a selection to re-apply after TREE_UNLOCK (its restore
+            # is then the only selection); without one, the project
+            # node is the initial selection as before.
             #select 1st node
-            if not sel_restore:
+            if not getattr(self, '_refresh_restore_pending', False):
                 items_root = tree_proc(self.tree, TREE_ITEM_ENUM_EX, 0)
-                tree_proc(self.tree, TREE_ITEM_SELECT,
-                          items_root[0]['id'])
+                if items_root:
+                    tree_proc(self.tree, TREE_ITEM_SELECT,
+                              items_root[0]['id'])
 
             # the project's attached favorites sit at the very top,
             # right below the project name and before every project
@@ -4398,14 +4429,15 @@ class Command:
         # restore pending, no anchor selection was made above, so this
         # is the ONLY selection - no double-selection. When its node
         # is gone, the fallback selects the project node alone.
-        if unfold and sel_restore:
-            if not self._select_node(sel_restore,
-                                      sel_restore_ctx[1],
-                                      sel_restore_ctx[2]):
-                items_root = tree_proc(self.tree, TREE_ITEM_ENUM_EX, 0)
-                if items_root:
-                    tree_proc(self.tree, TREE_ITEM_SELECT,
-                              items_root[0]['id'])
+        # the selection restore is NOT here anymore: a full refresh
+        # (parent None) always runs inside action_refresh's
+        # TREE_LOCK, and re-selecting under the lock leaves LCL's
+        # multiselect chain stale (Left/Right then act on a dead
+        # node - the fold keys looked dead after F5 until a click).
+        # action_refresh performs the SAME context-aware restore
+        # AFTER TREE_UNLOCK now. The single-node caller (tree_on_
+        # unfold, parent!=None) never restores anything (sel_
+        # restore stays '' there).
 
     #------------- lazy auto-refresh (see projman_autorefresh) ------
 
@@ -4794,13 +4826,27 @@ class Command:
 
     def _autorefresh_mark_root_alive(self, h):
         """The existence pass's un-mark: a dead-marked root's path came
-        back on disk - the normal folder icon replaces the red one
-        (the rows themselves appear on the expand / the next scan)."""
+        back on disk - the normal folder icon replaces the red one,
+        and the node gets its EXPANDER ARROW back: _node_mark_dead
+        deleted every child row of the dead node, and a childless
+        node shows no [+]/arrow - the restored folder looked
+        unexpandable until a full refresh. The placeholder child
+        (an empty-caption row, the same trick every lazy folder uses)
+        gives the node its arrow back; the real rows appear on the
+        expand / the next scan, exactly like any other folder."""
         path = str(self.get_location_by_index(h) or '')
+        if not self.tree or h is None or not path:
+            return
         tree_proc(self.tree, TREE_ITEM_SET_ICON, h,
                   image_index=self._node_icon(path,
                                                os.path.basename(path),
                                                True))
+        if not os.path.isdir(path):
+            return
+        kids = tree_proc(self.tree, TREE_ITEM_ENUM_EX, h) or []
+        if not kids:
+            # the empty placeholder child which carries the arrow
+            tree_proc(self.tree, TREE_ITEM_ADD, h, -1, '', -1)
 
     def _autorefresh_on_focus(self):
         """The focus trigger (on_app_activate - the user came back to
@@ -4836,6 +4882,57 @@ class Command:
         )
         # (b) the content round of the visible unfolded folders
         for path in _ar.focus_round_folders(self):
+            self._autorefresh_queue(path)
+
+    def _polling_apply_options(self):
+        """(Re)start or stop the optional lightweight POLLING timer
+        after the options changed (panel init, the options dialog's
+        OK, a config apply). The interval is read as SECONDS (the
+        'polling_seconds' option; the default 60, anything below
+        POLLING_MIN_SEC clamps to POLLING_MIN_SEC - the dialog
+        enforces it too, this is the safety net for hand-edited
+        config files)."""
+        want = self.options.get('polling', False)
+        sec = self._polling_seconds()
+        if self._polling_timer_on:
+            timer_proc(TIMER_STOP, self._polling_tick, 0)
+            self._polling_timer_on = False
+        if want and self.tree:
+            timer_proc(TIMER_START, self._polling_tick, sec * 1000)
+            self._polling_timer_on = True
+
+    def _polling_seconds(self):
+        """The polling interval in SECONDS, clamped to the minimum
+        (never below POLLING_MIN_SEC=5; the dialog's note says the
+        same - a faster poll would hammer the disk for nothing this
+        light cannot catch anyway)."""
+        try:
+            sec = int(self.options.get('polling_seconds',
+                                      _ar.POLLING_DEFAULT_SEC))
+        except (TypeError, ValueError):
+            sec = _ar.POLLING_DEFAULT_SEC
+        return max(_ar.POLLING_MIN_SEC, sec)
+
+    def _polling_tick(self, tag=''):
+        """The repeating lightweight POLL (the 'polling' option):
+        exactly the two cheap halves of the focus round, nothing
+        else - the existence pass over every root node (one
+        os.path.exists per root, red '!' on/off + the alive/arrow
+        fixes), then a one-level scandir of the ROOT FOLDERS of the
+        UNFOLDED nodes (see _ar.polling_round_folders) through the
+        normal auto-refresh queue (TTL, worker thread, in-place
+        diff). No watchers, no recursive walks: a few stats a
+        minute. Skipped whenever the interaction-driven triggers
+        are blocked (mid-drag, filter active, dialog applying) -
+        same guards, same safety."""
+        if self._autorefresh_blocked():
+            return
+        _ar.focus_roots_existence(
+            self,
+            self._autorefresh_mark_root_dead,
+            self._autorefresh_mark_root_alive,
+        )
+        for path in _ar.polling_round_folders(self):
             self._autorefresh_queue(path)
 
     def _autorefresh_reset(self):
@@ -8513,6 +8610,12 @@ class Command:
             return False #block opening
 
     def on_exit(self, ed_self):
+        # stop the optional polling timer first (intentional silence:
+        # a timer firing during the exit teardown must never break it)
+        try:
+            timer_proc(TIMER_STOP, self._polling_tick, 0)
+        except Exception:
+            pass
         # save the favorites window size now: a window still open at
         # the app exit never runs its on_close, so its last size would
         # be lost for the next start (intentional silence: saving must
@@ -8555,6 +8658,10 @@ class Command:
         if dialog_config(self.options):
             print(_('Project Manager: saving options'))
             self.save_options()
+
+            # the polling timer follows the option right now (start,
+            # stop, or re-interval) - not on the next restart
+            self._polling_apply_options()
 
             # the column options of an open/hidden Favorites window
             # (the attachment columns) follow the saved file right now
@@ -9557,49 +9664,78 @@ class Command:
             red = (0xC3, 0x2D, 0x36)     # dark red, readable on light+dark
             white = (255, 255, 255)
             px = [[red for _ in range(size)] for _ in range(size)]
-            # a white '!' across the face (an alert marker, not a
-            # delete cross): the bar with a cap, a gap, and the dot.
-            # Scaled with the size so every icon size shows the same
-            # proportions, antialiased by simple box coverage: every
-            # cell is written per run, coverage 0..1 -> blended color
+            # a white '!' across the face, drawn like a real
+            # exclamation: a ROUND dot, and a bar that TAPERS (its
+            # widest at the top, narrower toward the bottom) with a
+            # ROUNDED top cap and rounded bottom corners. Everything
+            # is computed on a unit grid and sampled with 2x2
+            # subsampling per pixel (4 samples), so the edges come
+            # out antialiased at every icon size - and the glyph is
+            # generated AT the imagelist's size, so nothing is ever
+            # stretched (the pixelation the old fixed 16px bitmap had
+            # on a 64px set)
+            def cov_dot(x, y):
+                """Coverage of the dot at (x, y), unit coords 0..1:
+                a disk of radius 0.09 at (0.5, 0.78)."""
+                dx = x - 0.5
+                dy = y - 0.78
+                r2 = dx * dx + dy * dy
+                r = 0.09
+                # 1 inside, falls to 0 over one pixel of the edge
+                edge = 1.0 / size
+                d = (r - (r2 ** 0.5)) / edge
+                return max(0.0, min(1.0, 0.5 + d))
+
+            def cov_bar(x, y):
+                """Coverage of the bar at (x, y), unit coords 0..1.
+                The bar runs from y=0.22 to y=0.60, centered at
+                x=0.5, its HALF-WIDTH tapering linearly from 0.085
+                at the top to 0.055 at the bottom. The top gets a
+                rounded cap (an added disk of the top radius at the
+                top center), the bottom corners are rounded by the
+                same radial fall-off used for the edges."""
+                if not 0.22 <= y <= 0.60:
+                    return 0.0
+                t = (y - 0.22) / (0.60 - 0.22)
+                half = 0.085 - t * 0.030
+                # distance outside the slab, in pixels of THIS icon
+                edge = 1.0 / size
+                dx = (abs(x - 0.5) - half) / edge
+                cov = max(0.0, min(1.0, 0.5 - dx))
+                # the rounded top cap: a disk of radius `half` at
+                # (0.5, 0.22) ORs onto the coverage (the slab alone
+                # would start with square corners)
+                rdx = x - 0.5
+                rdy = y - 0.22
+                rr = (rdx * rdx + rdy * rdy) ** 0.5
+                d_cap = (half - rr) / edge
+                cov = max(cov, max(0.0, min(1.0, 0.5 + d_cap)))
+                # the rounded bottom: the last `round` of the bar
+                # blends out - a disk of the BOTTOM half-width at
+                # (0.5, 0.60) caps the slab's end the same way
+                rdx = x - 0.5
+                rdy = y - 0.60
+                rr = (rdx * rdx + rdy * rdy) ** 0.5
+                d_bot = (0.055 - rr) / edge
+                cov = max(cov, max(0.0, min(1.0, 0.5 + d_bot)))
+                return cov
+
             def blend(cov, a, b):
                 return tuple(int(round(a[k] * (1 - cov) + b[k] * cov))
                              for k in range(3))
-            # bar: x spans the middle third-ish, y from ~22% to ~62%
-            bar_x0 = size * 7 // 24
-            bar_x1 = size * 17 // 24
-            bar_y0 = size * 21 // 96
-            bar_y1 = size * 60 // 96
-            # dot: centered, sized like the bar width
-            dot_r = max(1, (bar_x1 - bar_x0) // 2)
-            dot_cy = size * 78 // 96
-            # the bar's rounded cap: the top rows are inset by the
-            # rounding radius
-            cap = max(1, (bar_x1 - bar_x0) // 4)
+
+            # 2x2 subsampling: 4 samples per pixel, the average is
+            # the pixel's coverage - smooth edges at 16px already
             for y in range(size):
-                # rows above/below the bar body only matter where the
-                # cap/dot live; scan x once and paint what covers (y)
                 for x in range(size):
-                    # coverage of the '!' at (x, y): bar (with the top
-                    # cap rounding) or the dot
                     cov = 0.0
-                    if bar_x0 <= x < bar_x1 and bar_y0 <= y < bar_y1:
-                        # the cap: rows near the top are inset from the
-                        # left/right edges of the bar
-                        cap_in = cap - (y - bar_y0)
-                        if cap_in > 0:
-                            if x < bar_x0 + cap_in or x >= bar_x1 - cap_in:
-                                continue
-                        cov = 1.0
-                    # the dot: a filled square with rounded corners
-                    dx = abs(x - (bar_x0 + bar_x1 - 1) / 2)
-                    dy = abs(y - dot_cy)
-                    if dot_r > 1 and dx + dy <= dot_r + 0.5:
-                        cov = 1.0
-                    elif dot_r <= 1 and abs(x - (bar_x0 + bar_x1 - 1) / 2) \
-                            <= dot_r and abs(y - dot_cy) <= dot_r:
-                        cov = 1.0
-                    if cov:
+                    for sx in (0.25, 0.75):
+                        for sy in (0.25, 0.75):
+                            ux = (x + sx) / size
+                            uy = (y + sy) / size
+                            cov += cov_bar(ux, uy) + cov_dot(ux, uy)
+                    cov = min(1.0, cov / 4.0)
+                    if cov > 0.02:
                         px[y][x] = blend(cov, red, white)
             raw = b''.join(b'\x00' + b''.join(bytes(p) for p in row)
                            for row in px)
@@ -9724,14 +9860,18 @@ class Command:
             return
         try:
             imagelist_proc(self.tree_imglist, IMAGELIST_DELETE_ALL)
-            # the red '!' error icon's cache dies with the cleared
-            # imagelist (its index pointed into the OLD list) - reset
-            # it, so _icon_bad_red_index re-adds it to the REFILLED
-            # list, drawn at the NEW icon size. Without this the dead
-            # nodes kept the stale index after an icon-theme change
-            # and showed the wrong image / nothing at all (only a
-            # restart re-added it) - the bug fixed here.
+            # every index cache dies with the cleared imagelist:
+            # - the red '!' error icon's (built into the OLD list)
+            # - the FILE-NAME icon cache (_icon_cache: (name, is_dir,
+            #   locked) -> index, see _node_icon). Its stale values
+            #   are the wrong-icons bug: the refill RESTARTS the
+            #   indexes at 0, so an old 'text file' index can now
+            #   point at the star the new list placed there - a .txt
+            #   node showed the FAVORITES icon after a theme switch
+            #   until a restart cleared the cache. Both are re-built
+            #   on demand into the refilled list.
             self._icon_bad_red = None
+            _icon_cache.clear()
             self.icon_init()
             self._tree_icon_constants()
             # action_refresh (not _int): it keeps the tree's folds and

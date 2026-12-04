@@ -485,9 +485,12 @@ HOW THE FOLDER AUTO-REFRESH WORKS
 
 The project tree does NOT watch your folders. There is no background
 monitor, no OS file-system notification API (ReadDirectoryChangesW /
-inotify / FSEvents), no polling timer that wakes up every N seconds,
-and no per-folder thread. If you expect the tree to update itself
-while CudaText sits in the background, it will not - by design.
+inotify / FSEvents), and no per-folder thread. If you expect the tree
+to update itself while CudaText sits in the background, it will not -
+by design. (An OPTIONAL lightweight polling timer exists - "Background
+polling" below - but it is OFF by default and only ever reads one
+level of the folders you have expanded; the default experience has
+no timer at all.)
 
 The model is "lazy consistency": a folder is re-read FROM DISK exactly
 at the moments you already interact with the tree, so the scan costs
@@ -498,6 +501,24 @@ native watchers (VSCode and the like) additionally refresh on the
 watcher's events; this plugin deliberately has no watcher at all, so
 the lazy refreshes are the only mechanism - see "WHAT NEVER
 auto-refreshes" at the end of this section for what that costs.
+
+BACKGROUND POLLING (optional, off by default)
+The option "Lightweight polling of the tree" adds exactly one thing
+to the model above: a repeating timer (every 60 seconds by default,
+5 seconds minimum) whose round is the two CHEAP halves of the focus
+trigger - an existence check of every root node (one os.path.exists
+per root), and a one-level scandir of the ROOT FOLDERS of the nodes
+you have expanded. It is lightweight BY CONSTRUCTION: no watchers,
+no background threads, no recursive walks - a few file-system stats
+per minute of what the tree already shows. It catches new/gone/renamed
+children of the folders you keep open while you just sit and look at
+the tree; everything else (deeper levels, folded folders) still
+refreshes through the interaction triggers as always.
+The polling can be DISABLED in the options (it is off by default),
+and with it disabled you still get the full auto-refresh behavior
+described above - the zero-cost interaction-driven model covers every
+moment you actually interact with the tree; the poll only adds the
+passive moments.
 
 WHEN a refresh happens - four triggers:
 
@@ -768,6 +789,17 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                           for the full model. Never during Ctrl/Shift
                           multi-selection, drag&drop, or while the
                           tree filter runs. Default: on.
+
+  Lightweight polling
+  of the tree:           OPTIONAL, OFF by default. A repeating timer
+                          (every "Polling interval, seconds" - 60 by
+                          default, 5 minimum) whose round checks the
+                          root nodes' existence and reads ONE level of
+                          the root folders of EXPANDED nodes only -
+                          no watchers, no threads, no recursive scans.
+                          Disabled, the tree still auto-refreshes on
+                          click, keys, expand and app focus (the
+                          zero-cost model above). Default: off.
 
 
   Read '.gitignore' of

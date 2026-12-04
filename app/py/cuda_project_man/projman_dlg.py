@@ -697,6 +697,19 @@ def dialog_config(op):
     hint(_('UI font size: the buttons and the tree/list of the panel and the Favorites window.'))
     hint(_('Edit font size: every field where you type - the filter fields and the edit rows of these dialogs.'))
 
+    #--------- the optional lightweight polling (its own group at the
+    # very end, below a separator line): a repeating timer whose round
+    # is exactly the two cheap halves of the focus trigger - the note
+    # under the two options says what it costs and the 5s floor
+    sep()
+
+    section(_('Background polling'))
+    check('polling', _('&Lightweight polling of the tree (every:'), op.get('polling', False))
+    row_edit(_('Polling inter&val, seconds:'), 'polling_seconds',
+             str(op.get('polling_seconds', 60)), edit_w=90)
+    hint(_("Lightweight: every round checks the root nodes' existence and reads ONE level of the root folders of expanded nodes only - no watchers, no threads, no recursive scans."))
+    hint(_('Minimum interval is 5 seconds. Polling is optional: without it, the tree still auto-refreshes on click, keys, expand and app focus (the zero-cost model).'))
+
     #--------- buttons (bottom-right) and the final height
 
     # the full content height is known only now: give the content panel
@@ -781,6 +794,14 @@ def dialog_config(op):
         op['gitignore'] = _val_bool(state.get('gitignore'))
         op['no_hidden'] = _val_bool(state.get('no_hidden'))
         op['autorefresh'] = _val_bool(state.get('autorefresh'))
+
+        # the optional lightweight polling: on/off plus its interval;
+        # anything below POLLING_MIN_SEC clamps to POLLING_MIN_SEC
+        # (5 s - the note under the field says the same)
+        op['polling'] = _val_bool(state.get('polling'))
+        n_sec = _val_int(state.get('polling_seconds'))
+        if n_sec >= 0:
+            op['polling_seconds'] = max(5, n_sec)
 
         # the "Recent projects" editor keeps one project per line -
         # plain '\n' lines now (no TAB/chr(3) escaping anymore)

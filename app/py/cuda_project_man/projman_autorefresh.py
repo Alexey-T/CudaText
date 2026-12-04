@@ -111,6 +111,19 @@ AUTOREFRESH_FOCUS_MIN_SEC = 2.0
 #: _filter_progress_tick pattern)
 AUTOREFRESH_POLL_MS = 120
 
+#: the optional lightweight POLLING mode (the 'polling' option, on
+#: a plain repeating timer): every 'polling_seconds' (60 by default,
+#: never below 5) it runs EXACTLY the two cheap halves of the focus
+#: round - the existence pass over every root node (one
+#: os.path.exists per root) and a one-level scandir of the root
+#: folders of the UNFOLDED nodes (see polling_round_folders). It
+#: is lightweight by construction: no watchers, no background
+#: threads, no recursive walks - a few stats of what the tree
+#: already shows, every minute. Disabled ('polling': False) the
+#: zero-cost interaction-driven model stays exactly as it is.
+POLLING_DEFAULT_SEC = 60
+POLLING_MIN_SEC = 5
+
 #: how long a running re-scan may take before the tick abandons it as
 #: STUCK (a wedged network mount never answers; a local scandir is
 #: milliseconds): the worker is dropped, the queue is pumped, the
@@ -241,6 +254,39 @@ def focus_round_folders(cmd):
     focus round DOES do for root nodes is the CHEAP existence pass
     (focus_roots_existence): one os.path.exists per root, no scandir,
     flipping the red dead-icon on/off - see there."""
+    res = []
+    if not cmd.tree:
+        return res
+    limit = AUTOREFRESH_FOCUS_MAX_DIRS
+
+    def walk(node):
+        for it in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, node) or []:
+            if len(res) >= limit:
+                return
+            d = it.get('data', '')
+            if not d or not it.get('sub_items'):
+                continue
+            prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS, it['id'])
+            if prop and not prop.get('folded', True):
+                res.append(d)
+                walk(it['id'])
+
+    items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
+    if items:
+        walk(items[0]['id'])
+    return res
+
+
+def polling_round_folders(cmd):
+    """The POLLING round's scan list: the ROOT FOLDERS of the
+    tree's UNFOLDED nodes - one level each, no recursion. This is
+    deliberately a SUBSET of the focus round's list (which walks
+    the whole visible tree, at most AUTOREFRESH_FOCUS_MAX_DIRS of
+    it): the poll only re-reads the top level of what is unfolded,
+    which catches new/gone/renamed children of every open folder
+    cheaply; deeper levels keep being refreshed by the interaction
+    triggers (expand, click, keys, focus) as always. Every entry is
+    the 'data' path of an unfolded node with children."""
     res = []
     if not cmd.tree:
         return res

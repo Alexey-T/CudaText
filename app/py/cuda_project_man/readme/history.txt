@@ -1,3 +1,43 @@
+2026.12.07 (@badrelmers)
++ FIXED: switching the file-type icon set showed wrong file icons (a
+  text file could wear the Favorites star) until a restart. The
+  file-name icon cache (_node_icon's (name, is_dir, locked) ->
+  index map) kept indices into the CLEARED imagelist - the refill
+  restarts indices at 0, so an old slot can point anywhere in the
+  new list. tree_icons_reload now clears that cache together with
+  the red-icon cache (batch-4): both are rebuilt on demand into the
+  refilled list, no restart.
++ FIXED: after a refresh restored the selection (F5), Left/Right
+  no longer look dead on the restored node until a click. The
+  restore used to run INSIDE the refresh's TREE_LOCK, which left
+  LCL's multiselection chain (FTreeNodes.FLastMultiSelected - what
+  the tree's KeyDown actually moves for Left/Right) pointing at a
+  node of the OLD tree. The restore now runs AFTER TREE_UNLOCK, and
+  refresh_int's own in-lock select is gone (the fill's anchor
+  project-node select is skipped when a restore is pending, so a
+  nested file/folder selection no longer leaves the project node
+  selected next to it either).
++ FIXED: a node whose folder was deleted while EXPANDED lost its
+  expander arrow for good: the dead-mark cleared its rows (batch-4),
+  and when the folder came back on disk the node stayed childless -
+  no [+], nothing to expand, until a full refresh. The alive-mark
+  now re-adds the empty placeholder child (the same trick every
+  lazy folder uses), so the returned folder has its arrow at once.
++ CHANGED: the dead-node marker's '!' is redrawn like a real
+  exclamation: a ROUND dot and a TAPERED bar (widest at the top,
+  narrower below, rounded cap and corners), antialiased by 2x2
+  subsampling, generated at the imagelist's current size (16..64).
++ ADDED: an optional LIGHTWEIGHT POLLING mode ("Background polling"
+  in the options): a repeating timer (every 60 s by default, never
+  below 5 s - the dialog enforces the floor and a note says what it
+  costs) whose round is exactly the two cheap halves of the focus
+  trigger: an existence pass over every root node (one
+  os.path.exists per root) and a one-level scandir of the ROOT
+  FOLDERS of the UNFOLDED nodes. No watchers, no threads, no
+  recursive walks. OFF by default: with it disabled the zero-cost
+  interaction-driven auto-refresh (click / keys / expand / focus)
+  works exactly as before.
+
 2026.12.06 (@badrelmers)
 + FIXED: a refresh no longer jumps/keeps the wrong node selected when
   the same path sits in the tree twice (a file inside a folder AND
