@@ -1,0 +1,280 @@
+[info]
+title=Testing of dlg_proc
+desc=Testing plugin of CudaText dialog API
+type=cudatext-plugin
+subdir=cuda_testing_dlg_proc_2
+homepage=
+
+; menu layout (items are numbered in menu order, 10 per first position):
+;   all in one
+;   ---
+;   show modal dialog, show non-modal dialog, test form events,
+;   test side-panel, test docking, test label rendering,
+;   test dlg_custom, test form API
+;   ---
+;   test type=... : all 41 control types, alphabetically
+
+[item10]
+section=commands
+caption=Testing\Testing of dlg_proc 2\all in one
+method=run_all_in_one
+
+; separator item: caption ends with "\-", method is required by
+; install.inf rules but is never invoked (a "-" menu item is a line)
+
+[item11]
+section=commands
+caption=Testing\Testing of dlg_proc 2\-
+method=menu_separator
+
+[item12]
+section=commands
+caption=Testing\Testing of dlg_proc 2\show modal dialog
+method=run_modal
+
+[item13]
+section=commands
+caption=Testing\Testing of dlg_proc 2\show non-modal dialog
+method=run_nonmodal
+
+[item14]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test form events
+method=test_form_events
+
+[item15]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test side-panel
+method=test_sidepanel
+
+[item16]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test docking
+method=test_docking
+
+[item17]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test label rendering
+method=test_labels_render
+
+[item18]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test dlg_custom
+method=test_dlg_custom
+
+[item19]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test form API
+method=test_form_api
+
+[item20]
+section=commands
+caption=Testing\Testing of dlg_proc 2\-
+method=menu_separator
+
+;------ 41 control types, alphabetical order ------
+
+[item21]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=bevel
+method=test_bevel
+
+[item22]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=button
+method=test_button
+
+[item23]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=button_ex
+method=test_button_ex
+
+[item24]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=check
+method=test_check
+
+[item25]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=checkbutton
+method=test_checkbutton
+
+[item26]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=checkgroup
+method=test_checkgroup
+
+[item27]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=checklistbox
+method=test_checklistbox
+
+[item28]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=checklistview
+method=test_checklistview
+
+[item29]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=colorpanel
+method=test_colorpanel
+
+[item30]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=combo
+method=test_combo
+
+[item31]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=combo_ro
+method=test_combo_ro
+
+[item32]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=edit
+method=test_edit
+
+[item33]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=edit_pwd
+method=test_edit_pwd
+
+[item34]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=editor
+method=test_editor
+
+[item35]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=editor_combo
+method=test_editor_combo
+
+[item36]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=editor_edit
+method=test_editor_edit
+
+[item37]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=filter_listbox
+method=test_filter_listbox
+
+[item38]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=filter_listview
+method=test_filter_listview
+
+[item39]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=group
+method=test_group
+
+[item40]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=image
+method=test_image
+
+[item41]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=label
+method=test_label
+
+[item42]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=linklabel
+method=test_linklabel
+
+[item43]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=listbox
+method=test_listbox
+
+[item44]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=listbox_ex
+method=test_listbox_ex
+
+[item45]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=listview
+method=test_listview
+
+[item46]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=md_view
+method=test_md_view
+
+[item47]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=memo
+method=test_memo
+
+[item48]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=pages
+method=test_pages
+
+[item49]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=panel
+method=test_panel
+
+[item50]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=progressbar
+method=test_progressbar
+
+[item51]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=progressbar_ex
+method=test_progressbar_ex
+
+[item52]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=radio
+method=test_radio
+
+[item53]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=radiogroup
+method=test_radiogroup
+
+[item54]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=scrollbox
+method=test_scrollbox
+
+[item55]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=spinedit
+method=test_spinedit
+
+[item56]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=splitter
+method=test_splitter
+
+[item57]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=statusbar
+method=test_statusbar
+
+[item58]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=tabs
+method=test_tabs
+
+[item59]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=toolbar
+method=test_toolbar
+
+[item60]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=trackbar
+method=test_trackbar
+
+[item61]
+section=commands
+caption=Testing\Testing of dlg_proc 2\test type=treeview
+method=test_treeview
