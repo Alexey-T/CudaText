@@ -37,7 +37,7 @@ STORE_FILENAME = 'cuda_project_man_store.json'
 LEGACY_FAVORITES_FILENAME = 'cuda_project_man_favorites.json'
 #: options-file keys that are STATE, not settings: they moved to the
 #: store; found in an options file -> migrated away on load
-STATE_KEYS = ('recent_projects', 'opened_folder')
+STATE_KEYS = ('recent_projects', 'opened_folder', 'filter_history')
 
 
 def store_path():

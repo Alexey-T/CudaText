@@ -316,6 +316,20 @@ FORM_MIN_H = 410
 #: still caught the app mid-deactivation sometimes
 OPEN_DELAY_MS = 400
 
+#: how many search keywords the filter field's history keeps (the
+#: dropdown of its 'editor_combo'): the same 30 the Project tree
+#: filter's history uses - the two histories are SEPARATE (this one
+#: lives in the window's '_ui' store, that one in the plugin's
+#: store file), but there is no reason for different sizes
+FILTER_HISTORY_MAX = 30
+
+#: debounce (ms) of the filter keyword's commit into the history: the
+#: typing must pause this long for the keyword to count as settled
+#: (committing per keystroke would fill the history with every
+#: prefix of what the user typed). The same value as the Project
+#: tree filter's commit - one rule for both fields
+FILTER_HISTORY_DELAY_MS = 3000
+
 def _unscale_px(v, scale, default):
     """Unscaled layout value of a DPI-scaled pixel size.
     app_proc(PROC_GET_GUI_HEIGHT) returns the already-scaled height of
@@ -355,6 +369,17 @@ def _pos_int(v):
     except (TypeError, ValueError):
         return None
     return n if n > 0 else None
+
+
+def _coord_int(v):
+    """A (possibly negative or zero) int of a stored UI value (the
+    window position): 0 and negative values are legal on multi-monitor
+    desktops (a monitor left of / above the primary), unlike sizes -
+    only not-an-int at all is junk."""
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def get_theme_ui_colors():
@@ -729,10 +754,11 @@ class FavoritesCore:
                 if isinstance(val, list):
                     self.data[cat] = val
         self.ui = own.get('_ui') if isinstance(own, dict) and isinstance(own.get('_ui'), dict) else {}
-        # the window size ('w'/'h', scaled px) and 'maximized' flag are
-        # restored by build()/show() (see save_ui_state); junk values
-        # (non-int, non-positive) are dropped - the built-in default
-        # window size is used then
+        # the window size ('w'/'h', scaled px), position ('x'/'y', any
+        # int: multi-monitor desktops have negative coordinates) and
+        # 'maximized' flag are restored by build()/show() (see
+        # save_ui_state); junk values are dropped - the built-in
+        # default window size / the OS-centered placement are used then
         w = _pos_int(self.ui.get('w'))
         h = _pos_int(self.ui.get('h'))
         if w and h:
@@ -741,6 +767,22 @@ class FavoritesCore:
         else:
             self.ui.pop('w', None)
             self.ui.pop('h', None)
+        x = _coord_int(self.ui.get('x'))
+        y = _coord_int(self.ui.get('y'))
+        if x is not None and y is not None:
+            self.ui['x'] = x
+            self.ui['y'] = y
+        else:
+            self.ui.pop('x', None)
+            self.ui.pop('y', None)
+        # the search-keyword history of the window's filter: kept as
+        # a plain string list, junk dropped entry-wise
+        hist = self.ui.get('filter_history')
+        if isinstance(hist, list):
+            self.ui['filter_history'] = \
+                [k for k in hist if isinstance(k, str) and k.strip()]
+        else:
+            self.ui.pop('filter_history', None)
         if not isinstance(self.ui.get('maximized'), bool):
             self.ui.pop('maximized', None)
         self.deleted = [p for p in (own.get('_deleted') if isinstance(own, dict) else None) or []
@@ -1280,6 +1322,14 @@ class FavoritesForm:
         #: built form is normal), updated by form_on_resize() while
         #: the form stays normal
         self._last_normal = None
+        #: (x, y) of the last POSITION the window had in the NORMAL
+        #: state: the position is saved/restored like the size (the
+        #: live position of a maximized window is not its own either),
+        #: and it must be one the window really had, for exactly the
+        #: same reason. Seeded by build() (a freshly built form is
+        #: normal), updated by form_on_move() while the form stays
+        #: normal; None = no position yet (first ever open)
+        self._last_normal_pos = None
         #: the index of the tab currently under the mouse, or -1
         #: (on_mouse_enter / on_mouse_exit of the colorpanel tabs;
         #: _update_tabs highlights it with the theme hover color)
@@ -1531,19 +1581,21 @@ class FavoritesForm:
             'sp_r': BTN_X,
         }
 
-        # 'editor_edit' = the ATSynEdit-based one-line edit: the engine
-        # themes it entirely (OptThemed + EditorApplyTheme), so it
-        # follows the UI theme on dark themes too - the OS 'edit' had
-        # an OS-drawn border, too light on dark themes (issue #6633).
-        # Editors are 'act':True by the engine (issue #3361), so the
-        # on_change event fires without the prop. The text is read and
-        # written through the Editor object ('val' does not serve
-        # editor controls).
-        n = self._ctl('editor_edit', 'f_filter', {
+        # 'editor_combo' (TATComboEdit), not 'editor_edit': the combo
+        # keeps the one-line edit's behavior (typing fires on_change)
+        # and adds the HISTORY ARROW - the dropdown of the recent
+        # search keywords (PROP_COMBO_ITEMS), the same API the
+        # built-in Preferences dialog's filter uses. The list is
+        # refreshed on every settled search (see _filter_history_add,
+        # called from on_filter_change through a debounce timer). The
+        # history lives in the window's OWN '_ui' store - separate
+        # from the project tree filter's history (the plugin's
+        # options), the two must never mix
+        n = self._ctl('editor_combo', 'f_filter', {
             'x': BTN_X, 'y': 8, 'w': bx - 2 * BTN_X, 'h': EH,
             'tab_order': 0,
             'texthint': _('Filter by name or path...'),
-            'hint': _('Quickly filter the favorites list.\rUp/Down cycles the list, Esc closes the window'),
+            'hint': _('Quickly filter the favorites list.\rThe arrow button drops down the recent searches;\rUp/Down cycles the list, Esc closes the window'),
             'a_l': ('', '['),
             'sp_l': BTN_X,
             **MAIN_RIGHT,
@@ -1556,6 +1608,16 @@ class FavoritesForm:
         # CudaText build) - the filter field is optional
         except Exception:
             self._filter_ed = None
+        # the HISTORY of the searched keywords (the combo's dropdown
+        # list): offered at once, updated on every settled search
+        if self._filter_ed:
+            try:
+                self._filter_ed.set_prop(
+                    PROP_COMBO_ITEMS,
+                    '\n'.join(self.core.ui.get('filter_history', [])))
+            except Exception:
+                log_error('Favorites: cannot fill the filter '
+                          'history dropdown')
         # 'edit_font_size' override: the engine default of dialog
         # editor controls is the EDITOR font, oversized in this small
         # field for big editor fonts - the exact case the option
@@ -1749,6 +1811,32 @@ class FavoritesForm:
                 self._last_normal = (w, h)
         except Exception:
             pass
+        # restore the last used window POSITION the same way (x/y are
+        # saved only from the NORMAL state too). The saved desktop is
+        # CLAMPED to the current monitor layout: a monitor unplugged
+        # (or a different one, e.g. a laptop docked elsewhere) must
+        # not leave the window off-screen with no part to grab - the
+        # clamp pulls it back to the nearest visible edge. No saved
+        # position (the first ever open) keeps the OS-default centered
+        # placement, like before the feature
+        saved_x = self._ui_get('x', None)
+        saved_y = self._ui_get('y', None)
+        if saved_x is not None and saved_y is not None:
+            try:
+                x, y = int(saved_x), int(saved_y)
+                r = app_proc(PROC_COORD_MONITOR, 0) or []
+                if len(r) >= 4:
+                    # keep the window's TITLE BAR reachable: at least
+                    # ~60 px of it on-screen horizontally and the bar
+                    # itself vertically (a reachable form can always
+                    # be dragged fully back on-screen)
+                    x = min(max(x, r[0] - 60), r[2] - 60)
+                    y = min(max(y, r[1]), r[3] - 40)
+                dlg_proc(self.h, DLG_PROP_SET, prop={'x': x, 'y': y})
+                self._last_normal_pos = (x, y)
+            except Exception:
+                log_error('Favorites: cannot restore the window '
+                          'position')
         # re-maximize on the first show (see _max_pending)
         self._max_pending = bool(self._ui_get('maximized', False))
 
@@ -1900,39 +1988,63 @@ class FavoritesForm:
         # for a form that a timer was about to free.
 
     def save_ui_state(self):
-        # the window SIZE is saved ('w'/'h', scaled client px, in the
-        # '_ui' dict of the store) - but ONLY a size the window really
-        # had in the NORMAL state: the live client size of a maximized
-        # window is the whole work area, and a form re-created with
-        # that size covers the OS taskbar with unreachable resize
-        # borders (the fullscreen-window bug, the reason sizes were
-        # not persisted before). When the window is maximized or
-        # minimized at the save, the remembered last normal size is
-        # saved instead. 'maximized' keeps the window state too: the
-        # next open restores the size, then re-maximizes over it, so
-        # un-maximizing gives back exactly the saved normal size
+        # the window SIZE and POSITION are saved ('w'/'h'/'x'/'y',
+        # scaled px, in the '_ui' dict of the store) - but ONLY values
+        # the window really had in the NORMAL state: the live client
+        # size of a maximized window is the whole work area, and a form
+        # re-created with that size covers the OS taskbar with
+        # unreachable resize borders (the fullscreen-window bug, the
+        # reason sizes were never persisted before); its live position
+        # is not its own either (the OS-decided maximize slot), so the
+        # position uses the same normal-state-only rule. When the
+        # window is maximized or minimized at the save, the remembered
+        # last normal values are saved instead. 'maximized' keeps the
+        # window state too: the next open restores the size and
+        # position, then re-maximizes over it, so un-maximizing gives
+        # back exactly the saved normal geometry
         if self.h:
             try:
                 props = dlg_proc(self.h, DLG_PROP_GET) or {}
                 if props.get('form_state') == 'norm':
                     w = _pos_int(props.get('w'))
                     h = _pos_int(props.get('h'))
+                    x = _coord_int(props.get('x'))
+                    y = _coord_int(props.get('y'))
                 else:
                     # maximized/minimized: form_on_resize() kept the
-                    # last normal size for exactly this case
-                    w = h = None
+                    # last normal size and position for exactly this
+                    # case
+                    w = h = x = y = None
                     if self._last_normal:
                         w, h = self._last_normal
+                    if self._last_normal_pos:
+                        x, y = self._last_normal_pos
                 if w and h:
                     self.core.ui['w'] = w
                     self.core.ui['h'] = h
+                # the POSITION is optional: never-seen-normal (first
+                # open straight into the saved 'maximized' state)
+                # keeps the previous one, or none at all (the form
+                # then opens OS-centered, like before the feature)
+                if x is not None and y is not None:
+                    self.core.ui['x'] = x
+                    self.core.ui['y'] = y
+                else:
+                    self.core.ui.pop('x', None)
+                    self.core.ui.pop('y', None)
                 self.core.ui['maximized'] = \
                     (props.get('form_state') == 'max')
             except Exception:
-                log_error('Favorites: cannot save the window size')
+                log_error('Favorites: cannot save the window geometry')
         self.core.ui['tab'] = self.tab
         self.core.ui['sort_col'] = self.sort_col
         self.core.ui['sort_desc'] = self.sort_desc
+        # the search-keyword history of the window's OWN filter (the
+        # '_ui' store - separate from the Project tree filter's
+        # history in the plugin's options); the commit timer may still
+        # hold a not-yet-committed keyword - flush it first, so the
+        # last search is not lost by the close
+        timer_proc(TIMER_STOP, self._filter_history_commit, 0)
         self.core.save()
 
     def form_on_close(self, id_dlg, id_ctl=0, data=''):
@@ -1953,7 +2065,11 @@ class FavoritesForm:
         # remember the size only while the window is NORMAL: the size
         # of a maximized window is the whole work area, not a size to
         # re-create the form with. This also fires on un-maximize -
-        # with the restored normal size, exactly the value to keep
+        # with the restored normal size, exactly the value to keep.
+        # The POSITION is remembered the same way: a move does not fire
+        # on_resize, but a resize follows one in practice (the user
+        # sizes after placing), and save_ui_state reads the live
+        # position itself when the window is normal at the save
         try:
             props = dlg_proc(self.h, DLG_PROP_GET) or {}
             if props.get('form_state') == 'norm':
@@ -1961,6 +2077,10 @@ class FavoritesForm:
                 h = _pos_int(props.get('h'))
                 if w and h:
                     self._last_normal = (w, h)
+                x = _coord_int(props.get('x'))
+                y = _coord_int(props.get('y'))
+                if x is not None and y is not None:
+                    self._last_normal_pos = (x, y)
         except Exception:
             pass
         self._layout_tabs()
@@ -2569,7 +2689,7 @@ class FavoritesForm:
     #------------- events: filter, tabs, selection
 
     def on_filter_change(self, id_dlg, id_ctl, data='', info=''):
-        # the filter field is an 'editor_edit': read via the Editor
+        # the filter field is an 'editor_combo': read via the Editor
         # object, the dialog 'val' prop does not serve editor controls
         try:
             self.filter = (self._filter_ed.get_text_all()
@@ -2580,6 +2700,43 @@ class FavoritesForm:
         except Exception:
             self.filter = ''
         self.fill_list(keep_selection=False)
+        # the SEARCH KEYWORD HISTORY: the settled keyword is committed
+        # after the typing pauses (a DEBOUNCE timer - committing per
+        # keystroke would fill the history with every prefix of what
+        # the user typed); the empty filter commits nothing (clearing
+        # the box is not a search)
+        timer_proc(TIMER_STOP, self._filter_history_commit, 0)
+        if self.filter:
+            timer_proc(TIMER_START_ONE, self._filter_history_commit,
+                       FILTER_HISTORY_DELAY_MS)
+
+    def _filter_history_commit(self, tag=None):
+        """The debounce delay passed: the keyword in the filter field
+        is final - put it into the search-keyword history (the combo's
+        dropdown list). Reads the CURRENT field text: the timer may
+        coexist with further edits, the field wins."""
+        try:
+            text = (self._filter_ed.get_text_all()
+                    if self._filter_ed else '')
+        except Exception:
+            return
+        text = text.strip()
+        if not text:
+            return
+        items = [k for k in self.core.ui.get('filter_history', [])
+                  if isinstance(k, str)]
+        items = [k for k in items if k != text]
+        items.insert(0, text)
+        del items[FILTER_HISTORY_MAX:]
+        self.core.ui['filter_history'] = items
+        if self._filter_ed:
+            try:
+                self._filter_ed.set_prop(PROP_COMBO_ITEMS,
+                                         '\n'.join(items))
+            # intentional silence: a dead editor object (the window is
+            # closing) - the history itself is already updated
+            except Exception:
+                pass
 
     def switch_tab(self, delta, target=None):
         """Switch the tab strip from the KEYBOARD: delta -1/+1 cycles
@@ -4058,6 +4215,68 @@ def attached_count(proj_path, paths):
                     and any(_norm_path(p) == pkey for p in projs):
                 n += 1
     return n
+
+
+def list_attached():
+    """Command 'List attached files/folders...': the filterable
+    dlg_menu list of everything attached to a project. The OPEN
+    project is used when it has attachments (its .cuda-proj path is
+    what the attachments link to); otherwise the project favorites
+    WITH attachments are offered first (one pick, when there are
+    several), and with exactly one such favorite its list is shown
+    directly. Enter opens the picked item; Esc/Cancel closes. Returns
+    True when a list was shown. The command palette entry of the same
+    name (install.inf) reaches here via the plugin's wrapper."""
+    core = refresh_core()[0]
+
+    def pick_of(path):
+        items = core.attached_items_of(path)
+        if not items:
+            return None
+        caps = []
+        for cat, it in items:
+            prefix = _('file:') if cat == 'files' else _('folder:')
+            dead = '' if os.path.exists(it['path']) else '?'
+            caps.append('{} {}{} — {}'.format(prefix, dead, it['name'],
+                                              it['path']))
+        res = dlg_menu(DMENU_LIST, caps,
+                       caption=_('Attached to: ') + path,
+                       clip=CLIP_MIDDLE)
+        if res is None:
+            return None
+        return items[res][1]['path']
+
+    # the OPEN project first: its attachments are the natural context
+    # of the command (invoked from the palette while working on it)
+    open_proj = get_current_project()
+    if open_proj:
+        path = pick_of(open_proj)
+        if path:
+            open_item(path)
+            return True
+        # no attachments / nothing picked on the open project: fall
+        # through to the project favorites - the user may be after
+        # another project's list
+
+    projs = [it['path'] for it in core.data['projects']
+             if core.attached_items_of(it['path'])]
+    if not projs:
+        msg_status(_('Favorites: no attachments yet'))
+        return False
+    if len(projs) == 1:
+        path = pick_of(projs[0])
+    else:
+        caps = [os.path.basename(p) + ' — ' + p for p in projs]
+        res = dlg_menu(DMENU_LIST, caps,
+                       caption=_('Projects with attachments'),
+                       clip=CLIP_MIDDLE)
+        if res is None:
+            return False
+        path = pick_of(projs[res])
+    if path:
+        open_item(path)
+        return True
+    return False
 
 
 def find_favorites():

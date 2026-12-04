@@ -692,6 +692,34 @@ def dialog_config(op):
     hint(_('UI font size: the buttons and the tree/list of the panel and the Favorites window.'))
     hint(_('Edit font size: every field where you type - the filter fields and the edit rows of these dialogs.'))
 
+    #--------- folder auto-refresh: BOTH refresh options in ONE group
+    # (they are the two halves of one feature - WHEN the tree re-scans
+    # folders: while the user works with the tree, and/or on a timer).
+    # The autorefresh check moved here from the 'Project tree' section
+    # (that section is about WHAT is shown - ignore masks; this one is
+    # about WHEN it refreshes). Hints are SHORT SINGLE LINES: a hint
+    # label is one 16px line, a long sentence overflows the scrollbox
+    # and shows a horizontal scrollbar - the text is wrapped by hand
+    # into several hint() rows instead
+    sep()
+
+    section(_('Auto-refresh of folders'))
+    check('autorefresh', _('Auto-refresh &while the tree is used'),
+          op.get('autorefresh', True))
+    hint(_('Re-reads a folder from disk exactly when you interact with the tree:'))
+    hint(_('on click, on expand, on keyboard navigation, on app focus.'))
+    hint(_('One quick scan per action, no cost while the tree is untouched.'))
+    check('polling', _('Timer auto-refresh (periodic scan)'),
+          op.get('polling', True))
+    row_edit(_('Period, &seconds:'), 'polling_seconds',
+             str(op.get('polling_seconds', 60)), edit_w=90)
+    hint(_("The timer round is lightweight: it checks the root nodes'"))
+    hint(_('existence and reads one level of the root folders of expanded'))
+    hint(_('nodes only - no watchers, no threads, no recursive scans.'))
+    hint(_('Minimum period is 5 seconds.'))
+    hint(_('With the timer off, the first option still refreshes the tree'))
+    hint(_('on every click, key, expand and app focus.'))
+
     #--------- buttons (bottom-right) and the final height
 
     # the full content height is known only now: give the content panel
@@ -775,6 +803,15 @@ def dialog_config(op):
         op['no_dirs'] = str(state.get('no_dirs', '')).strip()
         op['gitignore'] = _val_bool(state.get('gitignore'))
         op['no_hidden'] = _val_bool(state.get('no_hidden'))
+        op['autorefresh'] = _val_bool(state.get('autorefresh'))
+
+        # the optional lightweight polling: on/off plus its interval;
+        # anything below POLLING_MIN_SEC clamps to POLLING_MIN_SEC
+        # (5 s - the note under the field says the same)
+        op['polling'] = _val_bool(state.get('polling'))
+        n_sec = _val_int(state.get('polling_seconds'))
+        if n_sec >= 0:
+            op['polling_seconds'] = max(5, n_sec)
 
         # the "Recent projects" editor keeps one project per line -
         # plain '\n' lines now (no TAB/chr(3) escaping anymore)

@@ -17,7 +17,7 @@ keys=cuda-proj
 
 [item3]
 section=events
-events=on_delete_file~,on_tab_change~,on_exit,on_state~
+events=on_delete_file~,on_tab_change~,on_app_activate~,on_exit,on_state~
 
 [item4]
 section=commands
@@ -238,6 +238,11 @@ method=favorites_add_current_project
 section=commands
 caption=&Project Manager\Favorites\Add &opened...
 method=favorites_add_opened
+
+[item49]
+section=commands
+caption=&Project Manager\Favorites\List attached files/f&olders...
+method=favorites_list_attached
 
 [item200]
 section=commands
