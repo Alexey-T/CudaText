@@ -1,4 +1,18 @@
 2026.12.07 (@badrelmers)
++ CHANGED: the two folder-refresh options are ONE section now -
+  "Auto-refresh of folders" at the end of the options dialog:
+  "Auto-refresh while the tree is used" (the old lazy click/keys/
+  expand/focus trigger, moved out of the "Project tree" section) and
+  "Timer auto-refresh (periodic scan)" next to it, with the period
+  field. One question - WHEN the tree re-reads a folder - answered
+  by two clearly named halves, instead of two similarly sounding
+  options in unrelated sections.
++ CHANGED: the periodic scan defaults ON now (60 s). The whole note
+  under the options is hand-wrapped short hint lines: a hint label
+  is one 16px line, the old single long sentence overflowed the
+  scrollbox and showed a horizontal scrollbar.
+
+2026.12.07 (@badrelmers)
 + FIXED: switching the file-type icon set showed wrong file icons (a
   text file could wear the Favorites star) until a restart. The
   file-name icon cache (_node_icon's (name, is_dir, locked) ->

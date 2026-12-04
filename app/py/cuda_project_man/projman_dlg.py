@@ -599,11 +599,6 @@ def dialog_config(op):
     # two mask options; default off
     check('gitignore', _("Read '.gitignore' of &root folders"), op.get('gitignore', False))
     check('no_hidden', _('Ignore all &hidden files/folders'), op.get('no_hidden', True))
-    # lazy auto-refresh (see projman_autorefresh): re-scan the
-    # folder under a click / the resting key selection / the visible
-    # unfolded folders on focus return - one scandir per interaction,
-    # no watchers; default on
-    check('autorefresh', _('&Auto-refresh folders of the tree (on click, keys, focus)'), op.get('autorefresh', True))
     # separator line (request): the recent-projects list is its own group,
     # not another tree option - it gets the visual break the other groups
     # between the sections have
@@ -697,18 +692,33 @@ def dialog_config(op):
     hint(_('UI font size: the buttons and the tree/list of the panel and the Favorites window.'))
     hint(_('Edit font size: every field where you type - the filter fields and the edit rows of these dialogs.'))
 
-    #--------- the optional lightweight polling (its own group at the
-    # very end, below a separator line): a repeating timer whose round
-    # is exactly the two cheap halves of the focus trigger - the note
-    # under the two options says what it costs and the 5s floor
+    #--------- folder auto-refresh: BOTH refresh options in ONE group
+    # (they are the two halves of one feature - WHEN the tree re-scans
+    # folders: while the user works with the tree, and/or on a timer).
+    # The autorefresh check moved here from the 'Project tree' section
+    # (that section is about WHAT is shown - ignore masks; this one is
+    # about WHEN it refreshes). Hints are SHORT SINGLE LINES: a hint
+    # label is one 16px line, a long sentence overflows the scrollbox
+    # and shows a horizontal scrollbar - the text is wrapped by hand
+    # into several hint() rows instead
     sep()
 
-    section(_('Background polling'))
-    check('polling', _('&Lightweight polling of the tree (every:'), op.get('polling', False))
-    row_edit(_('Polling inter&val, seconds:'), 'polling_seconds',
+    section(_('Auto-refresh of folders'))
+    check('autorefresh', _('Auto-refresh &while the tree is used'),
+          op.get('autorefresh', True))
+    hint(_('Re-reads a folder from disk exactly when you interact with the tree:'))
+    hint(_('on click, on expand, on keyboard navigation, on app focus.'))
+    hint(_('One quick scan per action, no cost while the tree is untouched.'))
+    check('polling', _('Timer auto-refresh (periodic scan)'),
+          op.get('polling', True))
+    row_edit(_('Period, &seconds:'), 'polling_seconds',
              str(op.get('polling_seconds', 60)), edit_w=90)
-    hint(_("Lightweight: every round checks the root nodes' existence and reads ONE level of the root folders of expanded nodes only - no watchers, no threads, no recursive scans."))
-    hint(_('Minimum interval is 5 seconds. Polling is optional: without it, the tree still auto-refreshes on click, keys, expand and app focus (the zero-cost model).'))
+    hint(_("The timer round is lightweight: it checks the root nodes'"))
+    hint(_('existence and reads one level of the root folders of expanded'))
+    hint(_('nodes only - no watchers, no threads, no recursive scans.'))
+    hint(_('Minimum period is 5 seconds.'))
+    hint(_('With the timer off, the first option still refreshes the tree'))
+    hint(_('on every click, key, expand and app focus.'))
 
     #--------- buttons (bottom-right) and the final height
 

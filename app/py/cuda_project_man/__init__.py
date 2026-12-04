@@ -1320,15 +1320,16 @@ class Command:
         # costs one scandir per user interaction and never rebuilds an
         # unchanged level
         "autorefresh": True,
-        # the optional lightweight POLLING mode: a repeating timer
-        # (every 'polling_seconds', 60 by default, min 5) which runs
-        # the two cheap halves of the focus round - the existence
-        # pass over the roots and a one-level scandir of the ROOT
-        # FOLDERS of the unfolded nodes. Off by default: the
-        # zero-cost interaction-driven model already covers a
-        # working session; the poll only adds 'what happens while I
-        # just sit and look at the tree'
-        "polling": False,
+        # the lightweight periodic auto-refresh (the timer half of the
+        # 'Auto-refresh of folders' options, together with 'autorefresh'):
+        # a repeating timer (every 'polling_seconds', 60 by default,
+        # min 5) which runs the two cheap halves of the focus round -
+        # the existence pass over the roots and a one-level scandir
+        # of the ROOT FOLDERS of the unfolded nodes. ON by default:
+        # a few file-system stats a minute catch what the interaction
+        # triggers cannot - the passive moments while the tree just
+        # sits open
+        "polling": True,
         "polling_seconds": 60,
         "on_start": False,
         "on_start_activate": False,
@@ -4892,7 +4893,7 @@ class Command:
         POLLING_MIN_SEC clamps to POLLING_MIN_SEC - the dialog
         enforces it too, this is the safety net for hand-edited
         config files)."""
-        want = self.options.get('polling', False)
+        want = self.options.get('polling', True)
         sec = self._polling_seconds()
         if self._polling_timer_on:
             timer_proc(TIMER_STOP, self._polling_tick, 0)
