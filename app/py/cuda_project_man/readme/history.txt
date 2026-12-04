@@ -1,3 +1,38 @@
+2026.12.05 (@badrelmers)
++ FIXED: the filter's red cancel tile is CANCEL-ONLY now: clearing
+  the text is the combo's own native 'x' job, the duplicate clear
+  verb is gone. The tile is visible ONLY while a background search
+  actually runs (red face, white x) and disappears the moment the
+  search ends or is cancelled - with no search there is simply no
+  tile, the field stretches over the full row.
++ FIXED: the double selection after a tree refresh for real this
+  time: the tree is multi-select and a programmatic select only
+  ADDS a node, so the old "select the project node, then re-select
+  the user's node" left BOTH selected. The anchor selection is now
+  skipped whenever a selection is being restored, and the restore
+  clears the selection first - exactly ONE node stays selected (the
+  file, the folder, or - when its row is gone - the project node).
++ CHANGED: the focus round no longer CONTENT-scans root folders: a
+  collapsed root shows no rows, the scan was pure waste (the expand
+  re-reads the level on demand). Roots get the CHEAP existence pass
+  instead - one os.path.exists per root, flipping the red dead-icon
+  on/off - and the content round covers only the VISIBLE UNFOLDED
+  levels, exactly as the readme model describes.
++ FIXED (audit): the auto-refresh worker could die without setting
+  its done flag (an import error inside run) - the polling timer then
+  waited forever and every later trigger (click, arrows, app
+  activation) piled into a queue which never ran again: the feature
+  looked completely dead while only the expand (which bypasses the
+  worker) kept refreshing. run() is now try/finally-done, and a
+  20 s watchdog abandons a worker stuck on a wedged network mount
+  and pumps the queue - one bad folder can never kill the feature.
++ README: the "How the folder auto-refresh works" section was fully
+  reconciled with the code (the trigger list, what is and is never
+  refreshed); the VSCode comparison was corrected - VSCode has NO
+  watcher-less fallback mode (its watchers only degrade to polling,
+  fs.watchFile) - the lazy-consistency idea is what this plugin took
+  all the way.
+
 2026.12.04 (@badrelmers)
 + FIXED: the filter field's red CANCEL button is back next to it (it
   was lost when the field became the themed 'editor_combo'): the tile

@@ -1817,30 +1817,32 @@ class Command:
             cell_h, _pitch = editor_default_metrics()
             if cell_h:
                 EH = max(EH, cell_h + 8)
-        #---- cancel (x) tile at the right of the filter field ----
-        # ONE control for BOTH states - the SAME design, only the
-        # color changes. The control is a 'colorpanel'
-        # (TATPanelColor): a windowed control that paints its whole
-        # face from its Color/Font.Color properties (what the dialog
-        # API can actually recolor at runtime), centers its caption
-        # itself, and fires 'on_click' (the engine wires click events
-        # for every control). CanFocus()=false in TATPanelColor, so
-        # clicking it never steals the keyboard focus from the
-        # filter field.
+        #---- cancel tile at the right of the filter field ----
+        # CANCEL-ONLY: the tile's one and only verb is to STOP a
+        # RUNNING background search (the tree keeps the findings so
+        # far, the status line reports them). Clearing the filter
+        # text is the job of the combo's OWN native 'x' clear button
+        # (the engine paints it inside the field, shown only while
+        # the field has text) - a second clear verb here would only
+        # duplicate it.
+        # VISIBLE ONLY WHILE A SEARCH RUNS (_filter_cancel_btn_update):
+        # with no running search there is nothing to cancel, the tile
+        # is hidden AND collapsed to zero width so the combo stretches
+        # over the full row; the moment a scan starts the red tile
+        # appears at the right of the field, and it disappears again
+        # when the search ends or is cancelled.
+        # The control is a 'colorpanel' (TATPanelColor): a windowed
+        # control that paints its whole face from its Color/Font.Color
+        # properties (what the dialog API can actually recolor at
+        # runtime), centers its caption itself. CanFocus()=false in
+        # TATPanelColor, so clicking it never steals the keyboard
+        # focus from the filter field.
+        # COLORS: ALWAYS RED while it is visible (red face, white ×
+        # glyph) - the color IS the message ("a search is running,
+        # this stops it"). No passive state exists anymore.
         # Created BEFORE the combo: the combo's right edge is anchored
-        # to this tile's left edge (the anchor chain survives,
-        # because the tile is never hidden-with-width-0 while text
-        # exists).
-        # Clicking it cancels a RUNNING search (the tree keeps its
-        # current content, the status line reports what was found so
-        # far); when no search is running it clears the filter, like
-        # the x of a usual search box.
-        # COLORS: the passive look comes from the UI THEME
-        # (ButtonBgPassive / ButtonFont - the colors CudaText's own
-        # buttons use, so the tile blends with the theme on light and
-        # dark themes alike); a running search turns the face red and
-        # the glyph white (_filter_cancel_btn_update). apply_panel_
-        # theme() re-reads the passive pair when the theme changes.
+        # to this tile's left edge (the anchor chain survives, because
+        # the tile is never hidden-with-width-0 while a search runs).
         # GEOMETRY - ANCHORS ONLY, no x/y/w/h at runtime:
         #   a_r ('', ']') + sp_r 2   right edge glued to the panel
         #                             edge, 2px from it
@@ -1859,11 +1861,6 @@ class Command:
         # The tile's TOP+BOTTOM are re-anchored to the combo AFTER the
         # combo is created (below): the engine resolves the control
         # name of an anchor only if that control already exists.
-        colors = _favorites.get_theme_ui_colors()
-        self._filter_x_passive_bg = colors['btn_bg'] \
-            if colors['btn_bg'] is not None else 0xCCCCCC
-        self._filter_x_passive_font = colors['btn_font'] \
-            if colors['btn_font'] is not None else 0x000000
         n_x = dlg_proc(self.h_dlg, DLG_CTL_ADD, prop='colorpanel')
         dlg_proc(self.h_dlg, DLG_CTL_PROP_SET, index=n_x, prop={
             'name': 'pnl_fcancel',
@@ -1875,10 +1872,10 @@ class Command:
             'w': EH,
             'h': EH,
             'cap': '×',
-            'color': self._filter_x_passive_bg,
-            'font_color': self._filter_x_passive_font,
+            'color': 0x0000FF,        # red (BGR) - always, see above
+            'font_color': 0xFFFFFF,   # white glyph
             'vis': False,
-            'hint': _('Cancel the running search\r(or clear the filter when no search is running)'),
+            'hint': _('Cancel the running search (Esc does the same)'),
             # CLICK WIRING - the engine PRE-ASSIGNS the colorpanel's
             # OnClick to DoOnChange (the 'colorpanel' creation block in
             # proc_customdialog.pas), so the generic DoOnClick wiring
@@ -2099,13 +2096,9 @@ class Command:
             # the combo is re-themed by the engine itself (its pass
             # over the docked plugin dialogs re-applies
             # EditorApplyTheme to every TATSynEdit-family control);
-            # the cancel tile's passive colors follow the theme too
-            # (its red running face is a state, not a theme color):
-            # re-read them and re-assert on the current state
-            if colors['btn_bg'] is not None:
-                self._filter_x_passive_bg = colors['btn_bg']
-            if colors['btn_font'] is not None:
-                self._filter_x_passive_font = colors['btn_font']
+            # the cancel tile needs no theme work at all: it is
+            # ALWAYS red while visible (red is the message, not a
+            # theme color) and hidden otherwise
             self._filter_cancel_btn_update()
         except Exception:
             log_error('Project Manager: cannot apply the UI theme '
@@ -4271,11 +4264,20 @@ class Command:
                 self.ICON_PROJ,
             )
 
-            # the initial anchor selection (replaced by the restore
-            # at the end when something is to be restored)
+            # ANCHOR SELECTION - only when NOTHING is to be restored:
+            # the tree is multi-select (TREE_SET_MULSELECT), and LCL's
+            # TreeNode.Selected:=true ADDS to the selection - it never
+            # clears the previous one. Selecting the project node AND
+            # then the restored node would leave BOTH selected (the
+            # double-selection bug). With a restore pending, this
+            # anchor is skipped and the restore is the only
+            # selection; without one, the project node is the
+            # initial selection as before.
             #select 1st node
-            items_root = tree_proc(self.tree, TREE_ITEM_ENUM_EX, 0)
-            tree_proc(self.tree, TREE_ITEM_SELECT, items_root[0]['id'])
+            if not sel_restore:
+                items_root = tree_proc(self.tree, TREE_ITEM_ENUM_EX, 0)
+                tree_proc(self.tree, TREE_ITEM_SELECT,
+                          items_root[0]['id'])
 
             # the project's attached favorites sit at the very top,
             # right below the project name and before every project
@@ -4381,10 +4383,10 @@ class Command:
         if unfold:
             tree_proc(self.tree, TREE_ITEM_UNFOLD, parent)
         # the FULL refresh is a rebuild: restore the selection the
-        # user had (by PATH, files and folders both - the 'select 1st
-        # node' above is only the anchor of the nothing-to-restore
-        # case). When its node is gone, the fallback keeps the
-        # project node selected, never a double selection.
+        # user had (by PATH, files and folders both - with a restore
+        # pending, no anchor selection was made above, so this is the
+        # ONLY selection - no double-selection). When its node is
+        # gone, the fallback selects the project node alone.
         if unfold and sel_restore:
             if not self._select_by_path(sel_restore):
                 items_root = tree_proc(self.tree, TREE_ITEM_ENUM_EX, 0)
@@ -4492,6 +4494,7 @@ class Command:
         }
         self._ar_opts = opts
         w = _ar._RescanWorker(path, opts)
+        w.started = time.monotonic()
         try:
             w.start()
         except Exception:
@@ -4511,12 +4514,29 @@ class Command:
         """Repeating UI timer which polls the running re-scan worker
         (the _filter_progress_tick pattern). When the worker finished,
         its rows are applied to the tree, the timer stops, and the
-        requests which piled up meanwhile are pumped."""
+        requests which piled up meanwhile are pumped.
+
+        The STUCK watchdog: a worker hung on a wedged network mount
+        never sets done - without the bailout below, every later
+        trigger would pile into _ar_pending forever and the feature
+        would look dead. After AUTOREFRESH_STUCK_MS the worker is
+        abandoned (a daemon thread: it dies alone whenever the OS
+        finally answers), its result is discarded when it arrives, and
+        the queue is pumped - ONE folder is the price, the feature
+        lives."""
         w = self._ar_worker
         if w is None:
             self._autorefresh_timer_stop()
             return
         if not w.done:
+            now = time.monotonic()
+            if now - getattr(w, 'started', now) > \
+                    _ar.AUTOREFRESH_STUCK_MS / 1000.0:
+                log_error('Project Manager: auto-refresh scan of "{}"'
+                          ' seems stuck, abandoning it'.format(w.path))
+                self._ar_worker = None
+                self._autorefresh_timer_stop()
+                self._autorefresh_pump()
             return
         self._ar_worker = None
         self._autorefresh_timer_stop()
@@ -4718,22 +4738,56 @@ class Command:
                 self._ar_scanned_at = {}
             self._ar_scanned_at[path] = time.monotonic()
 
+    def _autorefresh_mark_root_dead(self, h):
+        """The existence pass's mark: the root node's path is gone on
+        disk - the red error icon (the same marker the expand and the
+        apply use for an unreadable folder)."""
+        tree_proc(self.tree, TREE_ITEM_SET_ICON, h,
+                  image_index=self._icon_bad_red_index())
+
+    def _autorefresh_mark_root_alive(self, h):
+        """The existence pass's un-mark: a dead-marked root's path came
+        back on disk - the normal folder icon replaces the red one
+        (the rows themselves appear on the expand / the next scan)."""
+        path = str(self.get_location_by_index(h) or '')
+        tree_proc(self.tree, TREE_ITEM_SET_ICON, h,
+                  image_index=self._node_icon(path,
+                                               os.path.basename(path),
+                                               True))
+
     def _autorefresh_on_focus(self):
         """The focus trigger (on_app_activate - the user came back to
-        CudaText): queue a re-scan round of (a) EVERY root node's
-        own folder - the root LEVEL only, never its subfolders, so
-        a file/folder deleted inside a tracked root disappears from
-        the tree the moment the user returns, even when the root is
-        collapsed - and (b) the VISIBLE UNFOLDED deeper levels (see
-        focus_round_folders). Throttled to one round per
-        AUTOREFRESH_FOCUS_MIN_SEC: the alt-tab spam stays free, and
-        the per-folder TTL covers the rest."""
+        CudaText), two halves:
+
+        (a) the EXISTENCE pass over EVERY root node's own path - one
+        os.path.exists per root, no scandir: a tracked folder/file
+        deleted in the file manager gets the red error icon the
+        moment the user returns (a collapsed root shows no content,
+        scanning its rows would be pure waste - the expand re-reads
+        them on demand anyway), and a dead-marked root whose path
+        came back loses the red icon at once.
+
+        (b) the CONTENT round over the VISIBLE UNFOLDED folders only
+        (see focus_round_folders): what the user is actually looking
+        at is worth one scandir each; folded levels are not (the
+        expand refreshes them when they are opened).
+
+        Throttled to one round per AUTOREFRESH_FOCUS_MIN_SEC: the
+        alt-tab spam stays free, and the per-folder TTL covers the
+        rest."""
         if self._autorefresh_blocked():
             return
         now = time.monotonic()
         if now - self._ar_focus_stamp < _ar.AUTOREFRESH_FOCUS_MIN_SEC:
             return
         self._ar_focus_stamp = now
+        # (a) the existence pass: cheap, no worker, no queue
+        _ar.focus_roots_existence(
+            self,
+            self._autorefresh_mark_root_dead,
+            self._autorefresh_mark_root_alive,
+        )
+        # (b) the content round of the visible unfolded folders
         for path in _ar.focus_round_folders(self):
             self._autorefresh_queue(path)
 
@@ -4827,49 +4881,34 @@ class Command:
         self.apply_tree_filter(text)
 
     def _filter_cancel_btn_update(self):
-        """Show the filter's (x) tile only while it can do something:
-        while the filter field has text, or a background search is
-        running. It is ONE 'colorpanel' control for both states, so
-        the design is IDENTICAL in both - only the COLORS change:
-        the passive theme pair (ButtonBgPassive/ButtonFont, see
-        init_panel) normally, red face + white glyph while a search
-        runs. With no text and no search the tile is hidden AND
-        collapsed to zero width, so the filter field stretches over
-        the full row (the field's right edge is anchored to the
-        tile's LEFT edge; a hidden control keeps its bounds, so only
-        hiding it would leave an empty gap at the right of the
-        field). Called at panel build, on every filter-field change
-        and whenever a scan starts or ends."""
+        """Show the red CANCEL tile ONLY while a background search is
+        running - it is a cancel verb, so it exists exactly when
+        something can be cancelled (a finished/cancelled search, a
+        static filter text: nothing runs, the combo's own native 'x'
+        clears the text). While visible the tile is ALWAYS red with
+        a white glyph: the color IS the message ("a search is
+        running, this stops it") - no passive state exists.
+        When no search runs, the tile is hidden AND collapsed to
+        zero width, so the filter field stretches over the full row
+        (the field's right edge is anchored to the tile's LEFT edge;
+        a hidden control keeps its bounds, so only hiding it would
+        leave an empty gap at the right of the field). Called at
+        panel build, on every filter-field change and whenever a
+        scan starts, ends or is cancelled."""
         if not self.h_dlg:
             return
-        text = self._filter_text()
         w = self._filter_worker
         searching = (w is not None) and (not w.done)
         try:
             if searching:
-                # red face, white glyph: a clear signal that the click
-                # cancels the RUNNING search. Geometry keeps the
-                # cached square width (a search runs only with text,
-                # so the tile is already placed - only colors change)
                 dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
                          name='pnl_fcancel', prop={
                              'w': self._filter_cancel_w,
                              'vis': True,
-                             'color': 0x0000FF,        # red (BGR)
-                             'font_color': 0xFFFFFF,   # white glyph
-                         })
-            elif text:
-                # passive look: the theme colors captured at panel
-                # build (re-read by apply_panel_theme on theme change)
-                dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
-                         name='pnl_fcancel', prop={
-                             'w': self._filter_cancel_w,
-                             'vis': True,
-                             'color': self._filter_x_passive_bg,
-                             'font_color': self._filter_x_passive_font,
                          })
             else:
-                # idle: hidden and collapsed, the field takes the row
+                # no running search: hidden and collapsed, the field
+                # takes the whole row (the combo's own 'x' clears)
                 dlg_proc(self.h_dlg, DLG_CTL_PROP_SET,
                          name='pnl_fcancel', prop={
                              'w': 0,
@@ -5001,22 +5040,26 @@ class Command:
                 self._filter_select_by_path(self._filter_saved_sel)
 
     def panel_filter_cancel_click(self, id_dlg, id_ctl, data='', info=''):
-        """Cancel the running tree filter search (Esc path - the former
-        (x) tile of the pre-editor_combo filter field; the combo's own
-        native 'x' only clears the text, this verb cancels the SEARCH).
-        While a search is RUNNING (the background worker) it CANCELS
-        the search: the tree is rebuilt from the findings SO FAR, so
-        they stay visible and browsable (expanding their folders keeps
-        refilling exactly those rows), the status line reports what
-        was found, and the filter text stays - the user can keep
-        browsing what is shown. With no search running, it clears the
-        filter, like the x button of a usual search box."""
-        if not self.tree:
-            return
+        """The red cancel tile's click: CANCEL the running tree
+        filter search - the ONLY verb of the tile (clearing the text
+        is the combo's own native 'x' job, a second clear verb would
+        only duplicate it; that is also why the tile is not even
+        visible with no search running - see
+        _filter_cancel_btn_update).
+        Cancelling means: the tree is rebuilt from the findings SO
+        FAR, so they stay visible and browsable (expanding their
+        folders keeps refilling exactly those rows), the status line
+        reports what was found, and the filter text stays - the user
+        can keep browsing what is shown. The tile disappears the
+        moment the search stops (this handler's own tail calls
+        _filter_cancel_btn_update). Esc does exactly the same (the
+        _esc_on_filter path)."""
         w = self._filter_worker
         if w is None or w.done:
-            # nothing to cancel - clear the filter
-            self.clear_panel_filter()
+            # no running search: nothing to cancel - the tile is not
+            # even visible in this state; a stray event is a no-op
+            return
+        if not self.tree:
             return
         self._filter_cancel_scan()
         # promote the PARTIAL result to a finished-style lazy index,
@@ -5510,6 +5553,14 @@ class Command:
             if not self._in_favorites_section(h):
                 node = h
                 break
+        # clear the whole selection FIRST: the tree is multi-select
+        # and TREE_ITEM_SELECT only ADDS a node - without this, a
+        # rebuild which left something selected (e.g. the anchor of an
+        # earlier partial fill) would end up with TWO selected nodes.
+        # id_item=0 resolves to a nil TTreeNode in the engine, which
+        # takes the Tree.Selected:=nil branch ('deselect everything';
+        # 0 is never a real node handle, handles are pointers).
+        tree_proc(self.tree, TREE_ITEM_SELECT, 0)
         tree_proc(self.tree, TREE_ITEM_SELECT, node)
         tree_proc(self.tree, TREE_ITEM_SHOW, node)
         return True
@@ -9011,7 +9062,8 @@ class Command:
             # refilled (nothing to scan), and the next F5 / expand
             # keeps it visible. "Clean up missing paths..." or "Stop
             # tracking" is the explicit way to remove it.
-            if info.image != self.ICON_BAD:
+            if info.image not in (self.ICON_BAD,
+                                  self._icon_bad_red_index()):
                 tree_proc(self.tree, TREE_ITEM_SET_ICON, data,
                           image_index=self._icon_bad_red_index())
             return
@@ -10668,8 +10720,9 @@ class Command:
         moment the user comes back from the terminal / the OS file
         manager / the browser is exactly when the tree is stalest -
         files may have changed while CudaText was in the background.
-        Re-scans the VISIBLE UNFOLDED folders, throttled to one round
-        per couple of seconds (see _autorefresh_on_focus) - alt-tab
+        Two throttled halves (see _autorefresh_on_focus): the
+        existence pass over every root node (red icon on/off), then a
+        content round over the visible unfolded folders - alt-tab
         spam costs nothing, the per-folder TTL covers the rest."""
         self._autorefresh_on_focus()
 

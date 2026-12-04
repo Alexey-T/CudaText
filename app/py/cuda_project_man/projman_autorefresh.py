@@ -2,8 +2,11 @@
 
 Folders are re-scanned at the MOMENTS the user interacts with the tree,
 never in the background: no watcher threads, no polling timers, no
-per-plugin monitors (what the #6721 discussion converged on, and the
-"lazy consistency" fallback VSCode keeps alongside its native watcher).
+per-plugin monitors (what the #6721 discussion converged on). The
+principle is the old "lazy consistency" idea - refresh what the user
+is looking at, when they look at it - taken all the way: the lazy
+refreshes are the ONLY mechanism here, not a fallback beside a
+watcher (CudaText's core watcher is a separate story, #6328).
 One re-scan is ONE os.scandir of ONE folder plus an in-memory list
 compare - #6328's point: a readdir+compare is cheap; a native watcher
 only matters for changes which happen while nobody touches the tree,
@@ -26,11 +29,17 @@ TRIGGERS (each one guarded - see _autorefresh_blocked):
   not a navigation).
 - FOCUS RETURN (on_app_activate - the app-activation event): the
   user came back from the file manager/terminal/browser, the tree is
-  stalest now. Queues the folders whose nodes are VISIBLE and UNFOLDED
-  (a walk over the FILLED levels only - never deeper), at most
-  AUTOREFRESH_FOCUS_MAX_DIRS of them, at most once per
+  stalest now. Two halves, at most once per
   AUTOREFRESH_FOCUS_MIN_SEC seconds (the repeated app-focus spam of
-  the user alt-tabbing is then free).
+  the user alt-tabbing is then free):
+  * the EXISTENCE pass over every root node (focus_roots_existence):
+    one os.path.exists per root, no scandir - the red dead-icon goes
+    on for a gone path, off for a path which came back;
+  * the CONTENT round over the VISIBLE and UNFOLDED levels only
+    (focus_round_folders, a walk over the FILLED levels only - never
+    deeper), at most AUTOREFRESH_FOCUS_MAX_DIRS of them. A FOLDED
+    level is never content-scanned: it shows no rows, the expand
+    re-reads it the moment the user opens it.
 
 WHAT is re-scanned: only the folder itself - never its parents, never
 its siblings, never anything recursive; expanded SUB-folders are not
@@ -102,6 +111,12 @@ AUTOREFRESH_FOCUS_MIN_SEC = 2.0
 #: _filter_progress_tick pattern)
 AUTOREFRESH_POLL_MS = 120
 
+#: how long a running re-scan may take before the tick abandons it as
+#: STUCK (a wedged network mount never answers; a local scandir is
+#: milliseconds): the worker is dropped, the queue is pumped, the
+#: feature cannot die on one bad folder
+AUTOREFRESH_STUCK_MS = 20000
+
 #: keys which MOVE the tree selection and can therefore land on a
 #: folder (letters belong to the type-ahead, they never move it);
 #: VK codes: Up 38, Down 40, PageUp 33, PageDown 34, Home 36, End 35
@@ -127,31 +142,39 @@ class _RescanWorker(threading.Thread):
         self.rows = None
 
     def run(self):
-        from . import scan_dir_entries
-        rows = []
+        # .done MUST become True on EVERY exit path: the UI-side timer
+        # polls `done` to apply and pump the queue - a worker which
+        # dies without done (an import error below, an early return)
+        # stalls the timer forever and every later trigger piles into
+        # _ar_pending, never to run: the whole feature looks dead
+        # while nothing crashed. try/finally is the whole fix.
         try:
-            entries = scan_dir_entries(self.path, self.opts)
-            if entries is None:
-                # the folder cannot be read (missing, permissions, a
-                # dropped network drive): NOT an empty folder - keep
-                # None so the applying side marks the node ICON_BAD
-                # instead of emptying the level
+            from . import scan_dir_entries
+            rows = []
+            try:
+                entries = scan_dir_entries(self.path, self.opts)
+                if entries is None:
+                    # the folder cannot be read (missing, permissions,
+                    # a dropped network drive): NOT an empty folder -
+                    # keep None so the applying side marks the node
+                    # with the red error icon instead of emptying the
+                    # level
+                    self.rows = None
+                    return
+                for e in entries:
+                    try:
+                        rows.append((e.name, e.path, e.is_dir()))
+                    # intentional silence: the entry vanished between
+                    # the scandir and the stat - not in the level
+                    except OSError:
+                        pass
+                self.rows = rows
+            except Exception as ex:
+                log_error('Project Manager: auto-refresh scan failed '
+                          'for "{}": {}'.format(self.path, ex))
                 self.rows = None
-                self.done = True
-                return
-            for e in entries:
-                try:
-                    rows.append((e.name, e.path, e.is_dir()))
-                # intentional silence: the entry vanished between the
-                # scandir and the stat - it is not in the level anyway
-                except OSError:
-                    pass
-            self.rows = rows
-        except Exception as ex:
-            log_error('Project Manager: auto-refresh scan failed '
-                      'for "{}": {}'.format(self.path, ex))
-            self.rows = None
-        self.done = True
+        finally:
+            self.done = True
 
 
 def scan_rows(path, opts):
@@ -203,26 +226,26 @@ def rows_diff(old, new):
 
 def focus_round_folders(cmd):
     """Folder paths the FOCUS trigger re-scans when the user comes
-    back to CudaText:
+    back to CudaText - the CONTENT scans only:
 
-    - every ROOT node's own folder, whatever its fold state - a root
-      node is what the user tracks, and the case #6721 was filed for
-      is exactly 'deleted a root folder in the file manager, came
-      back, the node still shows the gone file'. Root nodes are few,
-      so their rows are always worth one scandir each. Their LEVEL
-      only: the walk never descends into a root's children.
-    - every folder whose node is FILLED-IN and UNFOLDED (the deeper
-      levels the user is actually looking at), in tree order - each
-      capped by the other's budget.
+    the folders whose tree nodes are FILLED-IN and UNFOLDED, in tree
+    order, at most AUTOREFRESH_FOCUS_MAX_DIRS entries. This is
+    exactly what the user can see of the tree: what is visible is
+    worth one scandir, what is folded away is not (the expand
+    re-reads it anyway the moment the user opens it).
 
-    At most AUTOREFRESH_FOCUS_MAX_DIRS entries in total, the unfolded
-    walk first (what the user sees ranks above a collapsed root)."""
+    Deliberately NOT here: any root node's own folder just for being
+    a root. A COLLAPSED root shows nothing of its content - scanning
+    it would be pure waste (the expand scans it later on demand);
+    an UNFOLDED root is already covered by the walk above. What the
+    focus round DOES do for root nodes is the CHEAP existence pass
+    (focus_roots_existence): one os.path.exists per root, no scandir,
+    flipping the red dead-icon on/off - see there."""
     res = []
     if not cmd.tree:
         return res
     limit = AUTOREFRESH_FOCUS_MAX_DIRS
 
-    # unfolded visible levels first
     def walk(node):
         for it in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, node) or []:
             if len(res) >= limit:
@@ -238,44 +261,48 @@ def focus_round_folders(cmd):
     items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
     if items:
         walk(items[0]['id'])
-
-    # then every root node's own folder (root LEVEL only, never
-    # deeper): a root is exactly the level-1 child of the tree root -
-    # this covers both a root FILE node (the file's PARENT folder is
-    # where its row lives) and a root FOLDER node (collapsed or not -
-    # a collapsed root would be invisible to the walk above, yet it is
-    # the user's tracked path). Never double-listed with the walk's
-    # find: `res` is de-duplicated by the set below.
-    if items:
-        root_lvl = items[0]['id']
-        seen = set(res)
-        for it in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, root_lvl) or []:
-            if len(res) >= limit + _ROOTS_BUDGET:
-                break
-            d = str(it.get('data', '') or '')
-            if not d or d == '.' or d in seen:
-                continue
-            # a favorites-section child is a copy, its real node (or
-            # nothing) is in the project level - skip the copies. The
-            # icon key differs by caller: the engine's ENUM_EX dict
-            # says 'img', GET_PROPS says 'icon' - read either
-            ico = it.get('img', it.get('icon', -1))
-            if ico == cmd.ICON_FAV:
-                continue
-            # skip the 'Favorites' section header itself (no data)
-            seen.add(d)
-            if os.path.isdir(d):
-                res.append(d)
-            else:
-                # a root FILE node: its row lives in the parent
-                # folder - re-scan that
-                parent = os.path.dirname(d)
-                if parent and parent not in seen:
-                    seen.add(parent)
-                    res.append(parent)
     return res
 
-#: how many ROOT nodes the focus round scans beyond the visible
-#: unfolded budget (the roots are the user's tracked paths - they
-#: always get their scandir, only a huge list is capped)
-_ROOTS_BUDGET = 200
+
+def focus_roots_existence(cmd, mark_bad, mark_ok):
+    """The CHEAP half of the focus round: the EXISTENCE check of
+    every root node's own path - one os.path.exists per root, no
+    scandir, no content read. A root whose folder/file went away on
+    disk gets the red error icon (mark_bad), a dead-marked root whose
+    path came BACK gets its normal icon (mark_ok). This is what
+    answers 'deleted the tracked folder in the file manager, came
+    back' even when the root is COLLAPSED: the red icon needs no
+    content, and the content itself is refreshed by the expand when
+    the user opens it.
+
+    mark_bad / mark_ok are callables the caller passes (they touch
+    the tree API and the icon helpers of the Command class - this
+    module stays API-free). Each gets the tree node handle.
+    Returns the number of roots whose icon state CHANGED."""
+    changed = 0
+    if not cmd.tree:
+        return 0
+    items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
+    if not items:
+        return 0
+    for it in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, items[0]['id']) or []:
+        d = str(it.get('data', '') or '')
+        if not d or d == '.':
+            continue
+        # the favorites-section header and its children are copies of
+        # nodes which exist (almost always) in the project level too;
+        # the icon key differs by caller: the engine's ENUM_EX dict
+        # says 'img', GET_PROPS says 'icon' - read either
+        ico = it.get('img', it.get('icon', -1))
+        if ico == cmd.ICON_FAV:
+            continue
+        exists = os.path.exists(d)
+        marked = ico in (cmd.ICON_BAD, cmd._icon_bad_red_index())
+        if not exists and not marked:
+            mark_bad(it['id'])
+            changed += 1
+        elif exists and marked:
+            mark_ok(it['id'])
+            changed += 1
+    return changed
+

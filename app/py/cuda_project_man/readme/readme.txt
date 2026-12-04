@@ -368,15 +368,17 @@ The search runs in the background, so even a huge folder tree never
 hangs CudaText, and the result is LIVE: rows appear while the scan runs
 (a status line under the field counts the matches), and deeper levels
 load lazily when you expand them - a big match list never floods the
-tree at once. The red x button at the right of the field cancels a
-running search and KEEPS everything found so far (it turns red exactly
-then - a clear signal); with no search running it clears the filter.
-Esc does the same (first Esc cancels the search, a second one clears
-the filter and restores the tree with the folds and the selection from
-before the filtering). The field is a themed control (it follows
-light/dark UI themes), its dropdown arrow drops down the history of the
-recent searches. The scan starts 0.4 s after the typing pauses, not on
-every keystroke.
+tree at once. The red x button at the right of the field appears ONLY
+while a search is running: clicking it (or pressing Esc) cancels the
+search and KEEPS everything found so far - the tree stays browsable,
+the findings stay visible, the keyword stays in the field. When no
+search runs the button is simply not there: clearing the filter text
+is the job of the field's own native x clear button (shown while the
+field has text). A second Esc clears the filter entirely and restores
+the tree with the folds and the selection from before the filtering.
+The field is a themed control (it follows light/dark UI themes), its
+dropdown arrow drops down the history of the recent searches. The scan
+starts 0.4 s after the typing pauses, not on every keystroke.
 
 The scan order is PRIORITIZED, so what you are most likely looking for
 is found first, and each priority region is scanned to its FULL END
@@ -487,12 +489,15 @@ inotify / FSEvents), no polling timer that wakes up every N seconds,
 and no per-folder thread. If you expect the tree to update itself
 while CudaText sits in the background, it will not - by design.
 
-The model is "lazy consistency" (the same trade-off VSCode makes with
-its watcher-less fallback): a folder is re-read FROM DISK exactly at
-the moments you already interact with the tree, so the scan costs
+The model is "lazy consistency": a folder is re-read FROM DISK exactly
+at the moments you already interact with the tree, so the scan costs
 nothing while you are not looking, and the tree is fresh exactly when
 you look at it. One re-scan is one os.scandir of ONE folder plus an
-in-memory list compare - a millisecond-scale operation.
+in-memory list compare - a millisecond-scale operation. Editors with
+native watchers (VSCode and the like) additionally refresh on the
+watcher's events; this plugin deliberately has no watcher at all, so
+the lazy refreshes are the only mechanism - see "WHAT NEVER
+auto-refreshes" at the end of this section for what that costs.
 
 WHEN a refresh happens - four triggers:
 
@@ -512,13 +517,17 @@ WHEN a refresh happens - four triggers:
    click right after the expand does not re-read the same folder.
 
 4. RETURNING TO CUDATEXT (the app was activated again, on_app_
-   activate): one re-scan round covering (a) EVERY root node's own
-   folder - the root LEVEL only, never the subfolders below it, so a
-   file you deleted in the file manager disappears from the root's
-   rows the moment you come back, even when the root is collapsed -
-   and (b) the UNFOLDED VISIBLE deeper levels (what you are actually
-   looking at, at most 50 folders per round). The round runs at most
-   once per 2 seconds, so alt-tab spam costs nothing.
+   activate), two halves, at most once per 2 seconds:
+   (a) an EXISTENCE pass over EVERY root node's own path - one
+   os.path.exists per root, no scandir: a tracked folder/file deleted
+   in the file manager gets the red error icon the moment you come
+   back, and a dead-marked root whose path came back loses it.
+   (b) a CONTENT round over the UNFOLDED VISIBLE levels only (what
+   you are actually looking at, at most 50 folders): the rows are
+   re-read and diffed. FOLDED levels - root or nested - are never
+   content-scanned here: a collapsed folder shows no rows, so the
+   scan would be pure waste; the expand re-reads the level the
+   moment you open it.
 
 WHAT exactly is refreshed: only the ONE folder the trigger points at -
 never its parents, never its siblings, never anything recursive. For
@@ -538,12 +547,13 @@ while a scan is already running are queued, de-duplicated, and run
 when it ends - never dropped, so a folder cannot miss an update.
 
 WHAT NEVER auto-refreshes: nothing at all while you are away - that
-is the price of the zero-cost model. A folder you folded away, a
-subfolder below a root (the root round reads only the root level):
-they refresh when you expand them, when you click them, or when a
-manual refresh (F5 / "Refresh") runs. The core's own file watcher
-(issue #6328) is the future answer for true background updates; this
-plugin deliberately does not grow its own.
+is the price of the zero-cost model. A folder you folded away (root
+or nested): its ROWS refresh when you expand it (the expand re-reads
+the level), click it, or run a manual refresh (F5 / "Refresh") -
+while it is folded only its ICON is kept honest (the existence pass
+above). The core's own file watcher (issue #6328) is the future
+answer for true background updates; this plugin deliberately does not
+grow its own.
 
 DEAD NODES: a root node whose folder/file no longer exists on disk is
 NEVER silently removed - removing a tracked path is the user's
@@ -743,8 +753,11 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                           on any folder node (the file's PARENT folder
                           for a clicked file), on keyboard navigation
                           after the selection rests ~0.35 s on a
-                          folder, and when the app is activated again
-                          (on_app_activate) - see the dedicated section
+                          folder, on every EXPAND (the level refill
+                          re-reads it), and when the app is activated
+                          again (an existence pass over the root
+                          nodes + a content round over the visible
+                          unfolded levels). See the dedicated section
                           "How the folder auto-refresh works" below
                           for the full model. Never during Ctrl/Shift
                           multi-selection, drag&drop, or while the
