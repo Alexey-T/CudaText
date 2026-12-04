@@ -3,6 +3,10 @@
   - fixed
   * changed
 
+1.241.2 (2026/12)
+
++ add: Project Manager improvements; see changelog in py/cuda_project_man/readme/history.txt (by @badrelmers)
+
 1.241.1 (2026/12)
 
 - fix: app slowdown, when Project Manager does filtering with huge count of folders, eg folder C:\ (by @badrelmers)
