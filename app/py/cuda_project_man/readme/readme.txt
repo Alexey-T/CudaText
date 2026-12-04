@@ -551,7 +551,13 @@ is the price of the zero-cost model. A folder you folded away (root
 or nested): its ROWS refresh when you expand it (the expand re-reads
 the level), click it, or run a manual refresh (F5 / "Refresh") -
 while it is folded only its ICON is kept honest (the existence pass
-above). The core's own file watcher (issue #6328) is the future
+above).
+A dead node (its path gone on disk) gets the red "!" error icon and
+never keeps showing stale content: the moment its death is detected
+(expand, focus round, background scan), its rows are cleared and the
+node stays collapsed and empty until it comes back. The node itself
+is never auto-removed - a tracked root is the user's decision to
+untrack ("Stop tracking" / "Clean up missing paths"). The core's own file watcher (issue #6328) is the future
 answer for true background updates; this plugin deliberately does not
 grow its own.
 

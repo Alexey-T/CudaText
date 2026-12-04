@@ -4134,12 +4134,17 @@ class Command:
         if not self.tree:
             return
 
+        # capture the selection's identity BEFORE the rebuild (the
+        # CONTEXT: path + parent path + favorites flag - the same path
+        # can sit in the tree twice, see _selected_context/_select_node)
         sel_fn = ''
+        sel_ctx = ('', '', False)
         id = self.selected
         if id:
             prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, id)
             if prop:
                 sel_fn = prop.get('data', '')
+                sel_ctx = self._selected_context()
 
         # the Favorites section node is path-less (data=''), so
         # enum_all_getfolds cannot collect its unfold state the way it
@@ -4198,13 +4203,11 @@ class Command:
             self._autorefresh_reset()
 
         if sel_fn:
-            #print('sel to:', sel_fn)
-            # path-based restore: a FOLDER node keeps its selection
-            # across a refresh too (enum_all_sel only re-selected FILE
-            # nodes - a selected folder always fell back to the
-            # project node)
-            if not self._select_by_path(sel_fn):
-                self.enum_all_sel(sel_fn)
+            # the context-aware single-select restore: a FOLDER node
+            # keeps its selection across a refresh too, the EXACT node
+            # of a twice-placed path is picked (not its root-node
+            # sibling), and exactly ONE node ends up selected
+            self._select_node(sel_fn, sel_ctx[1], sel_ctx[2])
 
 
     def get_project_name(self):
@@ -4245,12 +4248,19 @@ class Command:
         unfold = parent is None
         dead_roots = set()
         sel_restore = ''
+        sel_restore_ctx = ('', '', False)
         if parent is None:
             # the FULL refresh is a rebuild: capture the selection's
-            # PATH FIRST, while the old tree (and its selected node)
-            # still exists - after the clear below the node's props
-            # are gone and nothing could be restored
-            sel_restore = self._selected_path()
+            # identity FIRST, while the old tree (and its selected
+            # node) still exists - after the clear below the node's
+            # props are gone and nothing could be restored. The
+            # CONTEXT (path + PARENT path + favorites flag), not the
+            # bare path: the same path can sit in the tree twice (a
+            # tracked root node next to the same folder nested in
+            # another node), and a bare-path restore picks the OTHER
+            # one of them - the user sees their selection jump
+            sel_restore_ctx = self._selected_context()
+            sel_restore = sel_restore_ctx[0]
             # clear tree
             tree_proc(self.tree, TREE_ITEM_DELETE, 0)
             project_name = self.get_project_name()
@@ -4383,12 +4393,15 @@ class Command:
         if unfold:
             tree_proc(self.tree, TREE_ITEM_UNFOLD, parent)
         # the FULL refresh is a rebuild: restore the selection the
-        # user had (by PATH, files and folders both - with a restore
-        # pending, no anchor selection was made above, so this is the
-        # ONLY selection - no double-selection). When its node is
-        # gone, the fallback selects the project node alone.
+        # user had - the EXACT node (path + parent context + favorites
+        # flag, see _select_node), files and folders both. With a
+        # restore pending, no anchor selection was made above, so this
+        # is the ONLY selection - no double-selection. When its node
+        # is gone, the fallback selects the project node alone.
         if unfold and sel_restore:
-            if not self._select_by_path(sel_restore):
+            if not self._select_node(sel_restore,
+                                      sel_restore_ctx[1],
+                                      sel_restore_ctx[2]):
                 items_root = tree_proc(self.tree, TREE_ITEM_ENUM_EX, 0)
                 if items_root:
                     tree_proc(self.tree, TREE_ITEM_SELECT,
@@ -4584,10 +4597,10 @@ class Command:
             return
         if rows is None:
             # the folder cannot be read: mark the node like the expand
-            # does (the red error icon), the next F5 / expand handles
-            # the rest
-            tree_proc(self.tree, TREE_ITEM_SET_ICON, node,
-                      image_index=self._icon_bad_red_index())
+            # does - the shared _node_mark_dead (the red '!' icon AND
+            # the stale rows of an expanded node cleared), the next
+            # F5 / expand handles the rest
+            self._node_mark_dead(node)
             return
         kids = [it for it in (tree_proc(self.tree,
                                         TREE_ITEM_ENUM_EX, node) or [])
@@ -4738,12 +4751,46 @@ class Command:
                 self._ar_scanned_at = {}
             self._ar_scanned_at[path] = time.monotonic()
 
+    def _node_mark_dead(self, h):
+        """Mark the node h as DEAD (the path is gone on disk): the red
+        '!' error icon, and - when the node is EXPANDED with its
+        content visible - its rows are deleted too: a deleted folder
+        must not keep showing the children it had when it died, they
+        are as gone as the folder itself. The node itself is NEVER
+        auto-removed (a root node is the user's explicit tracking;
+        'Stop tracking' / 'Clean up missing paths' is the only way).
+        The shared marker of the expand's dead branch, the existence
+        pass and the apply's unreadable-folder path."""
+        if not self.tree or h is None:
+            return
+        prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, h)
+        red = self._icon_bad_red_index()
+        if not (prop and prop.get('icon', -1) in (self.ICON_BAD, red)):
+            tree_proc(self.tree, TREE_ITEM_SET_ICON, h,
+                      image_index=red)
+            prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, h)
+        # the rows under an EXPANDED dead node are stale: a folder
+        # deleted in the file manager keeps its tree rows visible
+        # otherwise (the level never re-reads - the node has no path
+        # to scandir anymore). Delete them, and let the node stand
+        # collapsed and empty with the red '!'
+        if prop and not prop.get('folded', True):
+            kids = tree_proc(self.tree, TREE_ITEM_ENUM_EX, h) or []
+            if kids:
+                tree_proc(self.tree, TREE_LOCK)
+                try:
+                    for it in kids:
+                        tree_proc(self.tree, TREE_ITEM_DELETE,
+                                  it['id'])
+                finally:
+                    tree_proc(self.tree, TREE_UNLOCK)
+                tree_proc(self.tree, TREE_ITEM_FOLD, h)
+
     def _autorefresh_mark_root_dead(self, h):
         """The existence pass's mark: the root node's path is gone on
-        disk - the red error icon (the same marker the expand and the
-        apply use for an unreadable folder)."""
-        tree_proc(self.tree, TREE_ITEM_SET_ICON, h,
-                  image_index=self._icon_bad_red_index())
+        disk - the shared _node_mark_dead (red '!' icon + the stale
+        rows of an expanded node cleared)."""
+        self._node_mark_dead(h)
 
     def _autorefresh_mark_root_alive(self, h):
         """The existence pass's un-mark: a dead-marked root's path came
@@ -5514,56 +5561,118 @@ class Command:
             walk(items[0]['id'])
         return res
 
+    def _selected_context(self):
+        """The selection's identity for the restore after a rebuild:
+        (path, parent_path, in_favorites). The PATH alone does not
+        identify a node - the same path can sit in the tree TWICE (a
+        tracked root node next to the same folder as a child inside
+        another node, or a Favorites-section copy); restoring by
+        path alone then picks an arbitrary match, and the user sees
+        the OTHER one selected. The PARENT's path (level-2 context)
+        plus the favorites flag disambiguates every practical case:
+        a root node's parent is the path-less project node, a nested
+        child's parent is a real path, a favorites copy is flagged.
+        Returns ('', '', False) when nothing usable is selected."""
+        if not self.tree:
+            return ('', '', False)
+        sel = self.selected
+        if not sel:
+            return ('', '', False)
+        prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, sel)
+        if not prop:
+            return ('', '', False)
+        path = str(prop.get('data', '') or '')
+        parent = prop.get('parent')
+        parent_path = ''
+        if parent:
+            pp = tree_proc(self.tree, TREE_ITEM_GET_PROPS, parent)
+            if pp:
+                parent_path = str(pp.get('data', '') or '')
+        return (path, parent_path, self._in_favorites_section(sel))
+
     def _selected_path(self):
         """Path of the CURRENT selection (file or folder node), '' when
         nothing usable is selected (no panel, no selection, or the
         path-less project/Favorites-section node)."""
-        if not self.tree:
-            return ''
-        sel = self.selected
-        if not sel:
-            return ''
-        prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, sel)
-        if not prop:
-            return ''
-        return str(prop.get('data', '') or '')
+        ctx = self._selected_context()
+        return ctx[0]
+
+    def _select_node(self, path, parent_path='', in_fav=False):
+        """Select (and show) THE ONE node the user had selected before
+        a rebuild - matched by the full CONTEXT, not the bare path:
+        the same path can sit in the tree TWICE (a tracked root node
+        next to the same folder nested inside another node, or a
+        Favorites-section copy of a project node). A bare-path match
+        picks an arbitrary one of them - the user then sees the OTHER
+        node selected. The PARENT's path and the favorites flag pick
+        the EXACT node: a root node's parent is the path-less project
+        node (''), a nested child's parent is the real parent path, a
+        favorites copy has in_fav=True. Files and folders both. Returns
+        True when a node was selected.
+
+        Exactly ONE select is made (and it starts from a fully
+        cleared selection: the tree is multi-select and
+        TREE_ITEM_SELECT only ADDS a node - id_item=0 resolves to a
+        nil TTreeNode in the engine, its Tree.Selected:=nil branch
+        deselects everything)."""
+        if not path or not self.tree:
+            return False
+        found = []
+        best = None
+
+        def cb(fn, node):
+            nonlocal best
+            if fn != path:
+                return True
+            found.append(node)
+            prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, node)
+            par = prop.get('parent') if prop else None
+            par_path = ''
+            if par:
+                pp = tree_proc(self.tree, TREE_ITEM_GET_PROPS, par)
+                if pp:
+                    par_path = str(pp.get('data', '') or '')
+            fav = self._in_favorites_section(node)
+            # rank: the parent matches AND the favorites flag matches
+            # -> 2; one of them -> 1; a bare path-only match -> 0. The
+            # highest rank wins; the walk keeps going so the best
+            # candidate is seen even when an exact one comes later
+            rank = 0
+            if par_path == parent_path:
+                rank += 1
+            if fav == in_fav:
+                rank += 1
+            if rank == 2:
+                best = node
+            return True
+
+        self.enum_all(cb)
+        if best is None:
+            # no context-exact match: the favorites preference of
+            # issue #6681 still wins among bare matches - the real
+            # project node over the section's copy
+            for h in found:
+                if not self._in_favorites_section(h):
+                    best = h
+                    break
+            if best is None and found:
+                best = found[0]
+        if best is None:
+            return False
+        # clear the whole selection FIRST (see the docstring above)
+        tree_proc(self.tree, TREE_ITEM_SELECT, 0)
+        tree_proc(self.tree, TREE_ITEM_SELECT, best)
+        tree_proc(self.tree, TREE_ITEM_SHOW, best)
+        return True
 
     def _select_by_path(self, path):
         """Select (and show) the node whose data is `path` - a FILE or
         a FOLDER node (enum_all_sel can only re-select file nodes: its
         walk treats every sub-item node as a folder to recurse into).
-        Returns True when a node was selected."""
-        if not path or not self.tree:
-            return False
-        found = []
-
-        def cb(fn, node):
-            if fn == path:
-                found.append(node)
-                # issue #6681: keep walking while only the 'Favorites'
-                # section's copy matched - the real node wins
-                return self._in_favorites_section(node)
-            return True
-
-        self.enum_all(cb)
-        if not found:
-            return False
-        node = found[0]
-        for h in found:
-            if not self._in_favorites_section(h):
-                node = h
-                break
-        # clear the whole selection FIRST: the tree is multi-select
-        # and TREE_ITEM_SELECT only ADDS a node - without this, a
-        # rebuild which left something selected (e.g. the anchor of an
-        # earlier partial fill) would end up with TWO selected nodes.
-        # id_item=0 resolves to a nil TTreeNode in the engine, which
-        # takes the Tree.Selected:=nil branch ('deselect everything';
-        # 0 is never a real node handle, handles are pointers).
-        tree_proc(self.tree, TREE_ITEM_SELECT, 0)
-        tree_proc(self.tree, TREE_ITEM_SELECT, node)
-        tree_proc(self.tree, TREE_ITEM_SHOW, node)
-        return True
+        Path-only matching (no parent context): for the flows which
+        genuinely do not care WHICH of the same-path nodes it lands
+        on. Returns True when a node was selected."""
+        return self._select_node(path)
 
     def _filter_select_by_path(self, path):
         """Select (and show) the tree node whose data is `path` - file OR
@@ -5571,28 +5680,11 @@ class Command:
         its walk treats every node with sub-items as a folder to recurse
         into). Used to carry the selection over the filtered-tree
         rebuilds and back to the normal tree when the filter is
-        cleared."""
-        if not path or not self.tree:
-            return
-        found = []
-
-        def cb(fn, node):
-            if fn == path:
-                found.append(node)
-                # issue #6681: keep walking while only the 'Favorites'
-                # section's copy matched - the real node wins
-                return self._in_favorites_section(node)
-            return True
-
-        self.enum_all(cb)
-        if found:
-            node = found[0]
-            for h in found:
-                if not self._in_favorites_section(h):
-                    node = h
-                    break
-            tree_proc(self.tree, TREE_ITEM_SELECT, node)
-            tree_proc(self.tree, TREE_ITEM_SHOW, node)
+        cleared. Delegates to _select_node: exactly ONE selected node,
+        with the selection cleared first (the tree is multi-select, a
+        bare TREE_ITEM_SELECT only ADDS - the restore used to leave the
+        old row selected NEXT TO the new one)."""
+        self._select_node(path)
 
     def _filter_visible_changed(self, index, live):
         """True when a _filter_rebuild(index, live) would change what
@@ -9056,16 +9148,13 @@ class Command:
         if not path.is_dir():
             # a DEAD node is never auto-removed: the user tracks the
             # folder/file explicitly, only "Stop tracking" removes a
-            # root node. The node stays, marked with the error icon
-            # (ICON_BAD, the same marker a broken symlink's node gets)
-            # so the user sees it is gone on disk; its level cannot be
-            # refilled (nothing to scan), and the next F5 / expand
-            # keeps it visible. "Clean up missing paths..." or "Stop
-            # tracking" is the explicit way to remove it.
-            if info.image not in (self.ICON_BAD,
-                                  self._icon_bad_red_index()):
-                tree_proc(self.tree, TREE_ITEM_SET_ICON, data,
-                          image_index=self._icon_bad_red_index())
+            # root node. The node stays, marked with the red '!'
+            # error icon - and its EXPANDED rows are cleared too (see
+            # _node_mark_dead): a deleted folder must not keep
+            # showing the children it had when it died. "Clean up
+            # missing paths..." or "Stop tracking" is the explicit way
+            # to remove it.
+            self._node_mark_dead(data)
             return
 
         if info.image != self.ICON_DIR:
@@ -9439,31 +9528,79 @@ class Command:
             self.toolbar_icons_load(theme_name)
 
     def _icon_bad_red_index(self):
-        """Image index of the RED variant of the error icon (the
-        dead-node marker): the normal _bad icon recolored to a red
-        face so a gone path stands out at a glance next to the other
-        themed icons. Generated ONCE into the settings folder as a
-        small PNG (pure stdlib: zlib + struct - no Pillow dependency),
-        then loaded into the tree imagelist like any theme icon. Any
-        failure falls back to the plain _bad index (the marker still
-        works, only less loud)."""
+        """Image index of the RED '!' error icon (the dead-node
+        marker): a red face with a white exclamation - an alert, not
+        a delete cross (the old X read as 'delete me'). DRAWN at the
+        imagelist's CURRENT size (the chosen file-type icon set's
+        16..64 px): a bitmap generated at one size and stretched to
+        another is the pixelated icon the bigger sets used to show.
+        Generated ONCE into the settings folder as a small PNG (pure
+        stdlib: zlib + struct - no Pillow dependency), then loaded
+        into the tree imagelist like any theme icon; the cache dies
+        with every imagelist refill (tree_icons_reload resets it, the
+        dead nodes re-mark on the next refresh). Any failure falls
+        back to the plain _bad index (the marker still works, only
+        less loud)."""
         if self._icon_bad_red is not None:
             return self._icon_bad_red
         try:
             import zlib
             import struct
             import uuid
-            size = 16
-            red = (0xB0, 0x1E, 0x2C)     # dark red, readable on light+dark
+            # drawn at the imagelist's CURRENT size (the file-type icon
+            # set the user chose - 16..64 px): a 16px bitmap stretched
+            # onto a 64px list is exactly the pixelated mess the plain
+            # X used to be; drawing at the native size stays crisp
+            size = int(getattr(self, '_tree_icon_px', 16) or 16)
+            if not 8 <= size <= 128:
+                size = 16
+            red = (0xC3, 0x2D, 0x36)     # dark red, readable on light+dark
             white = (255, 255, 255)
             px = [[red for _ in range(size)] for _ in range(size)]
-            # a white X across the face (2px thick)
-            for i in range(3, size - 3):
-                for d in (0, 1):
-                    px[i][i + d] = white
-                    px[i][i + 1 + d] = white
-                    px[i][size - 1 - i - d] = white
-                    px[i][size - 2 - i - d] = white
+            # a white '!' across the face (an alert marker, not a
+            # delete cross): the bar with a cap, a gap, and the dot.
+            # Scaled with the size so every icon size shows the same
+            # proportions, antialiased by simple box coverage: every
+            # cell is written per run, coverage 0..1 -> blended color
+            def blend(cov, a, b):
+                return tuple(int(round(a[k] * (1 - cov) + b[k] * cov))
+                             for k in range(3))
+            # bar: x spans the middle third-ish, y from ~22% to ~62%
+            bar_x0 = size * 7 // 24
+            bar_x1 = size * 17 // 24
+            bar_y0 = size * 21 // 96
+            bar_y1 = size * 60 // 96
+            # dot: centered, sized like the bar width
+            dot_r = max(1, (bar_x1 - bar_x0) // 2)
+            dot_cy = size * 78 // 96
+            # the bar's rounded cap: the top rows are inset by the
+            # rounding radius
+            cap = max(1, (bar_x1 - bar_x0) // 4)
+            for y in range(size):
+                # rows above/below the bar body only matter where the
+                # cap/dot live; scan x once and paint what covers (y)
+                for x in range(size):
+                    # coverage of the '!' at (x, y): bar (with the top
+                    # cap rounding) or the dot
+                    cov = 0.0
+                    if bar_x0 <= x < bar_x1 and bar_y0 <= y < bar_y1:
+                        # the cap: rows near the top are inset from the
+                        # left/right edges of the bar
+                        cap_in = cap - (y - bar_y0)
+                        if cap_in > 0:
+                            if x < bar_x0 + cap_in or x >= bar_x1 - cap_in:
+                                continue
+                        cov = 1.0
+                    # the dot: a filled square with rounded corners
+                    dx = abs(x - (bar_x0 + bar_x1 - 1) / 2)
+                    dy = abs(y - dot_cy)
+                    if dot_r > 1 and dx + dy <= dot_r + 0.5:
+                        cov = 1.0
+                    elif dot_r <= 1 and abs(x - (bar_x0 + bar_x1 - 1) / 2) \
+                            <= dot_r and abs(y - dot_cy) <= dot_r:
+                        cov = 1.0
+                    if cov:
+                        px[y][x] = blend(cov, red, white)
             raw = b''.join(b'\x00' + b''.join(bytes(p) for p in row)
                            for row in px)
             def chunk(tag, data):
@@ -9587,10 +9724,19 @@ class Command:
             return
         try:
             imagelist_proc(self.tree_imglist, IMAGELIST_DELETE_ALL)
+            # the red '!' error icon's cache dies with the cleared
+            # imagelist (its index pointed into the OLD list) - reset
+            # it, so _icon_bad_red_index re-adds it to the REFILLED
+            # list, drawn at the NEW icon size. Without this the dead
+            # nodes kept the stale index after an icon-theme change
+            # and showed the wrong image / nothing at all (only a
+            # restart re-added it) - the bug fixed here.
+            self._icon_bad_red = None
             self.icon_init()
             self._tree_icon_constants()
             # action_refresh (not _int): it keeps the tree's folds and
-            # selection and handles an active tree filter
+            # selection and handles an active tree filter; the rebuild
+            # re-marks the dead roots via _icon_bad_red_index()
             self.action_refresh()
         except Exception:
             log_error('Project Manager: cannot reload the file type icons')

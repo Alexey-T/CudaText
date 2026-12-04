@@ -1,3 +1,32 @@
+2026.12.06 (@badrelmers)
++ FIXED: a refresh no longer jumps/keeps the wrong node selected when
+  the same path sits in the tree twice (a file inside a folder AND
+  tracked as its own root node, a folder nested in one node AND
+  tracked as another). The selection's identity is now captured as
+  its CONTEXT - the path PLUS the parent's path plus the
+  favorites-section flag - and the restore re-selects the EXACT node
+  by that context, never a sibling by bare path. And the restore is
+  a single select on a cleared selection, so the project node can
+  never linger selected next to it anymore (that was the third
+  report: folder selected -> refresh -> project + folder both
+  selected).
++ FIXED: an expanded dead node no longer keeps showing its content.
+  A folder deleted in the file manager used to keep its rows visible
+  if it was expanded when it died (the red icon appeared, the stale
+  children stayed). One shared marker (_node_mark_dead) now clears
+  the rows and collapses the node at every dead-mark site: the
+  expand's dead branch, the focus existence pass, and the
+  auto-refresh apply's unreadable-folder path.
++ CHANGED: the dead-node marker is a white "!" on a red face now,
+  not an X (a cross reads as "delete me"; an exclamation reads as
+  the alert it is).
++ FIXED: the marker icon was pixelated on the bigger file-type icon
+  sets and stopped appearing after an icon-theme change until a
+  restart. The bitmap is now DRAWN at the imagelist's current size
+  (16..64 px - no stretching, no pixelation), and its cache is reset
+  by tree_icons_reload, so changing the icon set re-adds it to the
+  refilled imagelist at once (no restart, no stale index).
+
 2026.12.05 (@badrelmers)
 + FIXED: the filter's red cancel tile is CANCEL-ONLY now: clearing
   the text is the combo's own native 'x' job, the duplicate clear
