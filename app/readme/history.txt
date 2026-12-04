@@ -4326,7 +4326,7 @@ fixes:
 + commands "go to screen top/bottom"
 + find/replace: auto turn on multi-line, on Ctrl+Enter press
 
-1.11.0
+1.11.0 (2017/06)
 
 + new main icon (by FTurtle)
 + Project Manager: file type icons (from VSCode program)
@@ -4342,7 +4342,7 @@ fixes:
 * removed option "log_dialogs"
 - Windows: one more fix to show prev instance with ui_one_instance (by @vhanla)
 
-1.10.0
+1.10.0 (2017/06)
 
 + preinstalled plugin Tabs List
 + Project Manager: read only toplevel dirs from disk, and read other dirs only on unfolding them in treeview (patch by @pohmelie)
@@ -4352,7 +4352,7 @@ fixes:
 * lexer help file converted from CHM format to ODT
 - fix: loosing editor focus on Linux
 
-1.9.3
+1.9.3 (2017/06)
 
 + preinstalled Project Manager plugin
 + can open folder names from command line, e.g. "cudatext ." like Atom/Sublime can do
@@ -4360,13 +4360,13 @@ fixes:
 + menuitem "Help - Check for updates", it calls Addon Manager
 + API
 
-1.9.1
+1.9.1 (2017/05)
 
 + finder: replace-all made much faster (note: when confirmation is on, you will see unchanged text, it will replace later)
 - finder: count-all must find w/o overlaps (non-regex mode)
 + API
 
-1.9.0
+1.9.0 (2017/05)
 
 + distraction-free mode, see http://wiki.freepascal.org/CudaText#Full-screen
 + added option "ui_fullscreen" with new values
@@ -4375,18 +4375,18 @@ fixes:
 - fixed: Win10 old issue when 2nd app instance cannot popup to front
 + API
 
-1.8.6
+1.8.6 (2017/05)
 - fixes for Windows high-dpi (dialogs, toolbar btns, folding icons)
 + API
 
-1.8.5
+1.8.5 (2017/05)
 - fixed for Windows high-dpi (scale more UI items)
 - fix slow scrolling with minimap shown
 + option ui_tree_theme
 + command "place bookmarks on carets"
 + replace-all: show elapsed time in sec.
 
-1.8.3
+1.8.3 (2017/05)
 + API (reworked dlg_proc)
 + Addon Manager: plugin Updater (like SynWrite)
 * Addon Manager: used new channels url
@@ -4395,25 +4395,25 @@ fixes:
 + dialog Find: must show on top of CudaText dialogs
 + toolbar: add buttons Indent, Unindent
 
-1.8.1
+1.8.1 (2017/04)
 + API (dlg_proc) for powerful dialogs
 + Linux: better support for font ligatures (std lexers changed a little)
 
-1.8.0
+1.8.0 (2017/04)
 * changed values for "newdoc_encoding" to short (like in API)
 * changed suffix for macOS config keys from "__osx" to "__mac"
 * changed: option "def_encoding_utf8" has OS suffix
 + API
 - fix: Tab-key didnt jump in Find dialog
 
-1.7.9
+1.7.9 (2017/04)
 + autocomplete listbox: chars .,;=<> should input to editor and close listbox
 + command line: added key --enclist
 + API
 - fix: wrong minimap view color
 - fix: minimap click scrolled editor to right
 
-1.7.8
+1.7.8 (2017/03)
 + macOS: horiz scroll by trackpad should work now
 + option ui_sidebar_show
 + option mouse_wheel_speed_vert
@@ -4425,13 +4425,13 @@ fixes:
 * changed format of file date in session (was number, now readable)
 - fix: tabs "x" must act on mouse-up
 
-1.7.7
+1.7.7 (2017/03)
 + menu item "File - New from template" (same as click on arrow near "new icon")
 + updated FCL-JSON lib from current FPC trunk
 + dont escape "/" in user.json
 * changed ui_sidebar_theme to "octicons_20x20"
 
-1.7.6
+1.7.6 (2017/03)
 + option "ui_sidebar_theme"
 * sidebar buttons for "Search", "Go to"; deleted toolbar icons for the same
 * toolbar hidden by default
@@ -4439,18 +4439,18 @@ fixes:
 + command "hide dialog: find"
 + command "hide dialog: go to"
 
-1.7.5
+1.7.5 (2017/03)
 - fix: moving window to 2nd monitor (Win10)
 - fix: auto-scroll-horz didnt start on moving mouse on scrollbar/minimap
 - fix: vertical block selection until file end
 
-1.7.4
+1.7.4 (2017/03)
 * different UI of sidebar tabs (I find it more useful)
 + theme color "side-toolbar BG"
 + Ctrl+[drag-drop] does copying of block
 - Alt+[drag-drop] fixed if scrolls editor up/down
 
-1.7.2
+1.7.2 (2017/03)
 + command-line key --help (Linux users angry)
 + command-line key --version
 + command-line key --window=x,y,width,height
@@ -4458,10 +4458,10 @@ fixes:
 - fix: macOS: caret not visible on dark theme
 - fix: any click should show caret
 
-1.7.1
+1.7.1 (2017/03)
 + Linux gtk2: middle-click-paste uses "primary selection" (alternate gtk clipboard), command Copy copies to primary selection too
 
-1.7.0
+1.7.0 (2017/03)
 + option "mouse_mid_click_paste"
 + option "log_dialogs"
 + checkmarks visible for ConfigMenu's menu too
@@ -4471,10 +4471,10 @@ fixes:
 - Linux gtk2: keep clipboard text on exit
 - fixes in API
 
-1.6.9
+1.6.9 (2017/03)
 - fixes, adds in API
 
-1.6.8
+1.6.8 (2017/02)
 + Alt+click now does goto-definition
 + option "mouse_goto_definition"
 + option "autocomplete_autoshow_lexers" can have none-lexer as "-"
@@ -4483,40 +4483,40 @@ fixes:
 + addons install.inf has field for API ver
 - dont suggest multi-line sel to Find dialog
 
-1.6.7
+1.6.7 (2017/02)
 + API for timer
 * change default for undo_after_save
 
-1.6.6
+1.6.6 (2017/02)
 + find/replace: option "in selection"
 + command "goto last editing pos" uses find_indent_vert/horz
 + handled click on micromap
 + API additions
 
-1.6.5
+1.6.5 (2017/01)
 + windows version-info, for antivir
 + improve report, after installing lexer
 + command "Fold level 1" (was only 2..9)
 + command "Fold all" folds with nested ranges
 - fix lexer-parser, bug when Python part inside Latex file
 
-1.6.4
+1.6.4 (2017/01)
 - fix deleting block, till begin of line
 - fix replace-all, regex "\n" to "__"
 
-1.6.3
+1.6.3 (2017/01)
 + lexer Python: update for Py3.6
 + session contains state (visible/size) of side/bottom panels
 + micromap shows selections (e.g. after "Find/ Select all")
 + micromap shows marks of "Hilite Occurrences" plugin; added theme color
 + micromap shows marks of "Spell Checker"; added theme color
 
-1.6.1
+1.6.1 (2017/01)
 - fixed toolbar API
 + new dialog "Addon installed"
 * don't use cudatext.exe.manifest file
 
-1.6.0
+1.6.0 (2016/12)
 + big internal changes in core, to support inter-line gaps (it is like "phantoms" in Sublime)
 + option "gutter_fold_icons"
 + paint unprinted arrow-left at end-of-file
