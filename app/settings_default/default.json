@@ -209,6 +209,18 @@
   "ui_notif_confirm": 0,
 
   //[File/Detection]
+  //How to detect changes of opened files and watched folders, on Windows.
+  //  "auto": use Windows API ReadDirectoryChangesW; folders which reject it
+  //          (e.g. some network shares/NAS) automatically fall back to
+  //          time-stamp polling (recommended)
+  //  "native": only ReadDirectoryChangesW, no polling fallback
+  //  "poll": only periodic time-stamp polling (like old app versions,
+  //          most compatible)
+  //Other OSes always use polling. Changing requires app restart.
+  //Polling fallback interval is taken from option "ui_notif_time".
+  "file_watch": "auto",
+
+  //[File/Detection]
   //Non-text files: behaviour on opening such files.
   //  0: show confirmation with choices
   //  1: automatically open in editor
