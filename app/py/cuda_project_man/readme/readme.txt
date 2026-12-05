@@ -483,32 +483,42 @@ Cut/Copy/Paste, Rename, Delete, ...) live only in the context menu.
 HOW THE FOLDER AUTO-REFRESH WORKS
 ------------------------------------------------------------------------------
 
-The project tree does NOT watch your folders. There is no background
-monitor, no OS file-system notification API (ReadDirectoryChangesW /
-inotify / FSEvents), and no per-folder thread. There is one small,
-deliberately dumb timer (the "Timer auto-refresh" option, on by
-default - every 60 s it checks the root nodes' existence and reads
-ONE level of the root folders you have expanded; see "Timer
-auto-refresh (periodic scan)" below); it can be turned off, and with
-it off the lazy model below is all there is. Either way nothing
-refreshes while CudaText sits in the background: the timer round
-runs only while the app is active and the Project panel is shown,
-by design.
+The project tree keeps THREE ways to learn that a folder changed,
+stacked so that each one covers the gaps of the others:
 
-The model is "lazy consistency": a folder is re-read FROM DISK exactly
+1. The LAZY triggers (below): a folder is re-read at the moments
+   you interact with the tree. Always on ("Auto-refresh while the
+   tree is used"), zero cost while the tree is untouched.
+2. The TIMER POLL ("Timer auto-refresh", on by default): every 60 s
+   a deliberately dumb round checks the root nodes' existence and
+   reads ONE level of the folders you have expanded. Works
+   everywhere - it is the fallback for every platform and build.
+3. The native FOLDER WATCHER ("Folder watcher", Windows only):
+   CudaText's dirwatch API (ReadDirectoryChangesW) reports real
+   disk changes of the tree's OPEN folders the moment they happen -
+   no polling at all. Needs a CudaText build with the dirwatch API
+   (issue #6328); when it is missing, off, or on another OS, the
+   timer poll is the story and nothing else changes.
+
+All three feed the SAME scan pipeline (the coalescing queue, the
+per-folder TTL, the circuit breaker, the main-thread time-sliced
+scanner, the in-place diff). And whichever are on, nothing
+refreshes while CudaText sits in the background: the rounds run
+only while the app is active and the Project panel is shown, by
+design.
+
+The base model is "lazy consistency": a folder is re-read FROM DISK
 at the moments you already interact with the tree, so the scan costs
 nothing while you are not looking, and the tree is fresh exactly when
 you look at it. One re-scan is one os.scandir of ONE folder plus an
-in-memory list compare - a millisecond-scale operation. Editors with
-native watchers (VSCode and the like) additionally refresh on the
-watcher's events; this plugin deliberately has no watcher at all, so
-the lazy refreshes are the only mechanism - see "WHAT NEVER
-auto-refreshes" at the end of this section for what that costs.
+in-memory list compare - a millisecond-scale operation. The watcher
+and the timer only add the passive moments: changes that happen
+while you sit and look at an open tree.
 
-TIMER AUTO-REFRESH (PERIODIC SCAN) - the two refresh options
-The options dialog groups BOTH folder-refresh options in ONE section
-"Auto-refresh of folders", as the two halves of one question - WHEN
-the tree re-reads a folder from disk:
+TIMER AUTO-REFRESH (PERIODIC SCAN) - the refresh options
+The options dialog groups the folder-refresh options in ONE section
+"Auto-refresh of folders", as the halves of one question - WHEN the
+tree re-reads a folder from disk:
 
   "Auto-refresh while the tree is used" - the lazy half: a folder is
   re-read exactly when you interact with the tree - click, expand,
@@ -520,23 +530,85 @@ the tree re-reads a folder from disk:
   field) the round is the two CHEAP halves of the focus trigger -
   an existence check of every root node (one os.path.exists per
   root), and a one-level scandir of the ROOT FOLDERS of the nodes
-  you have expanded. Lightweight BY CONSTRUCTION: no watchers, no
-  background threads, no recursive walks - a few file-system stats
-  per minute of what the tree already shows. The round runs only
-  for an audience: while CudaText is the ACTIVE app and the
-  Project panel is the one shown (a hidden panel or a background
-  app has no rows worth refreshing). It catches
-  new/gone/renamed children of the folders you keep open while you
-  just sit and look at the tree; everything else (deeper levels,
-  folded folders) still refreshes through the interaction triggers.
+  you have expanded. Lightweight BY CONSTRUCTION: no background
+  threads, no recursive walks - a few file-system stats per minute
+  of what the tree already shows. The round runs only for an
+  audience: while CudaText is the ACTIVE app and the Project panel
+  is the one shown (a hidden panel or a background app has no rows
+  worth refreshing). It catches new/gone/renamed children of the
+  folders you keep open while you just sit and look at the tree;
+  everything else (deeper levels, folded folders) still refreshes
+  through the interaction triggers.
 
-Both options are independent; with the timer disabled you still get
-the full lazy auto-refresh on every click, key, expand and focus -
-the zero-cost interaction-driven model covers every moment you
-actually work with the tree; the timer only adds the passive
-moments while the tree sits open.
+  "Folder watcher (native, Windows)" - the event-driven half, ON by
+  default where it exists: CudaText's dirwatch API watches the
+  tree's OPEN folders with the OS notification API
+  (ReadDirectoryChangesW) and the plugin refreshes the visible
+  levels the moment the disk changes - see "FOLDER WATCHER"
+  below.
 
-WHEN a refresh happens - four triggers:
+The options are independent; with the timer and the watcher
+disabled you still get the full lazy auto-refresh on every click,
+key, expand and focus - the zero-cost interaction-driven model
+covers every moment you actually work with the tree; the timer and
+the watcher only add the passive moments while the tree sits open.
+
+FOLDER WATCHER (WINDOWS) - the event-driven trigger
+On Windows, with a CudaText build that has the dirwatch API (issue
+#6328), the plugin watches the folders whose rows are ON SCREEN:
+every UNFOLDED folder node (the whole ancestor chain unfolded),
+deduplicated by path - a Favorites copy of a node does not spend a
+second watch. Whenever the disk under a watched folder changes -
+a file or subfolder added, removed, renamed, a save - the OS
+notifies CudaText, which delivers the event to the plugin in the
+main thread, and the folder is queued through the same pipeline
+every other trigger uses. The tree updates while you watch it,
+with no polling and no background disk traffic of its own.
+
+Details worth knowing:
+
+- WHAT is watched: the visible unfolded folders, walked
+  breadth-first so the shallow (more central) levels win, at most
+  32 of them - the core's watcher service keeps one global budget
+  of 64 watched folders for the whole app (shared with the
+  watching of opened documents). Folders beyond the cap are not
+  lost: the timer poll and the interaction triggers keep covering
+  them. Expanded-but-EMPTY folders are watched too (the poll skips
+  those): the first file landing in an empty folder is exactly the
+  change a tree wants to catch.
+- WHEN the watch set changes: on every full refresh, on every
+  expand/collapse (bursts debounced into one reconcile), when the
+  options change, and as a safety net at the head of every timer
+  round. A folder which is folded stops being watched - it shows
+  no rows, its expand re-reads the level.
+- MODIFIED events (content saves) are ignored unless the tree is
+  sorted by modification time - a save cannot move a
+  name/extension-sorted row. Added/removed/renamed is what moves
+  rows, and that is what is answered.
+- The same audience rules as the timer poll: events are dropped
+  while the app is inactive, the panel is hidden, or a drag /
+  filter owns the tree. The interactions and the app-activate
+  round re-sync the tree the moment you come back.
+- Network folders which reject ReadDirectoryChangesW (SMB1
+  servers, some NAS) fall back INSIDE the core's watcher to a
+  per-folder snapshot poll - the plugin does not need to know; its
+  own timer round keeps running as the second net either way.
+- A folder whose scans keep failing or crawling keeps its circuit
+  breaker backoff: watcher events do not bypass it (only an
+  explicit click or F5 does) - a sick network share must not turn
+  into an endless hiccup.
+- Renames arrive as two events (old name removed, new name
+  renamed), an atomic editor save (write temp + rename) as three;
+  the plugin does not decode them - every kept event just means
+  "rescan that level", and the diff apply works the semantics out.
+
+On Linux/macOS (or CudaText builds without the dirwatch API, or the
+option off) the watcher simply stays off: the timer poll IS the
+fallback, with the same guarantees as before. When the core grows
+native watchers for those OSes, the plugin's OS gate is the one
+line to drop.
+
+WHEN a refresh happens - the interaction triggers:
 
 1. CLICK on a folder node (or on a file): the clicked folder itself
    is re-scanned fresh (the TTL cache below is ignored - you pointed
@@ -583,20 +655,21 @@ trigger ignores it - you explicitly asked). Requests which arrive
 while a scan is already running are queued, de-duplicated, and run
 when it ends - never dropped, so a folder cannot miss an update.
 
-WHAT NEVER auto-refreshes: nothing at all while you are away - that
-is the price of the zero-cost model. A folder you folded away (root
-or nested): its ROWS refresh when you expand it (the expand re-reads
-the level), click it, or run a manual refresh (F5 / "Refresh") -
-while it is folded only its ICON is kept honest (the existence pass
-above).
+WHAT NEVER auto-refreshes: nothing at all while you are away from
+CudaText, and nothing for a panel which is not on screen - the
+watcher's events and the timer round are dropped for that audience,
+the interactions re-sync the tree the moment you come back. A folder
+you folded away (root or nested): its ROWS refresh when you expand
+it (the expand re-reads the level), click it, or run a manual
+refresh (F5 / "Refresh") - while it is folded only its ICON is kept
+honest (the existence pass above); the folder watcher does not watch
+it either (no rows to refresh).
 A dead node (its path gone on disk) gets the red "!" error icon and
 never keeps showing stale content: the moment its death is detected
 (expand, focus round, timer scan), its rows are cleared and the
 node stays collapsed and empty until it comes back. The node itself
 is never auto-removed - a tracked root is the user's decision to
-untrack ("Stop tracking" / "Clean up missing paths"). The core's own file watcher (issue #6328) is the future
-answer for true background updates; this plugin deliberately does not
-grow its own.
+untrack ("Stop tracking" / "Clean up missing paths").
 
 DEAD NODES: a root node whose folder/file no longer exists on disk is
 NEVER silently removed - removing a tracked path is the user's
@@ -817,11 +890,26 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                         "Period, seconds" - 60 by default, 5 minimum)
                         whose round checks the root nodes' existence
                         and reads ONE level of the root folders of
-                        EXPANDED nodes only - no watchers, no
-                        threads, no recursive scans. With the timer
-                        off, the option above still refreshes the
-                        tree on every click, key, expand and focus.
+                        EXPANDED nodes only - no background scans,
+                        no recursive walks. With the timer off, the
+                        option above still refreshes the tree on
+                        every click, key, expand and focus.
                         Default: on, 60 seconds.
+
+  Folder watcher
+  (native, Windows):    ON by default where it exists. Watches the
+                        tree's open (unfolded) folders with the OS
+                        API (ReadDirectoryChangesW, through
+                        CudaText's dirwatch API) and refreshes the
+                        visible levels the moment the disk changes -
+                        no polling. Needs Windows and a CudaText
+                        build with the dirwatch API; anywhere else
+                        (or off) the timer round above is the
+                        fallback. At most 32 folders are watched,
+                        the shallowest first; the watcher's own
+                        per-folder fallback covers network folders
+                        which reject the OS API. See "How the folder
+                        auto-refresh works" below. Default: on.
 
 
   Read '.gitignore' of
@@ -941,7 +1029,7 @@ Startup
 
   - If the session belongs to the most-recent project, the project
     metadata is loaded and CudaText's session restore proceeds
-    normally Â— CudaText itself restores the last used session (it is
+    normally — CudaText itself restores the last used session (it is
     also recorded in the project file, so the project reopens with it
     later). No extra prompts, no session switching.
 
@@ -961,7 +1049,7 @@ External session switch detection
   loaded or saved. If the app is switched to a session that does not
   belong to the open project (by another session-manager plugin, or a
   manual command), the plugin detaches from the project silently.
-  No tabs are closed, no default session is loaded Â— the other session
+  No tabs are closed, no default session is loaded — the other session
   simply takes over, and the project's saved sessions are protected
   from being overwritten by it. Session switches made by the Project
   Manager itself never trigger this.
@@ -979,13 +1067,13 @@ Unsaved text when switching sessions or projects
 Old project format (automatic upgrade)
   Project files carry a "version" key (current format version: 2).
   Files created by older plugin versions have no version key. Such a
-  file is upgraded automatically when it is opened Â— no confirmation
+  file is upgraded automatically when it is opened — no confirmation
   is asked, the open is never blocked. First a backup of the original
   file is saved next to it:
-  "<file>.bak" (if that name is already taken, "<file>.<date>.bak" Â—
+  "<file>.bak" (if that name is already taken, "<file>.<date>.bak" —
   an existing backup is never overwritten); then the file is
   rewritten. The upgrade only ADDS missing standard keys ("nodes",
-  "vars", "mainfile", "unfold", "last_session", "version") Â— no
+  "vars", "mainfile", "unfold", "last_session", "version") — no
   existing content is removed. If the project contains sessions but no
   "last_session", the first session is used when it is opened.
 
@@ -1009,8 +1097,8 @@ Old project format (automatic upgrade)
 
   Old external-session workflow (automatic import). When the upgraded
   file has no internal sessions and no project was open before it was
-  opened Â— the typical situation of the old workflow, where the open
-  tabs belong to an external session like default.cuda-session Â— the
+  opened — the typical situation of the old workflow, where the open
+  tabs belong to an external session like default.cuda-session — the
   currently open tabs are saved into the project as its first internal
   session, so the session automatically becomes part of the project
   file. The tabs simply stay open; from now on they load with the
@@ -1024,18 +1112,18 @@ Old project format (automatic upgrade)
   (those tabs belong to that project, not this one) or when no tabs
   are open (an empty "session1" is created, as before). When the
   session cannot be written into the project file (read-only folder,
-  locked file), the empty "session1" is created as before Â— nothing
+  locked file), the empty "session1" is created as before — nothing
   is lost, the state is still saved into the external session file.
 
   Tip for the old external-session workflow: if a
   "<project>.cuda-session" file exists next to the project, a hint is
-  printed in the console panel Â— use "Import external session..." in
+  printed in the console panel — use "Import external session..." in
   the sessions menu to embed it into the project (useful when the
   sibling file holds a DIFFERENT tab set than the session that was
   imported automatically).
 
-  The full story of the v2 change Â— why it was needed, what bugs it
-  solved, and the breaking changes Â— is in the separate migration
+  The full story of the v2 change — why it was needed, what bugs it
+  solved, and the breaking changes — is in the separate migration
   guide upgrade_v2.txt (next to this readme, in the plugin's readme
   folder).
 

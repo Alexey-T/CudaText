@@ -715,10 +715,21 @@ def dialog_config(op):
              str(op.get('polling_seconds', 60)), edit_w=90)
     hint(_("The timer round is lightweight: it checks the root nodes'"))
     hint(_('existence and reads one level of the root folders of expanded'))
-    hint(_('nodes only - no watchers, no threads, no recursive scans.'))
+    hint(_('nodes only - no background scans, no recursive walks.'))
     hint(_('Minimum period is 5 seconds.'))
     hint(_('With the timer off, the first option still refreshes the tree'))
     hint(_('on every click, key, expand and app focus.'))
+
+    check('watcher', _('Folder &watcher (native, Windows)'),
+          op.get('watcher', True))
+    hint(_('Watches the open folders of the tree with the OS API'))
+    hint(_('(ReadDirectoryChangesW) and refreshes the visible levels'))
+    hint(_('the moment the disk changes - no polling at all.'))
+    hint(_('Needs Windows and a CudaText build with the dirwatch API.'))
+    hint(_("Without it (other OSes, older CudaText, or off) the timer"))
+    hint(_('round above is the fallback. At most 32 folders are watched,'))
+    hint(_('the shallowest first; broken network folders fall back inside'))
+    hint(_('the watcher itself and the timer round still covers them.'))
 
     #--------- buttons (bottom-right) and the final height
 
@@ -812,6 +823,11 @@ def dialog_config(op):
         n_sec = _val_int(state.get('polling_seconds'))
         if n_sec >= 0:
             op['polling_seconds'] = max(5, n_sec)
+
+        # the native folder watcher (Windows + the dirwatch API):
+        # the reconcile in _polling_apply_options arms/disarms the
+        # watches right after the options land
+        op['watcher'] = _val_bool(state.get('watcher'))
 
         # the "Recent projects" editor keeps one project per line -
         # plain '\n' lines now (no TAB/chr(3) escaping anymore)

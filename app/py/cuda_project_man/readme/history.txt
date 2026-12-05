@@ -1,4 +1,45 @@
 2026.12.07 (@badrelmers)
++ ADDED: the native FOLDER WATCHER (issue #6328) - the third
+  auto-refresh trigger beside the interaction triggers and the
+  timer poll. On Windows, with a CudaText build that has the new
+  dirwatch API (ReadDirectoryChangesW behind it, one directory
+  handle per watched folder on one I/O completion port), the plugin
+  watches the tree's OPEN folders - every UNFOLDED folder node,
+  deduplicated by path, at most 32 of them walked breadth-first so
+  the shallow levels win (the core's watcher service keeps one
+  global 64-folder budget shared with the watching of opened
+  documents; what does not fit keeps the poll + interactions) - and
+  refreshes the visible levels the moment the disk changes: a file
+  or subfolder added/removed/renamed queues the folder through the
+  SAME pipeline every trigger uses (coalescing queue, breaker,
+  time-sliced main-thread scan, in-place diff). Expanded-but-EMPTY
+  folders are watched too - the poll round skips those (no
+  sub_items), and the first file landing in an empty folder is
+  exactly the change a tree wants to catch. MODIFIED events (pure
+  content saves) are dropped unless the tree is sorted by mtime - a
+  save cannot move a name/extension-sorted row. The watch set is
+  reconciled at every tree shape change (full refresh, fold/unfold
+  debounced into one reconcile - a new on_fold handler exists now,
+  the engine always had the event, options apply) and as the safety
+  net at the head of every timer round; a folded folder stops being
+  watched (its expand re-reads the level). The events obey the same
+  audience rules as the poll (dropped while the app is inactive,
+  the panel hidden, a drag/filter owns the tree) and the same
+  breaker (a sick folder's backoff is not bypassed - only the TTL
+  is: a real disk change after a scan must not be swallowed by the
+  2 s window). New "Folder watcher (native, Windows)" option (on by
+  default). Fallback ladder: other OSes, CudaText builds without
+  the dirwatch API, or the option off - the timer poll stays the
+  whole story, exactly as before (the core's off-Windows mode is a
+  1 s file-only snapshot poll in a background thread - against this
+  plugin's zero-background-cost design; when the core grows native
+  inotify/FSEvents, the plugin's OS gate is the one line to drop).
++ CHANGED: on CudaText builds without the dirwatch API nothing
+  changes at all - the watcher module probes the API at import
+  (ImportError is a normal expected state there), the option stays
+  in the dialog, and the reconcile is a no-op.
+
+2026.12.07 (@badrelmers)
 + CHANGED: the auto-refresh re-scans run on the MAIN thread now, in
   time slices - there are no threads at all anymore. The old model
   (one background _RescanWorker thread, polled by the UI with a

@@ -32,6 +32,7 @@ and #6366 (external session switch detection).
 16. Options dialog + toolbar internals (issues #6633/#6634)
 17. Error handling policy
 18. The OS name order and the hideable attachment columns
+19. The folder auto-refresh engine and the native watcher
 
 ---
 ## 1. Core concepts
@@ -1337,3 +1338,48 @@ engine's column list. The invariants that keep this safe:
   links, the attach/detach commands, "List attached files/folders..."
   and the filter's search over the attachment text are data-driven,
   only the painting/header cell of the column is gone.
+
+---
+## 19. The folder auto-refresh engine and the native watcher
+
+Three triggers, ONE pipeline. Every trigger only QUEUES a folder
+path; the queue (`_autorefresh_queue`) applies the valves (per-folder
+TTL, circuit breaker - `watcher=True` events bypass only the TTL,
+`fresh=True` user actions bypass both), the `FolderScanner`
+(projman_autorefresh.py) scans it in main-thread time slices, and
+`_autorefresh_apply` diffs the rows in place under TREE_LOCK.
+
+- Interaction triggers (click / resting key selection / expand /
+  app-activate): `projman_autorefresh.py` holds the helpers; the
+  state lives on the Command (`_ar_*` class attrs, so a pickled
+  command from an old session keeps working).
+- Timer poll (`_polling_tick`, the 'polling' option): the two cheap
+  halves of the focus round. Its head also runs
+  `_dirwatch_reconcile()` as the watcher's safety net - the order
+  matters: reconcile BEFORE the `_autorefresh_blocked()` bail-out,
+  so a mid-gesture tree still reconciles on a later tick.
+- Native watcher (`projman_dirwatch.py`, the 'watcher' option):
+  CudaText's `dirwatch_proc` (ReadDirectoryChangesW) on Windows
+  builds with the API. `FolderWatcher.reconcile()` diffs
+  `_dw.desired_folders()` (BFS over the UNFOLDED nodes, dedup by
+  `watch_key`, cap 32 of the engine's global 64) against the armed
+  watches; one cached closure per folder STARTs and STOPs its watch
+  (the engine keys a watch by callback string, the cudatext.py
+  wrapper keys that by `str(callable)` - a fresh closure for the
+  same folder would LEAK the old watch, never rebuild closures for
+  live watches). Reconcile hooks: `action_refresh` (full rebuild,
+  immediate), `tree_on_unfold` / `tree_on_fold` (debounced 300 ms -
+  programmatic TREE_ITEM_FOLD/UNFOLD also fire these events, the
+  engine's BlockedOnFold blocking is commented out),
+  `_polling_apply_options` (option flips), `_polling_tick` (safety
+  net). Events land in `Command._dirwatch_event` in the MAIN thread
+  and obey the same audience rules as the poll.
+- Capability gate: `_dw.available()` = API importable AND
+  `os.name=='nt'` AND both options on. The off-Windows mode of the
+  core API is a 1 s FILE-only snapshot poll in a background thread -
+  deliberately NOT used (zero-background-cost design); dropping the
+  OS gate is the one-line change when the core grows inotify/FSEvents.
+- `on_exit` and every tree-clearing flow end in `action_refresh`,
+  which reconciles with an empty desired set - no watch outlives its
+  tree. A failed DIRWATCH_START (folder gone, engine budget full) is
+  retried on the next reconcile by design.
