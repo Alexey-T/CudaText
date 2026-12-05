@@ -490,8 +490,10 @@ deliberately dumb timer (the "Timer auto-refresh" option, on by
 default - every 60 s it checks the root nodes' existence and reads
 ONE level of the root folders you have expanded; see "Timer
 auto-refresh (periodic scan)" below); it can be turned off, and with
-it off the lazy model below is all there is - nothing then refreshes
-while CudaText sits in the background, by design.
+it off the lazy model below is all there is. Either way nothing
+refreshes while CudaText sits in the background: the timer round
+runs only while the app is active and the Project panel is shown,
+by design.
 
 The model is "lazy consistency": a folder is re-read FROM DISK exactly
 at the moments you already interact with the tree, so the scan costs
@@ -520,7 +522,10 @@ the tree re-reads a folder from disk:
   root), and a one-level scandir of the ROOT FOLDERS of the nodes
   you have expanded. Lightweight BY CONSTRUCTION: no watchers, no
   background threads, no recursive walks - a few file-system stats
-  per minute of what the tree already shows. It catches
+  per minute of what the tree already shows. The round runs only
+  for an audience: while CudaText is the ACTIVE app and the
+  Project panel is the one shown (a hidden panel or a background
+  app has no rows worth refreshing). It catches
   new/gone/renamed children of the folders you keep open while you
   just sit and look at the tree; everything else (deeper levels,
   folded folders) still refreshes through the interaction triggers.
@@ -586,7 +591,7 @@ while it is folded only its ICON is kept honest (the existence pass
 above).
 A dead node (its path gone on disk) gets the red "!" error icon and
 never keeps showing stale content: the moment its death is detected
-(expand, focus round, background scan), its rows are cleared and the
+(expand, focus round, timer scan), its rows are cleared and the
 node stays collapsed and empty until it comes back. The node itself
 is never auto-removed - a tracked root is the user's decision to
 untrack ("Stop tracking" / "Clean up missing paths"). The core's own file watcher (issue #6328) is the future
@@ -600,9 +605,23 @@ with the red error icon so the gone path is visible at a glance, and
 it recovers automatically (icon and rows) when the path exists again
 and is scanned.
 
-The scans run in ONE background thread (never on the UI thread, a
-slow network folder cannot freeze the panel), one at a time; the UI
-thread polls it with a repeating timer and applies the result.
+The scans run on the MAIN thread, in small time slices - there are
+no background threads at all. Each slice consumes scandir entries
+for at most ~40 ms and returns to the message loop (the UI timer
+re-enters every 20 ms), so a huge or filter-driver-slowed folder
+costs a short hiccup per tick instead of one long freeze, and a
+folder which fits into one slice behaves exactly like the
+synchronous manual refresh. A folder which cannot answer at all
+(an unplugged USB disk, a dropped network mount) can still block
+the one syscall its slice is in - the same exposure the
+synchronous expand and F5 have always had. The per-folder circuit
+breaker caps the repeats: a folder whose scan failed or crawled
+(over 5 s of accumulated work) is not re-scanned for an
+exponentially growing backoff window (30 s doubling, capped at
+half an hour); an explicit click on the node or F5 always bypasses
+it, and a clean fast scan resets it. With at least 5 folders in
+such a backoff the periodic poll round skips itself entirely -
+the environment, not the tree, is the problem then.
 
 ------------------------------------------------------------------------------
 FAVORITES (BOOKMARKS)
@@ -922,7 +941,7 @@ Startup
 
   - If the session belongs to the most-recent project, the project
     metadata is loaded and CudaText's session restore proceeds
-    normally — CudaText itself restores the last used session (it is
+    normally Â— CudaText itself restores the last used session (it is
     also recorded in the project file, so the project reopens with it
     later). No extra prompts, no session switching.
 
@@ -942,7 +961,7 @@ External session switch detection
   loaded or saved. If the app is switched to a session that does not
   belong to the open project (by another session-manager plugin, or a
   manual command), the plugin detaches from the project silently.
-  No tabs are closed, no default session is loaded — the other session
+  No tabs are closed, no default session is loaded Â— the other session
   simply takes over, and the project's saved sessions are protected
   from being overwritten by it. Session switches made by the Project
   Manager itself never trigger this.
@@ -960,13 +979,13 @@ Unsaved text when switching sessions or projects
 Old project format (automatic upgrade)
   Project files carry a "version" key (current format version: 2).
   Files created by older plugin versions have no version key. Such a
-  file is upgraded automatically when it is opened — no confirmation
+  file is upgraded automatically when it is opened Â— no confirmation
   is asked, the open is never blocked. First a backup of the original
   file is saved next to it:
-  "<file>.bak" (if that name is already taken, "<file>.<date>.bak" —
+  "<file>.bak" (if that name is already taken, "<file>.<date>.bak" Â—
   an existing backup is never overwritten); then the file is
   rewritten. The upgrade only ADDS missing standard keys ("nodes",
-  "vars", "mainfile", "unfold", "last_session", "version") — no
+  "vars", "mainfile", "unfold", "last_session", "version") Â— no
   existing content is removed. If the project contains sessions but no
   "last_session", the first session is used when it is opened.
 
@@ -990,8 +1009,8 @@ Old project format (automatic upgrade)
 
   Old external-session workflow (automatic import). When the upgraded
   file has no internal sessions and no project was open before it was
-  opened — the typical situation of the old workflow, where the open
-  tabs belong to an external session like default.cuda-session — the
+  opened Â— the typical situation of the old workflow, where the open
+  tabs belong to an external session like default.cuda-session Â— the
   currently open tabs are saved into the project as its first internal
   session, so the session automatically becomes part of the project
   file. The tabs simply stay open; from now on they load with the
@@ -1005,18 +1024,18 @@ Old project format (automatic upgrade)
   (those tabs belong to that project, not this one) or when no tabs
   are open (an empty "session1" is created, as before). When the
   session cannot be written into the project file (read-only folder,
-  locked file), the empty "session1" is created as before — nothing
+  locked file), the empty "session1" is created as before Â— nothing
   is lost, the state is still saved into the external session file.
 
   Tip for the old external-session workflow: if a
   "<project>.cuda-session" file exists next to the project, a hint is
-  printed in the console panel — use "Import external session..." in
+  printed in the console panel Â— use "Import external session..." in
   the sessions menu to embed it into the project (useful when the
   sibling file holds a DIFFERENT tab set than the session that was
   imported automatically).
 
-  The full story of the v2 change — why it was needed, what bugs it
-  solved, and the breaking changes — is in the separate migration
+  The full story of the v2 change Â— why it was needed, what bugs it
+  solved, and the breaking changes Â— is in the separate migration
   guide upgrade_v2.txt (next to this readme, in the plugin's readme
   folder).
 

@@ -299,11 +299,37 @@ def scan_dir_entries(fn, opts):
     # network drive) - the caller skips it
     except OSError:
         return None
-    res = []
-    no_hidden = opts.get("no_hidden", True)
+    res = [e for e in entries if keep_dir_entry(e, opts)]
+    return sort_dir_entries(res, opts)
+
+
+def keep_dir_entry(e, opts):
+    """The per-entry ignore rules of scan_dir_entries, extracted so
+    that ALL the scan paths - the synchronous expand/F5 refill, the
+    background filter worker and the time-sliced main-thread
+    auto-refresh scanner (projman_autorefresh.FolderScanner) - share
+    ONE filtering implementation and the tree rows can never disagree.
+    True = the entry is shown, False = it is ignored."""
+    try:
+        is_dir = e.is_dir()
+    # intentional silence: the entry vanished / is unreadable
+    except OSError:
+        return False
+    if is_dir and e.is_symlink():
+        return False
+    # the opened project's .cuda-proj file never shows in the tree
+    # (issue #6696); 'proj_file' is injected by the callers that
+    # build tree rows (the filter worker, the fallback scan)
+    proj_file = str(opts.get("proj_file", "") or "")
+    if proj_file and path_equals(e.path, proj_file):
+        return False
+    if opts.get("no_hidden", True) and is_hidden_direntry(e):
+        return False
     no_files = str(opts.get("no_files", "") or "")
     no_dirs = str(opts.get("no_dirs", "") or "")
-    proj_file = str(opts.get("proj_file", "") or "")
+    msk = no_dirs if is_dir else no_files
+    if msk and is_mask_listed(e.name, msk):
+        return False
     # the '.gitignore' option: the masks of the ROOT node owning the
     # ENTRY (resolved per entry - the children of the root itself are
     # owned by it too, the scanned folder alone would miss them). The
@@ -311,41 +337,27 @@ def scan_dir_entries(fn, opts):
     # dirs masks), ...], taken once on the UI thread - see
     # Command._gitignore_snapshot)
     gi = opts.get('gitignore') or []
-    for e in entries:
-        try:
-            is_dir = e.is_dir()
-        # intentional silence: the entry vanished / is unreadable
-        except OSError:
-            continue
-        if is_dir and e.is_symlink():
-            continue
-        # the opened project's .cuda-proj file never shows in the tree
-        # (issue #6696); 'proj_file' is injected by the callers that
-        # build tree rows (the filter worker, the fallback scan)
-        if proj_file and path_equals(e.path, proj_file):
-            continue
-        if no_hidden and is_hidden(e.path):
-            continue
-        msk = no_dirs if is_dir else no_files
+    if gi:
+        gi_files, gi_dirs = gitignore_masks_for(e.path, gi)
+        msk = gi_dirs if is_dir else gi_files
         if msk and is_mask_listed(e.name, msk):
-            continue
-        if gi:
-            gi_files, gi_dirs = gitignore_masks_for(e.path, gi)
-            msk = gi_dirs if is_dir else gi_files
-            if msk and is_mask_listed(e.name, msk):
-                continue
-        res.append(e)
+            return False
+    return True
 
+
+def sort_dir_entries(res, opts):
+    """Order a list of os.DirEntry objects the way the tree shows
+    them (the sort half of scan_dir_entries, extracted for the same
+    single-source-of-rules reason as keep_dir_entry)."""
     order = opts.get('sort_order', 'ext')
     if order != '':
         try:
-            res = sorted(res, key=lambda p: _direntry_ordering(p, order))
+            return sorted(res, key=lambda p: _direntry_ordering(p, order))
         # intentional silence: an entry vanished during the sort -
         # keep the unsorted order
         except OSError:
-            pass
-    else:
-        res.sort(key=lambda e: (not e.is_dir(), e.name.upper()))
+            return res
+    res.sort(key=lambda e: (not e.is_dir(), e.name.upper()))
     return res
 
 
@@ -1018,6 +1030,31 @@ def is_hidden(s):
     else:
         return os.path.basename(s).startswith('.')
 
+#: Windows FILE_ATTRIBUTE_HIDDEN (dwFileAttributes bit 0x2), read
+#: from the stat CPython builds out of the scandir find data - see
+#: is_hidden_direntry
+FILE_ATTRIBUTE_HIDDEN = 0x2
+
+def is_hidden_direntry(e):
+    """Hidden test for ONE os.DirEntry, straight from the directory
+    scan data - NO second syscall. On Windows DirEntry.stat(
+    follow_symlinks=False) is served from the scandir's find data
+    (CPython builds it in DirEntry_from_find_data and caches it), so
+    it replaces the old is_hidden(e.path) whose fresh
+    GetFileAttributesW per entry cost more than the whole scan on
+    systems where an AV/filter driver inflates metadata syscalls
+    (observed: 75 s of GetFileAttributesW vs 2 ms for everything
+    else, 467 entries). On a vanished/unreadable entry the answer is
+    'not hidden' - the same answer is_hidden_win32 gave for
+    GetFileAttributesW's INVALID_FILE_ATTRIBUTES."""
+    if IS_WIN:
+        try:
+            st = e.stat(follow_symlinks=False)
+            return bool(st.st_file_attributes & FILE_ATTRIBUTE_HIDDEN)
+        except (OSError, AttributeError, ValueError):
+            return False
+    return e.name.startswith('.')
+
 def is_win_root(s):
     return IS_WIN and s.endswith(':\\')
 
@@ -1482,9 +1519,12 @@ class Command:
     TYPEAHEAD_TIMEOUT = 1.2
 
     #--- lazy auto-refresh state (see projman_autorefresh) -----
-    #: the running _RescanWorker (one at a time; None = idle)
-    _ar_worker = None
-    #: folder paths queued while the worker runs (a set: one pending
+    #: the running FolderScanner (one at a time; None = idle): a
+    #: main-thread, time-sliced scan - NO background threads anymore
+    #: (the old _RescanWorker pile-up behind wedged mounts, and the
+    #: GIL contention of scan threads, are gone by construction)
+    _ar_scan = None
+    #: folder paths queued while a scan runs (a set: one pending
     #: copy per folder, requests are NEVER dropped)
     _ar_pending = None
     #: {folder path: (name, path, is_dir)[]} cached row snapshot of
@@ -1493,6 +1533,15 @@ class Command:
     #: {folder path: monotonic stamp} of the last accepted scan of the
     #: folder (the per-folder TTL: a scan inside the window is a no-op)
     _ar_scanned_at = None
+    #: {folder path: (fail count, monotonic end of the backoff
+    #: window)} - the per-folder circuit breaker: folders whose scans
+    #: failed or crawled are not re-queued until the window expires
+    #: (exponential, capped - see _ar_breaker_strike)
+    _ar_breaker = None
+    #: True while CudaText is the ACTIVE app (on_app_activate sets
+    #: it, on_app_deactivate clears it): the poll round skips itself
+    #: while the app is in the background
+    _ar_app_active = True
     #: True while the auto-refresh applies its rows to the tree:
     #: blocks its own tree_on_unfold hook (TREE_ITEM_UNFOLD below would
     #: refill the level the applier is filling right now)
@@ -1503,8 +1552,8 @@ class Command:
     #: monotonic stamp of the last focus-triggered rescan round (the
     #: focus throttle: at most one round per AUTOREFRESH_FOCUS_MIN_SEC)
     _ar_focus_stamp = 0.0
-    #: options snapshot handed to the running/next worker (built on the
-    #: UI thread - the worker never touches the plugin state)
+    #: options snapshot handed to the running/next scanner (built
+    #: once so a scan finishes with the rows it began with)
     _ar_opts = None
 
     # "the clipboard content was written by action_cut": paste then
@@ -4500,11 +4549,13 @@ class Command:
 
     def _autorefresh_queue(self, path, fresh=False):
         """Queue ONE folder for a lazy re-scan. `fresh=True` ignores
-        the per-folder TTL (the click trigger: the user explicitly
-        pointed AT the folder). The TTL (a scan inside
-        AUTOREFRESH_DIR_TTL_MS) makes the repeated triggers free: the
-        app-focus spam of alt-tabbing never re-reads a folder twice
-        inside the window."""
+        the per-folder TTL AND the circuit breaker (the click trigger:
+        the user explicitly pointed AT the folder - it may always be
+        re-read, at the cost of at most one blocked syscall, the same
+        exposure the synchronous expand has always had). The TTL (a
+        scan inside AUTOREFRESH_DIR_TTL_MS) makes the repeated
+        triggers free: the app-focus spam of alt-tabbing never
+        re-reads a folder twice inside the window."""
         if not path:
             return
         if self._ar_snapshots is None:
@@ -4516,8 +4567,16 @@ class Command:
             stamp = self._ar_scanned_at.get(path)
             if stamp is not None and (now - stamp) * 1000.0 < _ar.AUTOREFRESH_DIR_TTL_MS:
                 return
+            # the per-folder circuit breaker: a folder whose recent
+            # scans failed or crawled is skipped until its backoff
+            # window expires; a clean fast scan resets it
+            breaker = self._ar_breaker
+            if breaker:
+                rec = breaker.get(path)
+                if rec and now < rec[1]:
+                    return
         self._ar_scanned_at[path] = now
-        if self._ar_worker is not None:
+        if self._ar_scan is not None:
             if self._ar_pending is None:
                 self._ar_pending = set()
             self._ar_pending.add(path)
@@ -4525,11 +4584,14 @@ class Command:
         self._autorefresh_start(path)
 
     def _autorefresh_start(self, path):
-        """Start the ONE background re-scan of `path` (a worker is
-        never started while another runs - the pending set collects
-        the requests instead; they are NEVER dropped). The options are
-        snapshotted HERE on the UI thread: the worker never touches the
-        plugin state (the CudaText API is not thread-safe)."""
+        """Start the ONE main-thread re-scan of `path` - NO threads,
+        the F5/manual-refresh model: the FolderScanner runs in time
+        slices on the UI timer (see _autorefresh_tick), at most
+        SCAN_SLICE_BUDGET_MS of work per tick, so the panel and the
+        whole editor stay responsive; a scanner is never started
+        while another runs - the pending set collects the requests
+        instead (they are NEVER dropped). The options are snapshotted
+        here so a scan finishes with the rows it began with."""
         opts = {
             'no_hidden': bool(self.options.get('no_hidden', True)),
             'no_files': str(self.options.get('no_files', '') or ''),
@@ -4539,55 +4601,124 @@ class Command:
             'proj_file': str(self.project_file_path or ''),
         }
         self._ar_opts = opts
-        w = _ar._RescanWorker(path, opts)
-        w.started = time.monotonic()
-        try:
-            w.start()
-        except Exception:
-            # cannot start a thread (exotic): run the scan INLINE - one
-            # local scandir beats a broken feature
-            log_error('Project Manager: cannot start the '
-                      'auto-refresh thread')
-            w.run()
-            self._autorefresh_apply(w)
-            self._autorefresh_pump()
-            return
-        self._ar_worker = w
+        self._ar_scan = _ar.FolderScanner(path, opts)
         timer_proc(TIMER_START, self._autorefresh_tick,
-                   _ar.AUTOREFRESH_POLL_MS)
+                   _ar.SCAN_SLICE_TIMER_MS)
 
     def _autorefresh_tick(self, tag=''):
-        """Repeating UI timer which polls the running re-scan worker
-        (the _filter_progress_tick pattern). When the worker finished,
-        its rows are applied to the tree, the timer stops, and the
-        requests which piled up meanwhile are pumped.
-
-        The STUCK watchdog: a worker hung on a wedged network mount
-        never sets done - without the bailout below, every later
-        trigger would pile into _ar_pending forever and the feature
-        would look dead. After AUTOREFRESH_STUCK_MS the worker is
-        abandoned (a daemon thread: it dies alone whenever the OS
-        finally answers), its result is discarded when it arrives, and
-        the queue is pumped - ONE folder is the price, the feature
-        lives."""
-        w = self._ar_worker
-        if w is None:
+        """One time slice of the running main-thread re-scan (NO
+        threads): the scanner consumes entries for at most
+        SCAN_SLICE_BUDGET_MS, then this returns to the message loop
+        and the next tick continues - a huge or filter-driver-slowed
+        folder costs a short hiccup per tick, never one long freeze;
+        a folder which fits into one slice behaves exactly like the
+        synchronous manual refresh. When the scanner finishes, its
+        rows are applied to the tree, the timer stops, and the
+        requests which piled up meanwhile are pumped. A slow or
+        failed scan feeds the per-folder circuit breaker."""
+        s = self._ar_scan
+        if s is None:
             self._autorefresh_timer_stop()
             return
-        if not w.done:
-            now = time.monotonic()
-            if now - getattr(w, 'started', now) > \
-                    _ar.AUTOREFRESH_STUCK_MS / 1000.0:
-                log_error('Project Manager: auto-refresh scan of "{}"'
-                          ' seems stuck, abandoning it'.format(w.path))
-                self._ar_worker = None
-                self._autorefresh_timer_stop()
-                self._autorefresh_pump()
+        try:
+            more = s.step(_ar.SCAN_SLICE_BUDGET_MS)
+        except Exception:
+            # a bug in the scan must not kill the timer loop: log it
+            # with the traceback, finish the scanner as failed, go on
+            log_error('Project Manager: auto-refresh scan crashed '
+                      'for "{}"'.format(s.path))
+            s.rows = None
+            s.failed = True
+            s.done = True
+            more = False
+        if more:
             return
-        self._ar_worker = None
+        self._ar_scan = None
         self._autorefresh_timer_stop()
-        self._autorefresh_apply(w)
+        self._autorefresh_done(s)
         self._autorefresh_pump()
+
+    def _autorefresh_done(self, s):
+        """A scanner finished: apply its rows, and feed the per-folder
+        circuit breaker. A scan which failed, or whose accumulated
+        WORK time (the sum of its slices - the idle gaps between
+        ticks are excluded) exceeded SLOW_SCAN_MS, pushes the folder
+        into an exponentially growing backoff window: one sick folder
+        then costs the UI at most one blocked syscall per window
+        instead of hiccuping tick after tick forever. A clean fast
+        scan resets the folder's breaker state; an explicit user
+        action (a click, fresh=True) bypasses the breaker at queue
+        time, so the user can always force a re-read."""
+        if s.failed or s.rows is None:
+            self._ar_breaker_strike(s.path)
+        elif s.work_ms > _ar.SLOW_SCAN_MS:
+            self._ar_breaker_strike(s.path)
+        else:
+            self._ar_breaker_clear(s.path)
+        self._autorefresh_apply(s)
+
+    def _ar_breaker_strike(self, path):
+        """Record one failed/crawling scan of `path` and open its
+        backoff window: BREAKER_BASE_SEC doubling per strike, capped
+        at BREAKER_MAX_SEC, so a permanently sick folder is re-probed
+        at most once per window instead of being dropped forever. The
+        FIRST strike of a folder says so on the status bar once (the
+        red '!' icon already covers the failed case visually);
+        further strikes stay silent."""
+        d = self._ar_breaker
+        if d is None:
+            d = {}
+            self._ar_breaker = d
+        fails = d.get(path, (0, 0.0))[0] + 1
+        until = time.monotonic() + min(
+            _ar.BREAKER_MAX_SEC,
+            _ar.BREAKER_BASE_SEC * (2 ** (fails - 1)))
+        d[path] = (fails, until)
+        if fails == 1:
+            msg_status(_('Project Manager: "%s" refreshes too slowly,'
+                         ' backing off its auto-refresh')
+                       % (os.path.basename(path) or path,))
+
+    def _ar_breaker_clear(self, path):
+        """A clean fast scan of `path`: forget its breaker state."""
+        if self._ar_breaker:
+            self._ar_breaker.pop(path, None)
+
+    def _ar_breaker_live(self):
+        """Count of folders currently inside their backoff window -
+        the poll-round budget: too many sick folders means the
+        ENVIRONMENT (a wedged mount, an inflating AV/filter driver),
+        not the tree, is the problem."""
+        d = self._ar_breaker
+        if not d:
+            return 0
+        now = time.monotonic()
+        return sum(1 for _fails, until in d.values() if now < until)
+
+    def _panel_is_visible(self):
+        """True when the Project Manager panel is really on screen:
+        the side panel AREA must be shown (PROC_SHOW_SIDEPANEL_GET)
+        and the Project panel must be the one active in it
+        (PROC_SIDEPANEL_GET returns the caption of the last active
+        side panel - "Project" here; the same idiom the goto command
+        uses to decide whether the tree needs opening first). The
+        previous probe - DLG_PROP_GET 'vis' on the dialog handle -
+        was worthless for a DOCKED dialog: the form reports itself
+        visible even while the side panel hosting it is hidden, so
+        the guard never once fired. Best-effort BY DESIGN: anything
+        unexpected answers True, so a strange app state can never
+        switch the whole auto-refresh off - the guard only ever
+        SKIPS work nobody can see."""
+        if not self.h_dlg:
+            return False
+        try:
+            if not app_proc(PROC_SHOW_SIDEPANEL_GET, ''):
+                return False
+            return app_proc(PROC_SIDEPANEL_GET, '') == self.title
+        except Exception:
+            # intentional silence: an unreadable app state must
+            # not disable the refresh - assume visible
+            return True
 
     def _autorefresh_timer_stop(self):
         timer_proc(TIMER_STOP, self._autorefresh_tick, 0)
@@ -4703,18 +4834,27 @@ class Command:
             self._filter_select_by_path(sel_path)
 
     def _autorefresh_pump(self):
-        """A worker just finished: start the next queued folder, if any
-        (the pending set is never dropped - see _autorefresh_queue).
+        """A scan just finished: start the next queued folder, if any.
         Takes the queue in a stable order (sorted by path) so repeated
-        rounds visit the folders deterministically."""
+        rounds visit the folders deterministically. Folders whose
+        breaker window opened while they sat in the queue are DROPPED
+        here, not deferred: the poll/user re-queues them after the
+        window, and a sick folder must not eat the queue's turn."""
         pending = self._ar_pending
         if not pending:
             return
         # one round takes ONE folder: the timer-driven loop keeps the
         # panel responsive between scans
-        path = sorted(pending)[0]
-        pending.discard(path)
-        self._autorefresh_start(path)
+        breaker = self._ar_breaker
+        now = time.monotonic()
+        for path in sorted(pending):
+            pending.discard(path)
+            if breaker:
+                rec = breaker.get(path)
+                if rec and now < rec[1]:
+                    continue
+            self._autorefresh_start(path)
+            return
 
     def _autorefresh_keynav_arm(self):
         """(Re)arm the one-shot keyboard-navigation debounce: the folder
@@ -4921,12 +5061,24 @@ class Command:
         os.path.exists per root, red '!' on/off + the alive/arrow
         fixes), then a one-level scandir of the ROOT FOLDERS of the
         UNFOLDED nodes (see _ar.polling_round_folders) through the
-        normal auto-refresh queue (TTL, worker thread, in-place
-        diff). No watchers, no recursive walks: a few stats a
-        minute. Skipped whenever the interaction-driven triggers
-        are blocked (mid-drag, filter active, dialog applying) -
-        same guards, same safety."""
+        normal auto-refresh queue (TTL, breaker, main-thread
+        scanner, in-place diff). No watchers, no threads, no
+        recursive walks: a few stats a minute. Skipped whenever the
+        interaction-driven triggers are blocked (mid-drag, filter
+        active, dialog applying), and run only for an audience: the
+        app must be ACTIVE (the poll of a background app is pure
+        disk noise - see on_app_deactivate) and the panel VISIBLE
+        (a hidden panel shows no rows worth refreshing); with at
+        least BREAKER_MAX_LIVE folders in the penalty box the
+        environment - not the tree - is the problem, and the round
+        skips itself entirely."""
         if self._autorefresh_blocked():
+            return
+        if not self._ar_app_active:
+            return
+        if not self._panel_is_visible():
+            return
+        if self._ar_breaker_live() >= _ar.BREAKER_MAX_LIVE:
             return
         _ar.focus_roots_existence(
             self,
@@ -4938,13 +5090,18 @@ class Command:
 
     def _autorefresh_reset(self):
         """Drop every auto-refresh state (project switch, full refresh:
-        the snapshots belong to the old tree). Timers and the running
-        worker are left to die out on their own (a worker touches only
-        the disk; its result finds no node and is discarded)."""
+        the snapshots belong to the old tree). A mid-scan scanner is
+        simply dropped - its half-consumed iterator is closed by the
+        garbage collector, there is no thread to abandon anymore. The
+        breaker is dropped too: a full refresh is an explicit user
+        action, the folders deserve a fresh probe."""
         self._ar_snapshots = {}
         self._ar_scanned_at = {}
         self._ar_pending = None
         self._ar_last_sel = None
+        self._ar_breaker = None
+        self._ar_scan = None
+        timer_proc(TIMER_STOP, self._autorefresh_tick, 0)
         timer_proc(TIMER_STOP, self._autorefresh_keynav_fire, 0)
 
     #------------- tree filter (the field above the tree)
@@ -11011,7 +11168,18 @@ class Command:
         existence pass over every root node (red icon on/off), then a
         content round over the visible unfolded folders - alt-tab
         spam costs nothing, the per-folder TTL covers the rest."""
+        self._ar_app_active = True
         self._autorefresh_on_focus()
+
+    def on_app_deactivate(self, ed_self):
+        """App de-activation event (the counterpart of
+        on_app_activate, fired by the same core dispatcher with the
+        same ~500 ms debounce - TAppPyEvent.OnAppDeactivate). Only
+        the poll guard reads the flag: the periodic scan of a
+        background app is pure disk noise, nobody sees the tree. The
+        interaction triggers need no such guard - they cannot fire
+        while the app is not the one being used."""
+        self._ar_app_active = False
 
     def on_state(self, ed_self, state):
         """App state events.

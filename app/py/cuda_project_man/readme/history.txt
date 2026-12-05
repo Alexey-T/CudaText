@@ -1,4 +1,62 @@
 2026.12.07 (@badrelmers)
++ CHANGED: the auto-refresh re-scans run on the MAIN thread now, in
+  time slices - there are no threads at all anymore. The old model
+  (one background _RescanWorker thread, polled by the UI with a
+  120 ms timer) had two failure shapes a threadless design removes
+  by construction: the 20 s "stuck" bailout leaked one daemon
+  thread per trigger behind a wedged network mount (and the pile-up
+  then made every later scan slower - the workers serialized inside
+  the same inflated filter driver), and a thread which could not
+  even start needed an inline fallback. Now FolderScanner.step()
+  consumes scandir entries for at most 40 ms of work per 20 ms
+  timer tick and returns to the message loop in between: a huge or
+  filter-driver-slowed folder costs a short hiccup per tick, never
+  one long freeze; a folder which fits into one slice (the normal
+  local case) behaves EXACTLY like the synchronous manual refresh.
+  One scanner at a time, the coalescing pending queue and the
+  per-folder TTL are unchanged (requests are still never dropped).
++ ADDED: a per-folder CIRCUIT BREAKER - the keeper of the "no
+  threads" price. A folder whose scan failed, or whose accumulated
+  WORK time (the sum of its slices - idle gaps between ticks
+  excluded) exceeded 5 s, is not re-queued for an exponentially
+  growing backoff window (30 s doubling, capped at half an hour):
+  one sick folder then costs the UI at most one blocked syscall per
+  window instead of hiccuping tick after tick. An explicit user
+  action (a click on the node, F5) bypasses the breaker - a re-read
+  can always be forced; a clean fast scan resets it; the first
+  strike says so on the status bar once. With at least 5 folders in
+  the penalty box the periodic poll round skips itself entirely -
+  the environment (a wedged mount, an inflating AV/filter driver),
+  not the tree, is the problem.
++ CHANGED: the periodic poll round runs only for an audience now:
+  CudaText must be the ACTIVE app (a new on_app_deactivate handler
+  clears the flag - the poll of a background app is pure disk
+  noise) and the Project panel must be the one SHOWN (a hidden
+  panel has no rows worth refreshing).
++ FIXED: that "panel is shown" guard never fired - it probed the
+  docked dialog's own 'vis' prop, which reports True even while the
+  side panel hosting it is hidden. The probe is the side-panel
+  state itself now: PROC_SHOW_SIDEPANEL_GET (is the side panel area
+  shown at all) AND PROC_SIDEPANEL_GET == 'Project' (is the Project
+  panel the active one in it) - the same idiom the goto command
+  always used.
++ CHANGED: the scan rules have ONE implementation now:
+  scan_dir_entries is split into keep_dir_entry (the per-entry
+  ignore rules) and sort_dir_entries (the ordering), so the
+  synchronous expand/F5 refill, the filter worker and the sliced
+  auto-refresh scanner all share them and the tree rows can never
+  disagree. On Windows the hidden test reads the scandir's own find
+  data (is_hidden_direntry: DirEntry.stat(follow_symlinks=False) is
+  served from the scan buffer - no second syscall) instead of one
+  fresh GetFileAttributesW per entry - on a system whose AV inflates
+  metadata syscalls that alone was observed to cost 75 s for 467
+  entries.
++ FIXED: utils.log_error called outside an except block printed
+  traceback.format_exc()'s 'NoneType: None' placeholder line, which
+  read like a second error; without an active exception the plain
+  message is the whole output now.
+
+2026.12.07 (@badrelmers)
 + CHANGED: the two folder-refresh options are ONE section now -
   "Auto-refresh of folders" at the end of the options dialog:
   "Auto-refresh while the tree is used" (the old lazy click/keys/

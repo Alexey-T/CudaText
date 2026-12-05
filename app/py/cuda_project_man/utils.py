@@ -1,3 +1,4 @@
+import sys
 import traceback
 
 from cudatext import msg_status
@@ -7,16 +8,23 @@ def log_error(context):
     """Report the exception currently being handled (call this only
     from an except block): the full traceback goes to the console,
     and a one-line hint to the status bar. Never raises, so it is safe
-    in paint callbacks and thread bodies."""
+    in paint callbacks and thread bodies. Called OUTSIDE an except
+    block there is no traceback at all - the old code printed
+    traceback.format_exc()'s 'NoneType: None' placeholder line, which
+    read like a second error; now the plain message is the whole
+    output."""
     text = str(context)
-    tb = traceback.format_exc()
+    if sys.exc_info()[0] is None:
+        tb = ''
+    else:
+        tb = traceback.format_exc()
     try:
-        print(text + '\n' + tb)
+        print((text + '\n' + tb) if tb else text)
     except Exception:
         # intentional silence: printing must never shadow the error
         pass
     try:
-        msg_status(text + ' (traceback in console)')
+        msg_status(text + (' (traceback in console)' if tb else ''))
     except Exception:
         # intentional silence: the console line is the important part
         pass
