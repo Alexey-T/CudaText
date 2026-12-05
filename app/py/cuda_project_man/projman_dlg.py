@@ -727,9 +727,10 @@ def dialog_config(op):
     hint(_('the moment the disk changes - no polling at all.'))
     hint(_('Needs Windows and a CudaText build with the dirwatch API.'))
     hint(_("Without it (other OSes, older CudaText, or off) the timer"))
-    hint(_('round above is the fallback. At most 32 folders are watched,'))
-    hint(_('the shallowest first; broken network folders fall back inside'))
-    hint(_('the watcher itself and the timer round still covers them.'))
+    hint(_('round above is the fallback. At most 128 folders are watched,'))
+    hint(_('the shallowest first; a folder whose watch cannot be armed or'))
+    hint(_('dies (some network folders reject the OS API) keeps the timer'))
+    hint(_('round and the interaction triggers, and is retried.'))
 
     #--------- buttons (bottom-right) and the final height
 

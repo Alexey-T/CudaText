@@ -38,6 +38,27 @@
   changes at all - the watcher module probes the API at import
   (ImportError is a normal expected state there), the option stays
   in the dialog, and the reconcile is a no-op.
++ CHANGED: the folder watcher was adapted to the final dirwatch API
+  of the dir_watch branch (the callback signature grew the is_dir
+  param; START takes the fallback and filter params now). Watches
+  are armed with fallback=False: a folder whose native watch dies
+  (the share went offline, the notify buffer overflowed) is NOT
+  silently switched to the core's background polling - the engine
+  sends one ERROR event, the plugin forgets the watch and the next
+  reconcile retries the folder, so a transient hiccup heals back to
+  the native watch by itself. The OS notify filter is narrowed to
+  name changes, plus the last-write bit under the mtime/size sorts
+  (a sort-mode change re-arms the affected watches with the new
+  mask) - the engine then never reports an event the tree cannot
+  use. MODIFIED events now also count under 'size', 'size-' and
+  'mtime-' (they were wrongly dropped before - a content save can
+  move a row in those sorts too). The watch cap rose to 128 folders
+  (the engine's global budget grew to 256, still shared with the
+  watching of opened documents). A GET_STATE probe guards the whole
+  watcher against the engine's poll-only modes (the app option
+  file_watch='poll', or every armed folder rejecting the native
+  API): whenever nothing runs native, the watcher stays off and
+  the plugin's own timer poll is the whole story.
 
 2026.12.07 (@badrelmers)
 + CHANGED: the auto-refresh re-scans run on the MAIN thread now, in

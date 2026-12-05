@@ -5223,15 +5223,30 @@ class Command:
         re-scan (watcher=True - the TTL is bypassed, the breaker is
         not). Guards: the watch may be stale (the tree changed after
         the last reconcile - only folders with a LIVE watch react);
-        the audience rules of the timer poll apply (a drag/filter
+        DIRWATCH_EVENT_ERROR is handled FIRST, before the audience
+        guards - it is not a disk change but the engine DROPPING the
+        watch (native API failed for a live folder, the plugin arms
+        watches with fallback=False), pure bookkeeping which must
+        run even while the panel is hidden (the next reconcile may
+        not come for a minute, and a dead watch must not sit in the
+        bookkeeping - reconcile skips the keys it believes armed);
+        then the audience rules of the timer poll apply (a drag/filter
         owns the tree, the app is inactive, the panel is hidden -
         the interactions and the app-activate round re-sync on
-        comeback); a MODIFIED event cannot move a name/extension-
-        sorted row and is dropped unless the tree sorts by mtime.
+        comeback); a MODIFIED event - a pure content save - cannot
+        move a row except under the mtime/size sorts (MOD_SORTS) and
+        is dropped elsewhere (the watches are armed with a matching
+        notify filter, this is the defense in depth).
         ADDED/REMOVED/RENAMED (and an atomic save's triple) all mean
         just 'rescan the level' - the diff apply sorts it out."""
         dw = self._dirwatch
         if dw is None or not dw.is_watching(path):
+            return
+        if action == _dw.DIRWATCH_EVENT_ERROR:
+            # the engine already dropped the watch; the STOP also
+            # releases the cudatext.py wrapper's callback pin, and
+            # the next reconcile retries the folder fresh
+            dw.forget(path)
             return
         if self._autorefresh_blocked():
             return
@@ -5240,7 +5255,8 @@ class Command:
         if not self._panel_is_visible():
             return
         if action == _dw.DIRWATCH_EVENT_MODIFIED \
-                and self.options.get('sort_order', 'ext') != 'mtime':
+                and self.options.get('sort_order', 'ext') \
+                not in _dw.MOD_SORTS:
             return
         self._autorefresh_queue(str(path), watcher=True)
 

@@ -497,8 +497,10 @@ stacked so that each one covers the gaps of the others:
    CudaText's dirwatch API (ReadDirectoryChangesW) reports real
    disk changes of the tree's OPEN folders the moment they happen -
    no polling at all. Needs a CudaText build with the dirwatch API
-   (issue #6328); when it is missing, off, or on another OS, the
-   timer poll is the story and nothing else changes.
+   (issue #6328); when it is missing, off, on another OS, or the
+   engine itself is forced to polling (the app option
+   file_watch="poll"), the timer poll is the story and nothing
+   else changes.
 
 All three feed the SAME scan pipeline (the coalescing queue, the
 per-folder TTL, the circuit breaker, the main-thread time-sliced
@@ -569,10 +571,11 @@ Details worth knowing:
 
 - WHAT is watched: the visible unfolded folders, walked
   breadth-first so the shallow (more central) levels win, at most
-  32 of them - the core's watcher service keeps one global budget
-  of 64 watched folders for the whole app (shared with the
-  watching of opened documents). Folders beyond the cap are not
-  lost: the timer poll and the interaction triggers keep covering
+  128 of them - the core's watcher service keeps one global
+  budget of 256 watched folders for the whole app (shared with
+  the watching of opened documents' folders); the plugin's cap
+  leaves the app its half. Folders beyond the cap are not lost:
+  the timer poll and the interaction triggers keep covering
   them. Expanded-but-EMPTY folders are watched too (the poll skips
   those): the first file landing in an empty folder is exactly the
   change a tree wants to catch.
@@ -582,17 +585,27 @@ Details worth knowing:
   round. A folder which is folded stops being watched - it shows
   no rows, its expand re-reads the level.
 - MODIFIED events (content saves) are ignored unless the tree is
-  sorted by modification time - a save cannot move a
-  name/extension-sorted row. Added/removed/renamed is what moves
-  rows, and that is what is answered.
+  sorted by modification time or size - the only sorts a pure
+  content save can move a row under (the watches are armed with a
+  matching OS notify filter, so the engine does not even report
+  the others). Added/removed/renamed is what moves rows, and that
+  is what is answered.
 - The same audience rules as the timer poll: events are dropped
   while the app is inactive, the panel is hidden, or a drag /
   filter owns the tree. The interactions and the app-activate
   round re-sync the tree the moment you come back.
 - Network folders which reject ReadDirectoryChangesW (SMB1
-  servers, some NAS) fall back INSIDE the core's watcher to a
-  per-folder snapshot poll - the plugin does not need to know; its
-  own timer round keeps running as the second net either way.
+  servers, some NAS) are not covered by the watcher: the watch is
+  dropped (or never armed), the folder keeps the timer round and
+  the interaction triggers, and the next reconcile retries it - a
+  transient hiccup heals back to the native watch by itself. (The
+  core engine keeps its own gentle internal poll on a few such
+  folders - an app-level behavior the plugin cannot refuse; the
+  plugin's timer round stays the second net either way.)
+- If the app option file_watch is set to "poll", the watcher
+  stays off entirely: the engine would run every watch by
+  background polling, which this plugin does not do - the timer
+  poll is the whole story again.
 - A folder whose scans keep failing or crawling keeps its circuit
   breaker backoff: watcher events do not bypass it (only an
   explicit click or F5 does) - a sick network share must not turn
@@ -602,11 +615,12 @@ Details worth knowing:
   the plugin does not decode them - every kept event just means
   "rescan that level", and the diff apply works the semantics out.
 
-On Linux/macOS (or CudaText builds without the dirwatch API, or the
-option off) the watcher simply stays off: the timer poll IS the
-fallback, with the same guarantees as before. When the core grows
-native watchers for those OSes, the plugin's OS gate is the one
-line to drop.
+On Linux/macOS (or CudaText builds without the dirwatch API, or
+the option off, or the engine forced to polling by the app option
+file_watch="poll") the watcher simply stays off: the timer poll IS
+the fallback, with the same guarantees as before. When the core
+grows native watchers for those OSes, the plugin's OS gate is the
+one line to drop.
 
 WHEN a refresh happens - the interaction triggers:
 
@@ -905,11 +919,13 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                         no polling. Needs Windows and a CudaText
                         build with the dirwatch API; anywhere else
                         (or off) the timer round above is the
-                        fallback. At most 32 folders are watched,
-                        the shallowest first; the watcher's own
-                        per-folder fallback covers network folders
-                        which reject the OS API. See "How the folder
-                        auto-refresh works" below. Default: on.
+                        fallback. At most 128 folders are watched,
+                        the shallowest first; a folder whose watch
+                        cannot be armed or dies (some network
+                        folders reject the OS API) keeps the timer
+                        round and the interaction triggers, and is
+                        retried. See "How the folder auto-refresh
+                        works" below. Default: on.
 
 
   Read '.gitignore' of

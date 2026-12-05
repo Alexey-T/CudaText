@@ -1362,24 +1362,46 @@ TTL, circuit breaker - `watcher=True` events bypass only the TTL,
   CudaText's `dirwatch_proc` (ReadDirectoryChangesW) on Windows
   builds with the API. `FolderWatcher.reconcile()` diffs
   `_dw.desired_folders()` (BFS over the UNFOLDED nodes, dedup by
-  `watch_key`, cap 32 of the engine's global 64) against the armed
+  `watch_key`, cap 128 of the engine's global 256) against the armed
   watches; one cached closure per folder STARTs and STOPs its watch
   (the engine keys a watch by callback string, the cudatext.py
   wrapper keys that by `str(callable)` - a fresh closure for the
   same folder would LEAK the old watch, never rebuild closures for
-  live watches). Reconcile hooks: `action_refresh` (full rebuild,
-  immediate), `tree_on_unfold` / `tree_on_fold` (debounced 300 ms -
-  programmatic TREE_ITEM_FOLD/UNFOLD also fire these events, the
-  engine's BlockedOnFold blocking is commented out),
-  `_polling_apply_options` (option flips), `_polling_tick` (safety
-  net). Events land in `Command._dirwatch_event` in the MAIN thread
-  and obey the same audience rules as the poll.
+  live watches). START carries `fallback=False` plus the
+  `notify_filter()` mask (name bits, plus LAST_WRITE under
+  `_dw.MOD_SORTS`) - a filter change (sort mode flip) re-STARTs the
+  SAME closure, the API moves an already-watching callback to the
+  new params. A watch killed by the engine (`DIRWATCH_EVENT_ERROR`:
+  native API failed, no poll fallback wanted) is forgotten via
+  `FolderWatcher.forget()` - bookkeeping drop + STOP (the STOP is
+  what releases the wrapper's callback pin) - and retried on the
+  next reconcile. `reconcile()` also probes `DIRWATCH_GET_STATE`
+  before and after arming: POLL_ONLY (nothing native - the app
+  option file_watch='poll', or every folder rejected the API)
+  means the watches would be a pure background poll, so they are
+  dropped and the plugin's own timer poll covers the tree. The
+  probe passes a NON-callable callback: the wrapper pins
+  callables at START and would corrupt its pin set on a falsy
+  GET_STATE answer. Reconcile hooks: `action_refresh` (full
+  rebuild, immediate), `tree_on_unfold` / `tree_on_fold`
+  (debounced 300 ms - programmatic TREE_ITEM_FOLD/UNFOLD also fire
+  these events, the engine's BlockedOnFold blocking is commented
+  out), `_polling_apply_options` (option flips), `_polling_tick`
+  (safety net). Events land in `Command._dirwatch_event` in the
+  MAIN thread (signature: tag, path, filename, action, native,
+  is_dir - the last two not forwarded: every kept event just means
+  'rescan the level') and obey the same audience rules as the
+  poll, except ERROR which is bookkeeping and runs first.
 - Capability gate: `_dw.available()` = API importable AND
-  `os.name=='nt'` AND both options on. The off-Windows mode of the
-  core API is a 1 s FILE-only snapshot poll in a background thread -
-  deliberately NOT used (zero-background-cost design); dropping the
-  OS gate is the one-line change when the core grows inotify/FSEvents.
+  `os.name=='nt'` AND both options on, plus the GET_STATE guard
+  above. The off-Windows (and forced-poll) mode of the core API is
+  a whole-folder snapshot poll in a background thread at the app's
+  notification interval - deliberately NOT used
+  (zero-background-cost design); dropping the OS gate is the
+  one-line change when the core grows inotify/FSEvents.
 - `on_exit` and every tree-clearing flow end in `action_refresh`,
   which reconciles with an empty desired set - no watch outlives its
   tree. A failed DIRWATCH_START (folder gone, engine budget full) is
-  retried on the next reconcile by design.
+  retried on the next reconcile by design; same for a watch dropped
+  with DIRWATCH_EVENT_ERROR (a transient native failure heals back
+  to native, a folder which stays sick keeps the plugin's own poll).
