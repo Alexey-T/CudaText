@@ -450,8 +450,6 @@ begin
       end;
 
       cfg.SetValue(sJsonPath+'/modified', bModified);
-      if not bModified then
-        cfg.DeleteValue(sJsonPath+'/text');
       cfg.SetValue(sJsonPath+'/file', AppCollapseHomeDirInFilename(sTabFilename));
 
       cfg.SetValue(sJsonPath+'/tab_title', Frame.TabCaption);
@@ -543,8 +541,6 @@ begin
         bUntitled2:= sTabFilename2='';
         bModified:= Frame.EdSecond.Modified or (bUntitled2 and not Frame.IsEmpty);
         cfg.SetValue(sJsonPath+'/modified', bModified);
-        if not bModified then
-          cfg.DeleteValue(sJsonPath+'/text');
         cfg.SetValue(sJsonPath+'/file', AppCollapseHomeDirInFilename(sTabFilename2));
 
         if bModified and UiOps.HistoryItems[TAppHistoryElement.Text] then
