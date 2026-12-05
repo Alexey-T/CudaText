@@ -1,0 +1,1470 @@
+(*
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+Copyright (c) Alexey Torgashin
+*)
+unit proc_dirwatch;
+{
+Watching of file-changes in folders and single files, issue #6328.
+
+Windows: ReadDirectoryChangesW API, one directory handle per watched
+(folder, recursive, notify-filter) combination, all handles bound to one
+I/O completion port serviced by a single thread. If the API cannot be used
+for some folder (some network shares reject the call, network drive got
+disconnected, notify buffer overflowed), watchers with poll fallback
+continue by time-stamp polling; watchers without it are dropped (they get
+a single DIRWATCH_EVENT_ERROR event). Other OSes: polling only.
+
+Option "file_watch" (user.json):
+  'auto'   - native API + poll fallback for app-watched files (default)
+  'native' - native API only; folders which reject it are not watched here,
+             app's TAppNotifThread polls them as before
+  'poll'   - no native API at all, old TAppNotifThread loop polls everything
+
+Two kinds of watchers:
+- app itself (editor frames): registers filenames via DirWatchSyncAppFiles();
+  poll interval for them is DirWatchSetPollInterval(), the app passes
+  ui_notif_time*1000 there (live, so option change applies without restart)
+- Python plugins: dirwatch_proc() API -> DirWatchAddFolder/DirWatchRemoveByTag;
+  each watch has its own params: recursive, notify-filter mask,
+  poll-fallback on/off, poll interval, single-filename filter
+
+Events are ALWAYS delivered to callbacks in the main thread (Synchronize),
+never from the watcher thread itself, and never with locks held. Detection
+itself (native API wait and poll scans) always runs in the watcher thread.
+}
+
+{$mode objfpc}{$H+}
+{$ModeSwitch advancedrecords}
+
+interface
+
+uses
+  Classes,
+  SysUtils,
+  StrUtils,
+  syncobjs,
+  fgl,
+  LazFileUtils,
+  proc_files;
+
+const
+  //values must match Python constants DIRWATCH_* in cudatext.py
+  DIRWATCH_START     = 0;
+  DIRWATCH_STOP      = 1;
+  DIRWATCH_DELETE    = 2;
+  DIRWATCH_GET_STATE = 3;
+
+  //result of DirWatchState()
+  DIRWATCH_STATE_OFF           = 0;
+    //watcher thread not created
+  DIRWATCH_STATE_POLL_ONLY     = 1;
+    //watching by polling only (non-Windows, or option "file_watch"="poll")
+  DIRWATCH_STATE_NATIVE        = 2;
+    //native API handles all currently watched folders
+  DIRWATCH_STATE_NATIVE_FALLBACK = 3;
+    //native API handles some folders, others run poll fallback
+
+  //event kinds, passed to plugin callbacks
+  DIRWATCH_EVENT_ADDED    = 0;
+  DIRWATCH_EVENT_REMOVED  = 1;
+  DIRWATCH_EVENT_MODIFIED = 2;
+  DIRWATCH_EVENT_RENAMED  = 3;
+    //Windows rename generates 2 records: RENAMED(old name) then RENAMED(new
+    //name); polling cannot detect renames at all, it reports them as
+    //REMOVED(old)+ADDED(new)
+  DIRWATCH_EVENT_ERROR    = 4;
+    //watch was dropped: native API failed and poll fallback is disabled
+    //for this watcher; Filename is ''; this is the last event for the watch
+
+  //notify filter bits for plugin watches; values match Windows API
+  //constants FILE_NOTIFY_CHANGE_*, so they can be OR-ed into a mask.
+  //Polling fallback can only detect: FILE_NAME, DIR_NAME, SIZE, LAST_WRITE
+  //(others need the native API, they are silently ignored by polling)
+  DIRWATCH_NOTIFY_FILE_NAME   = $0001; //create/delete/rename of files
+  DIRWATCH_NOTIFY_DIR_NAME    = $0002; //create/delete/rename of folders
+  DIRWATCH_NOTIFY_ATTRIBUTES  = $0004; //attributes changed (read-only etc)
+  DIRWATCH_NOTIFY_SIZE        = $0008;
+  DIRWATCH_NOTIFY_LAST_WRITE  = $0010; //saved content
+  DIRWATCH_NOTIFY_LAST_ACCESS = $0020; //very noisy, not recommended
+  DIRWATCH_NOTIFY_CREATION    = $0040;
+  DIRWATCH_NOTIFY_SECURITY    = $0100;
+  DIRWATCH_NOTIFY_DEFAULT = DIRWATCH_NOTIFY_FILE_NAME or DIRWATCH_NOTIFY_DIR_NAME or
+    DIRWATCH_NOTIFY_ATTRIBUTES or DIRWATCH_NOTIFY_SIZE or
+    DIRWATCH_NOTIFY_LAST_WRITE or DIRWATCH_NOTIFY_CREATION;
+
+type
+  { TDirWatchInfo }
+
+  TDirWatchInfo = record
+    Path: string;        //folder path, with trailing path delimiter
+    Filename: string;    //filename without Path; for recursive watches it
+                         //contains the relative subpath, e.g. 'sub\file.txt'
+    Action: integer;     //DIRWATCH_EVENT_*
+    Native: boolean;     //event came from native API, not from polling
+    IsDir: boolean;      //event is about a folder; best-effort value:
+                         //polling knows it for sure, native API doesn't
+                         //report it, so it's guessed from file attributes
+  end;
+
+  TDirWatchAppEvent = procedure(const AInfo: TDirWatchInfo) of object;
+  TDirWatchPluginEvent = procedure(const ACallback, AUserTag: string;
+    const AInfo: TDirWatchInfo) of object;
+
+{ Global mode: 'auto'/'native'/'poll'. Must be called before any watching
+  starts (the app sets it when loading options). Changing it later affects
+  only newly watched folders. }
+procedure DirWatchSetMode(const AValue: string);
+
+{ Poll interval in msec for app-watched files and app folders in poll
+  fallback mode. The app passes ui_notif_time*1000 here, on every
+  TAppNotifThread pass, so option changes apply without restart.
+  Plugin watches with AIntervalMs=0 use this value too. }
+procedure DirWatchSetPollInterval(AMs: integer);
+
+{ True when the native API is possible and allowed (Windows, mode<>'poll'). }
+function DirWatchActiveForApp: boolean;
+
+{ State of the watcher, one of DIRWATCH_STATE_*. }
+function DirWatchState: integer;
+
+{ Set callbacks (they run in the main thread). Assign both before watching
+  starts. }
+procedure DirWatchSetAppCallback(ACallback: TDirWatchAppEvent);
+procedure DirWatchSetPluginCallback(ACallback: TDirWatchPluginEvent);
+
+{ Replaces the whole set of app-watched filenames with the given list.
+  Called by TAppNotifThread once per pass. Does nothing (except clearing
+  the set) when DirWatchActiveForApp is false. }
+procedure DirWatchSyncAppFiles(AFiles: TStrings);
+
+{ True when the filename is currently watched by this unit (native mode or
+  poll fallback). TAppNotifThread uses it to skip files which are already
+  covered by the watcher. }
+function DirWatchIsFileWatched(const AFileName: string): boolean;
+
+{ Plugin API: watch folder (or a single file inside it, when AFilenameFilter
+  is set). ACallback is the full callback string 'module=..;func=..;info=..'
+  like timer_proc uses; AUserTag is passed back to the callback.
+    ARecursive: watch subfolders too (native API: watch subtree; polling:
+    scan recursively). Events then carry relative subpaths in Filename.
+    AFallbackPoll: when native API fails for this folder, keep watching by
+    polling; if false, the watch is dropped and the callback gets one
+    DIRWATCH_EVENT_ERROR event.
+    AIntervalMs: poll interval for the poll fallback, in msec; 0 means
+    "use the app interval" (ui_notif_time). Only values>=50 are used.
+    ANotifyFilter: DIRWATCH_NOTIFY_* mask; values<=0 mean DEFAULT mask.
+    AFilenameFilter: when not empty, only events for this filename are
+    reported (case-insensitive); for recursive watches it must match the
+    whole relative subpath.
+  If ACallback already watches something, it is moved to the new params.
+  Returns True on success (folder exists, limits not hit). }
+function DirWatchAddFolder(const APath, ACallback, AUserTag: string;
+  ARecursive: boolean;
+  AFallbackPoll: boolean;
+  AIntervalMs: integer;
+  ANotifyFilter: integer;
+  const AFilenameFilter: string): boolean;
+
+{ Plugin API: stop watching by callback string. Returns True if found. }
+function DirWatchRemoveByTag(const ACallback: string): boolean;
+
+{ Stop everything, free the thread. Call on app exit. }
+procedure DirWatchAppStop;
+
+
+implementation
+
+{$ifdef windows}
+uses
+  Windows;
+{$endif}
+
+const
+  cMaxAppFiles = 512;
+  cMaxFolders = 256;
+  cMaxRequests = 256;
+  cWakeIntervalMs = 250;    //thread wake-up: poll due-check + folder arming
+  cMinPollIntervalMs = 50;  //don't allow faster polling
+  cCompletionTimeoutMs = 250;
+  cDirBuffer = 64*1024;
+  cMaxScanDepth = 32;       //recursive poll scan: max subfolder depth
+  cAppNotifyFilter = DIRWATCH_NOTIFY_FILE_NAME or DIRWATCH_NOTIFY_LAST_WRITE or
+    DIRWATCH_NOTIFY_SIZE or DIRWATCH_NOTIFY_CREATION;
+
+{$ifdef windows}
+const
+  cFileListDirectory = $0001;
+  cFileFlagBackupSemantics = $02000000;
+  cFileFlagOverlapped = $40000000;
+  cFileActionAdded = $00000001;
+  cFileActionRemoved = $00000002;
+  cFileActionModified = $00000003;
+  cFileActionRenamedOld = $00000004;
+  cFileActionRenamedNew = $00000005;
+
+type
+  //FILE_NOTIFY_INFORMATION, declared locally, FPC's Windows unit
+  //does not always expose it
+  TWinFileNotifyInfo = record
+    NextEntryOffset: DWORD;
+    Action: DWORD;
+    FileNameLength: DWORD; //in bytes
+    FileName: array[0..0] of WideChar;
+  end;
+  PWinFileNotifyInfo = ^TWinFileNotifyInfo;
+
+//Win API imports are declared locally (with name prefix) to not depend on
+//the exact declarations in FPC's Windows unit, which differ between
+//FPC versions (e.g. ReadDirectoryChangesW.lpBytesReturned: var vs pointer)
+function DirWatchReadChanges(
+  hDirectory: THandle;
+  lpBuffer: Pointer;
+  nBufferLength: DWORD;
+  bWatchSubtree: BOOL;
+  dwNotifyFilter: DWORD;
+  lpBytesReturned: PDWORD;
+  lpOverlapped: POverlapped;
+  lpCompletionRoutine: Pointer): BOOL; stdcall; external 'kernel32' name 'ReadDirectoryChangesW';
+
+function DirWatchCreateIoPort(
+  FileHandle: THandle;
+  ExistingCompletionPort: THandle;
+  CompletionKey: ULONG_PTR;
+  NumberOfConcurrentThreads: DWORD): THandle; stdcall; external 'kernel32' name 'CreateIoCompletionPort';
+
+function DirWatchGetQueuedStatus(
+  CompletionPort: THandle;
+  var lpNumberOfBytesTransferred: DWORD;
+  var lpCompletionKey: ULONG_PTR;
+  var lpOverlapped: POverlapped;
+  dwMilliseconds: DWORD): BOOL; stdcall; external 'kernel32' name 'GetQueuedCompletionStatus';
+
+function DirWatchCancelIo(hFile: THandle): BOOL; stdcall; external 'kernel32' name 'CancelIo';
+{$endif}
+
+type
+  TFolderWatchMode = (
+    fmNative, //ReadDirectoryChangesW is active
+    fmPoll,   //polling fallback
+    fmDead    //native failed and fallback is not allowed: not watched here
+    );
+
+  { TDirWatchedFileItem: one app-watched file (editor frames) }
+
+  TDirWatchedFileItem = class
+    FileName: string;  //full filename
+    NameOnly: string;  //filename without path
+    Props: TAppFileProps; //props at last poll pass (poll fallback)
+    WasInited: boolean;   //props were captured, first compare done
+    Used: boolean;     //for DirWatchSyncAppFiles
+  end;
+
+  { TSnapItem }
+
+  TSnapItem = record
+    Name: string;      //original-case relative filename
+    Size: Int64;
+    Age: TDateTime;
+    IsDir: boolean;
+  end;
+  TSnapMap = specialize TFPGMap<string, TSnapItem>;
+
+  { TDirWatchRequest: one plugin watch }
+
+  TDirWatchRequest = class
+    Callback: string;      //'module=..;func=..;info=..'
+    UserTag: string;
+    FilenameFilter: string; //'' = all files
+    Recursive: boolean;
+    NotifyFilter: integer;  //DIRWATCH_NOTIFY_* mask
+    FallbackPoll: boolean;
+    IntervalMs: integer;    //0 = use GAppPollIntervalMs
+  end;
+
+  { TDirWatchFolder: one watched (path, recursive, filter) combination.
+    Several requests and app files can share one folder. }
+
+  TDirWatchFolder = class
+    Handle: Int64;         //id for events
+    Key: string;           //path + recursive + filter, for lookup
+    Path: string;          //folder path with trailing path delimiter
+    Recursive: boolean;
+    NotifyFilter: integer;
+    Mode: TFolderWatchMode;
+    Arming: boolean;       //thread-side: folder needs initial arming
+    AppFiles: TFPList;     //of TDirWatchedFileItem
+    Requests: TFPList;     //of TDirWatchRequest
+    Snapshot: TSnapMap;    //for poll of plugin watches
+    SnapshotInited: boolean;
+    NextPollTick: Int64;
+    {$ifdef windows}
+    DirHandle: THandle;    //INVALID_HANDLE_VALUE when not native
+    Overlapped: TOverlapped;
+    Buffer: array[0..cDirBuffer-1] of byte;
+    {$endif}
+    constructor Create;
+    destructor Destroy; override;
+  end;
+
+  { TDirWatchEventObj }
+
+  TDirWatchEventObj = class
+    FolderHandle: Int64;
+    Info: TDirWatchInfo;
+    //for "direct" events, which don't need folder lookup at delivery time
+    //(e.g. DIRWATCH_EVENT_ERROR: the folder can be freed by then)
+    DirectCallback: string;
+    DirectUserTag: string;
+  end;
+
+  { TDirWatchPluginCall }
+
+  TDirWatchPluginCall = class
+    Callback: string;
+    UserTag: string;
+    Info: TDirWatchInfo;
+  end;
+
+  { TDirWatchThread }
+
+  TDirWatchThread = class(TThread)
+  private
+    FEvents: TFPList; //of TDirWatchEventObj, pending delivery
+    procedure DeliverEvents;
+    procedure DoPollPass(ANow: Int64);
+    procedure ScanFolderSnapshot(AFolder: TDirWatchFolder; ASnap: TSnapMap);
+    {$ifdef windows}
+    procedure ArmFolder(AFolder: TDirWatchFolder);
+    procedure HandleNativeResult(AFolder: TDirWatchFolder; ABytes: DWORD);
+    {$endif}
+  protected
+    procedure Execute; override;
+  public
+    constructor Create;
+    destructor Destroy; override;
+  end;
+
+var
+  GThread: TDirWatchThread = nil;
+  //qualified: Windows unit also declares TCriticalSection (a record for the
+  //API CRITICAL_SECTION struct), which shadows the syncobjs class here
+  GLock: syncobjs.TCriticalSection = nil;
+  GFiles: TFPList = nil;    //of TDirWatchedFileItem
+  GFolders: TFPList = nil;  //of TDirWatchFolder
+  GNextHandle: Int64 = 1;
+  GMode: string = 'auto';
+  GAppPollIntervalMs: integer = 2000;
+  GStopping: boolean = false;
+  GAppCallback: TDirWatchAppEvent = nil;
+  GPluginCallback: TDirWatchPluginEvent = nil;
+  GStopEvent: TEvent = nil;
+  GThreadDone: TEvent = nil;
+  GPollOnly: boolean = false;
+
+{$ifdef windows}
+var
+  GPort: THandle = 0;
+{$endif}
+
+{ Helpers }
+
+function RemoveStreamSuffix(const AFileName: string): string;
+//copy of AppRemoveWindowsStreamSuffix (not exported by proc_files)
+{$ifdef windows}
+var
+  PosSlash, PosColon: integer;
+{$endif}
+begin
+  Result:= AFileName;
+  {$ifdef windows}
+  PosSlash:= RPos('\', Result);
+  if PosSlash=0 then exit;
+  PosColon:= Pos(':', Result, PosSlash);
+  if PosColon>0 then
+    SetLength(Result, PosColon-1);
+  {$endif}
+end;
+
+function NormalizeFolderPath(APath: string): string;
+//returns folder path with trailing path delimiter
+begin
+  APath:= RemoveStreamSuffix(APath);
+  if APath='' then exit('');
+  Result:= ExtractFilePath(ExcludeTrailingPathDelimiter(APath));
+  if Result='' then
+    Result:= APath;
+end;
+
+function FileNameInside(const AFullFileName: string): string;
+begin
+  Result:= ExtractFileName(RemoveStreamSuffix(AFullFileName));
+end;
+
+function FolderKeyOf(const APath: string; ARecursive: boolean; AFilter: integer): string;
+begin
+  Result:= APath + #1 + IntToStr(Ord(ARecursive)) + #1 + IntToStr(AFilter);
+end;
+
+function FindFolderByKey(const AKey: string): TDirWatchFolder;
+var
+  i: integer;
+begin
+  for i:= 0 to GFolders.Count-1 do
+  begin
+    Result:= TDirWatchFolder(GFolders[i]);
+    if Result.Key=AKey then exit;
+  end;
+  Result:= nil;
+end;
+
+function FindFolderByHandle(AHandle: Int64): TDirWatchFolder;
+var
+  i: integer;
+begin
+  for i:= 0 to GFolders.Count-1 do
+  begin
+    Result:= TDirWatchFolder(GFolders[i]);
+    if Result.Handle=AHandle then exit;
+  end;
+  Result:= nil;
+end;
+
+function FindFileItem(const AFileName: string): TDirWatchedFileItem;
+var
+  i: integer;
+begin
+  for i:= 0 to GFiles.Count-1 do
+  begin
+    Result:= TDirWatchedFileItem(GFiles[i]);
+    if SameFileName(Result.FileName, AFileName) then exit;
+  end
+  ;
+  Result:= nil;
+end;
+
+procedure AddEventLocked(AEvents: TFPList; AFolder: TDirWatchFolder;
+  const AName: string; AAction: integer; ANative: boolean; AIsDir: boolean);
+var
+  Obj: TDirWatchEventObj;
+begin
+  Obj:= TDirWatchEventObj.Create;
+  Obj.FolderHandle:= AFolder.Handle;
+  Obj.Info.Path:= AFolder.Path;
+  Obj.Info.Filename:= AName;
+  Obj.Info.Action:= AAction;
+  Obj.Info.Native:= ANative;
+  Obj.Info.IsDir:= AIsDir;
+  AEvents.Add(Obj);
+end;
+
+procedure AddDirectEventLocked(AEvents: TFPList;
+  const ACallback, AUserTag, APath: string; AAction: integer);
+var
+  Obj: TDirWatchEventObj;
+begin
+  Obj:= TDirWatchEventObj.Create;
+  Obj.FolderHandle:= 0;
+  Obj.DirectCallback:= ACallback;
+  Obj.DirectUserTag:= AUserTag;
+  Obj.Info.Path:= APath;
+  Obj.Info.Filename:= '';
+  Obj.Info.Action:= AAction;
+  Obj.Info.Native:= false;
+  Obj.Info.IsDir:= false;
+  AEvents.Add(Obj);
+end;
+
+function FileIsDirBestEffort(const AFullName: string): boolean;
+begin
+  try
+    Result:= (FileGetAttr(AFullName) and faDirectory)<>0;
+  except
+    Result:= false;
+  end;
+end;
+
+function RequestEffectiveInterval(ARequest: TDirWatchRequest): integer;
+begin
+  if ARequest.IntervalMs>0 then
+    Result:= ARequest.IntervalMs
+  else
+    Result:= GAppPollIntervalMs;
+  if Result<cMinPollIntervalMs then
+    Result:= cMinPollIntervalMs;
+end;
+
+procedure ScheduleFolderPoll(AFolder: TDirWatchFolder; ANow: Int64);
+//compute folder poll interval: min of all requests' intervals and the app
+//interval (when app files are watched here); caller holds GLock
+var
+  i: integer;
+  NInterval, NReq: integer;
+begin
+  NInterval:= MaxInt;
+  if AFolder.AppFiles.Count>0 then
+    NInterval:= GAppPollIntervalMs;
+
+  for i:= 0 to AFolder.Requests.Count-1 do
+  begin
+    NReq:= RequestEffectiveInterval(TDirWatchRequest(AFolder.Requests[i]));
+    if NReq<NInterval then
+      NInterval:= NReq;
+  end;
+
+  if NInterval=MaxInt then
+    NInterval:= GAppPollIntervalMs;
+  if NInterval<cMinPollIntervalMs then
+    NInterval:= cMinPollIntervalMs;
+
+  AFolder.NextPollTick:= ANow + NInterval;
+end;
+
+procedure RemoveFolderIfUnused(AFolder: TDirWatchFolder);
+begin
+  if AFolder=nil then exit;
+  if AFolder.AppFiles.Count>0 then exit;
+  if AFolder.Requests.Count>0 then exit;
+  GFolders.Remove(AFolder);
+  AFolder.Free;
+end;
+
+{$ifdef windows}
+procedure DegradeFolder(AFolder: TDirWatchFolder; AEvents: TFPList);
+//native API failed for the folder: either degrade it to polling (when at
+//least one watcher allows fallback) or drop all no-fallback watchers.
+//Caller holds GLock.
+var
+  i: integer;
+  Request: TDirWatchRequest;
+  bAnyFallback: boolean;
+begin
+  if AFolder.DirHandle<>INVALID_HANDLE_VALUE then
+  begin
+    DirWatchCancelIo(AFolder.DirHandle);
+    CloseHandle(AFolder.DirHandle);
+    AFolder.DirHandle:= INVALID_HANDLE_VALUE;
+  end;
+  AFolder.Arming:= false;
+
+  //app files always use poll fallback here: global mode 'native' is
+  //handled by TAppNotifThread (it polls files not covered by this unit)
+  bAnyFallback:= AFolder.AppFiles.Count>0;
+  for i:= 0 to AFolder.Requests.Count-1 do
+    if TDirWatchRequest(AFolder.Requests[i]).FallbackPoll then
+    begin
+      bAnyFallback:= true;
+      Break;
+    end;
+
+  if bAnyFallback then
+  begin
+    //drop no-fallback watchers with ERROR event, keep the rest
+    for i:= AFolder.Requests.Count-1 downto 0 do
+    begin
+      Request:= TDirWatchRequest(AFolder.Requests[i]);
+      if not Request.FallbackPoll then
+      begin
+        if AEvents<>nil then
+          AddDirectEventLocked(AEvents, Request.Callback, Request.UserTag,
+            AFolder.Path, DIRWATCH_EVENT_ERROR);
+        AFolder.Requests.Delete(i);
+        Request.Free;
+      end;
+    end;
+    AFolder.Mode:= TFolderWatchMode.fmPoll;
+    AFolder.SnapshotInited:= false; //first poll pass captures silently
+  end
+  else
+  begin
+    //drop all watchers with ERROR events
+    for i:= AFolder.Requests.Count-1 downto 0 do
+    begin
+      Request:= TDirWatchRequest(AFolder.Requests[i]);
+      if AEvents<>nil then
+        AddDirectEventLocked(AEvents, Request.Callback, Request.UserTag,
+          AFolder.Path, DIRWATCH_EVENT_ERROR);
+      AFolder.Requests.Delete(i);
+      Request.Free;
+    end;
+    AFolder.Mode:= TFolderWatchMode.fmDead;
+  end;
+end;
+{$endif}
+
+{ TDirWatchFolder }
+
+constructor TDirWatchFolder.Create;
+begin
+  inherited Create;
+  Handle:= 0;
+  Key:= '';
+  Path:= '';
+  Recursive:= false;
+  NotifyFilter:= DIRWATCH_NOTIFY_DEFAULT;
+  Mode:= TFolderWatchMode.fmPoll;
+  Arming:= false;
+  AppFiles:= TFPList.Create;
+  Requests:= TFPList.Create;
+  Snapshot:= TSnapMap.Create;
+  SnapshotInited:= false;
+  NextPollTick:= 0;
+  {$ifdef windows}
+  DirHandle:= INVALID_HANDLE_VALUE;
+  {$endif}
+end;
+
+destructor TDirWatchFolder.Destroy;
+var
+  i: integer;
+begin
+  {$ifdef windows}
+  if DirHandle<>INVALID_HANDLE_VALUE then
+  begin
+    //thread is already stopped here (or never started), so CancelIo
+    //from another thread is safe
+    DirWatchCancelIo(DirHandle);
+    CloseHandle(DirHandle);
+    DirHandle:= INVALID_HANDLE_VALUE;
+  end;
+  {$endif}
+  for i:= 0 to Requests.Count-1 do
+    TObject(Requests[i]).Free;
+  FreeAndNil(Requests);
+  FreeAndNil(Snapshot);
+  FreeAndNil(AppFiles);
+  inherited Destroy;
+end;
+
+{ TDirWatchThread }
+
+constructor TDirWatchThread.Create;
+begin
+  inherited Create(false);
+  FreeOnTerminate:= false;
+  FEvents:= TFPList.Create;
+end;
+
+destructor TDirWatchThread.Destroy;
+var
+  i: integer;
+begin
+  if FEvents<>nil then
+  begin
+    for i:= 0 to FEvents.Count-1 do
+      TObject(FEvents[i]).Free;
+    FreeAndNil(FEvents);
+  end;
+  inherited Destroy;
+end;
+
+{$ifdef windows}
+procedure TDirWatchThread.ArmFolder(AFolder: TDirWatchFolder);
+var
+  NRes: BOOL;
+begin
+  if AFolder.Mode<>TFolderWatchMode.fmNative then exit;
+  if AFolder.DirHandle=INVALID_HANDLE_VALUE then exit;
+
+  FillChar(AFolder.Overlapped, SizeOf(AFolder.Overlapped), 0);
+  NRes:= DirWatchReadChanges(
+    AFolder.DirHandle,
+    @AFolder.Buffer[0],
+    SizeOf(AFolder.Buffer),
+    AFolder.Recursive,
+    DWORD(AFolder.NotifyFilter),
+    nil{bytes returned by completion port},
+    @AFolder.Overlapped,
+    nil{no completion callback: port is used});
+  if not NRes then
+  begin
+    //cannot arm (e.g. dir handle invalidated, network share went offline):
+    //degrade this folder (fires ERROR events for no-fallback watchers)
+    DegradeFolder(AFolder, FEvents);
+  end;
+end;
+
+procedure TDirWatchThread.HandleNativeResult(AFolder: TDirWatchFolder; ABytes: DWORD);
+var
+  P: PWinFileNotifyInfo;
+  W: UnicodeString;
+  SName: string;
+  NAction: integer;
+  NOffset: DWORD;
+  bIsDir: boolean;
+begin
+  if ABytes=0 then
+  begin
+    //ERROR_NOTIFY_ENUM_DIR: buffer overflowed, events were lost.
+    //degrade folder (fires ERROR events for no-fallback watchers)
+    DegradeFolder(AFolder, FEvents);
+    exit;
+  end;
+
+  P:= @AFolder.Buffer[0];
+  repeat
+    SetLength(W, P^.FileNameLength div 2);
+    if Length(W)>0 then
+      Move(P^.FileName[0], PWideChar(W)^, P^.FileNameLength);
+    SName:= UTF8Encode(W);
+
+    case P^.Action of
+      cFileActionAdded:
+        NAction:= DIRWATCH_EVENT_ADDED;
+      cFileActionRemoved:
+        NAction:= DIRWATCH_EVENT_REMOVED;
+      cFileActionModified:
+        NAction:= DIRWATCH_EVENT_MODIFIED;
+      cFileActionRenamedOld:
+        NAction:= DIRWATCH_EVENT_REMOVED;
+      cFileActionRenamedNew:
+        NAction:= DIRWATCH_EVENT_RENAMED;
+      else
+        NAction:= -1;
+    end;
+    if NAction>=0 then
+    begin
+      //ReadDirectoryChangesW does not say if the name is a folder:
+      //best-effort guess from current attributes
+      bIsDir:= FileIsDirBestEffort(AFolder.Path+SName);
+      AddEventLocked(FEvents, AFolder, SName, NAction, true, bIsDir);
+    end;
+
+    NOffset:= P^.NextEntryOffset;
+    if NOffset=0 then break;
+    P:= PWinFileNotifyInfo(PByte(P)+NOffset);
+  until false;
+
+  ArmFolder(AFolder);
+end;
+{$endif}
+
+procedure TDirWatchThread.ScanFolderSnapshot(AFolder: TDirWatchFolder; ASnap: TSnapMap);
+//fills ASnap with the folder listing (relative names -> props).
+//Non-recursive watches list only the direct content; recursive watches
+//list the whole subtree. Caller holds GLock; runs in watcher thread.
+
+  procedure ScanLevel(const ARel: string; ADepth: integer);
+  var
+    Rec: TSearchRec;
+    Item: TSnapItem;
+    RelName: string;
+  begin
+    if ADepth>cMaxScanDepth then exit;
+    if FindFirst(AFolder.Path+ARel+AllFilesMask, faAnyFile, Rec)=0 then
+    try
+      repeat
+        if (Rec.Name='.') or (Rec.Name='..') then Continue;
+        RelName:= ARel+Rec.Name;
+        Item.Name:= RelName;
+        Item.Size:= Rec.Size;
+        Item.Age:= Rec.TimeStamp;
+        Item.IsDir:= (Rec.Attr and faDirectory)<>0;
+        ASnap.Add(lowercase(RelName), Item);
+        if Item.IsDir and AFolder.Recursive then
+          ScanLevel(RelName+DirectorySeparator, ADepth+1);
+      until FindNext(Rec)<>0;
+    finally
+      SysUtils.FindClose(Rec); //qualified: Windows unit also has FindClose(handle)
+    end;
+  end;
+
+begin
+  ScanLevel('', 0);
+end;
+
+procedure TDirWatchThread.DoPollPass(ANow: Int64);
+//poll pass for all folders in fmPoll mode; caller holds GLock.
+//Each folder is polled only when its next-due tick has come, so per-watch
+//intervals are respected.
+var
+  i, j: integer;
+  Folder: TDirWatchFolder;
+  FileItem: TDirWatchedFileItem;
+  Props: TAppFileProps;
+  NAction: integer;
+  SnapNew: TSnapMap;
+  Item: TSnapItem;
+  Key: string;
+  NIdx: integer;
+  bNameEvents, bModEvents: boolean;
+begin
+  for i:= 0 to GFolders.Count-1 do
+  begin
+    Folder:= TDirWatchFolder(GFolders[i]);
+    if Folder.Mode<>TFolderWatchMode.fmPoll then Continue;
+    if Folder.NextPollTick>ANow then Continue;
+    ScheduleFolderPoll(Folder, ANow);
+
+    //app-watched files: compare props of each single file
+    //(no folder listing needed)
+    for j:= 0 to Folder.AppFiles.Count-1 do
+    begin
+      FileItem:= TDirWatchedFileItem(Folder.AppFiles[j]);
+      Props.Init(FileItem.FileName);
+      if not FileItem.WasInited then
+      begin
+        //first poll pass for this file: only capture props, so the
+        //current state is not reported as an event
+        FileItem.WasInited:= true;
+        FileItem.Props:= Props;
+        Continue;
+      end;
+      if FileItem.Props=Props then Continue;
+
+      if Props.Exists and not FileItem.Props.Exists then
+        NAction:= DIRWATCH_EVENT_ADDED
+      else
+      if not Props.Exists and FileItem.Props.Exists then
+        NAction:= DIRWATCH_EVENT_REMOVED
+      else
+        NAction:= DIRWATCH_EVENT_MODIFIED;
+      FileItem.Props:= Props;
+      AddEventLocked(FEvents, Folder, FileItem.NameOnly, NAction, false, false);
+    end;
+
+    //plugin watches: diff the whole folder snapshot.
+    //Polling can only detect name and size/mtime changes, so events are
+    //generated only for filter bits it can honor.
+    if Folder.Requests.Count=0 then Continue;
+    bNameEvents:= (Folder.NotifyFilter and
+      (DIRWATCH_NOTIFY_FILE_NAME or DIRWATCH_NOTIFY_DIR_NAME))<>0;
+    bModEvents:= (Folder.NotifyFilter and
+      (DIRWATCH_NOTIFY_SIZE or DIRWATCH_NOTIFY_LAST_WRITE))<>0;
+    if not (bNameEvents or bModEvents) then Continue;
+
+    SnapNew:= TSnapMap.Create;
+    try
+      ScanFolderSnapshot(Folder, SnapNew);
+
+      if not Folder.SnapshotInited then
+      begin
+        //first poll pass: don't report initial listing as ADDED events
+        Folder.Snapshot.Clear;
+        for j:= 0 to SnapNew.Count-1 do
+          Folder.Snapshot.Add(SnapNew.Keys[j], SnapNew.Data[j]);
+        Folder.SnapshotInited:= true;
+      end
+      else
+      begin
+        //report new files/folders
+        if bNameEvents then
+          for j:= 0 to SnapNew.Count-1 do
+          begin
+            Item:= SnapNew.Data[j];
+            if Folder.Snapshot.IndexOf(SnapNew.Keys[j])<0 then
+              AddEventLocked(FEvents, Folder, Item.Name,
+                DIRWATCH_EVENT_ADDED, false, Item.IsDir);
+          end;
+        //report changed files (polling cannot detect changed folders)
+        if bModEvents then
+          for j:= 0 to SnapNew.Count-1 do
+          begin
+            Key:= SnapNew.Keys[j];
+            Item:= SnapNew.Data[j];
+            NIdx:= Folder.Snapshot.IndexOf(Key);
+            if NIdx>=0 then
+              if (Folder.Snapshot.Data[NIdx].Size<>Item.Size) or
+                 (Folder.Snapshot.Data[NIdx].Age<>Item.Age) then
+                AddEventLocked(FEvents, Folder, Item.Name,
+                  DIRWATCH_EVENT_MODIFIED, false, Item.IsDir);
+          end;
+        //report deleted files/folders
+        if bNameEvents then
+          for j:= 0 to Folder.Snapshot.Count-1 do
+            if SnapNew.IndexOf(Folder.Snapshot.Keys[j])<0 then
+              AddEventLocked(FEvents, Folder, Folder.Snapshot.Data[j].Name,
+                DIRWATCH_EVENT_REMOVED, false, Folder.Snapshot.Data[j].IsDir);
+
+        Folder.Snapshot.Clear;
+        for j:= 0 to SnapNew.Count-1 do
+          Folder.Snapshot.Add(SnapNew.Keys[j], SnapNew.Data[j]);
+      end;
+    finally
+      FreeAndNil(SnapNew);
+    end;
+  end;
+end;
+
+procedure TDirWatchThread.DeliverEvents;
+var
+  i, j: integer;
+  Obj: TDirWatchEventObj;
+  Folder: TDirWatchFolder;
+  FileItem: TDirWatchedFileItem;
+  Request: TDirWatchRequest;
+  AppInfos: TFPList;    //of TDirWatchEventObj (copies)
+  PluginCalls: TFPList; //of TDirWatchPluginCall
+  Call: TDirWatchPluginCall;
+  bMatch: boolean;
+begin
+  //runs in the MAIN thread (Synchronize); callbacks run with no locks held
+  AppInfos:= TFPList.Create;
+  PluginCalls:= nil;
+  try
+    GLock.Enter;
+    try
+      for i:= 0 to FEvents.Count-1 do
+      begin
+        Obj:= TDirWatchEventObj(FEvents[i]);
+
+        //direct events (e.g. ERROR of dropped watchers): no folder lookup
+        if Obj.DirectCallback<>'' then
+        begin
+          if PluginCalls=nil then
+            PluginCalls:= TFPList.Create;
+          Call:= TDirWatchPluginCall.Create;
+          Call.Callback:= Obj.DirectCallback;
+          Call.UserTag:= Obj.DirectUserTag;
+          Call.Info:= Obj.Info;
+          PluginCalls.Add(Call);
+          Continue;
+        end;
+
+        Folder:= FindFolderByHandle(Obj.FolderHandle);
+        if Folder=nil then Continue;
+
+        //app files: only events matching a watched filename
+        for j:= 0 to Folder.AppFiles.Count-1 do
+        begin
+          FileItem:= TDirWatchedFileItem(Folder.AppFiles[j]);
+          if SameFileName(FileItem.NameOnly, Obj.Info.Filename) then
+          begin
+            AppInfos.Add(TDirWatchEventObj.Create);
+            TDirWatchEventObj(AppInfos[AppInfos.Count-1]).Info:= Obj.Info;
+            Break;
+          end;
+        end;
+
+        //plugin watches: one call per matching request
+        for j:= 0 to Folder.Requests.Count-1 do
+        begin
+          Request:= TDirWatchRequest(Folder.Requests[j]);
+          if Request.FilenameFilter='' then
+            bMatch:= true
+          else
+            bMatch:= SameFileName(Request.FilenameFilter, Obj.Info.Filename);
+          if not bMatch then Continue;
+
+          if PluginCalls=nil then
+            PluginCalls:= TFPList.Create;
+          Call:= TDirWatchPluginCall.Create;
+          Call.Callback:= Request.Callback;
+          Call.UserTag:= Request.UserTag;
+          Call.Info:= Obj.Info;
+          PluginCalls.Add(Call);
+        end;
+      end;
+
+      for i:= 0 to FEvents.Count-1 do
+        TObject(FEvents[i]).Free;
+      FEvents.Clear;
+    finally
+      GLock.Leave;
+    end;
+
+    //deliver, lock released
+    if Assigned(GAppCallback) then
+      for i:= 0 to AppInfos.Count-1 do
+        GAppCallback(TDirWatchEventObj(AppInfos[i]).Info);
+
+    if PluginCalls<>nil then
+    begin
+      if Assigned(GPluginCallback) then
+        for i:= 0 to PluginCalls.Count-1 do
+        begin
+          Call:= TDirWatchPluginCall(PluginCalls[i]);
+          GPluginCallback(Call.Callback, Call.UserTag, Call.Info);
+        end;
+      for i:= 0 to PluginCalls.Count-1 do
+        TObject(PluginCalls[i]).Free;
+      FreeAndNil(PluginCalls);
+    end;
+  finally
+    for i:= 0 to AppInfos.Count-1 do
+      TObject(AppInfos[i]).Free;
+    AppInfos.Free;
+  end;
+end;
+
+procedure TDirWatchThread.Execute;
+{$ifdef windows}
+var
+  NBytes: DWORD;
+  PKey: ULONG_PTR;
+  POver: POverlapped;
+  Folder: TDirWatchFolder;
+  i: integer;
+{$endif}
+var
+  NTick: Int64;
+  bHasEvents: boolean;
+  {$ifdef windows}
+  bOkVal: boolean;
+  {$endif}
+begin
+  while not Terminated do
+  begin
+    if GStopEvent.WaitFor(0)=wrSignaled then break;
+
+    bHasEvents:= false;
+    {$ifdef windows}
+    bOkVal:= false;
+    {$endif}
+
+    {$ifdef windows}
+    if GPort<>0 then
+      bOkVal:= DirWatchGetQueuedStatus(GPort, NBytes, PKey, POver, cCompletionTimeoutMs)
+    else
+    {$endif}
+      GStopEvent.WaitFor(cWakeIntervalMs);
+
+    if Terminated then break;
+
+    NTick:= GetTickCount64();
+
+    GLock.Enter;
+    try
+      {$ifdef windows}
+      //arm folders which were added since the last pass
+      for i:= 0 to GFolders.Count-1 do
+      begin
+        Folder:= TDirWatchFolder(GFolders[i]);
+        if Folder.Arming then
+        begin
+          Folder.Arming:= false;
+          ArmFolder(Folder);
+        end;
+      end;
+
+      if bOkVal then
+      begin
+        Folder:= TDirWatchFolder(PKey);
+        if FindFolderByHandle(Folder.Handle)<>nil then
+          HandleNativeResult(Folder, NBytes);
+      end;
+      {$endif}
+
+      DoPollPass(NTick);
+      bHasEvents:= FEvents.Count>0;
+    finally
+      GLock.Leave;
+    end;
+
+    if bHasEvents then
+      Synchronize(@DeliverEvents);
+  end;
+
+  if GThreadDone<>nil then
+    GThreadDone.SetEvent;
+end;
+
+{ Public API }
+
+procedure DirWatchSetMode(const AValue: string);
+begin
+  GMode:= AValue;
+  {$ifdef windows}
+  GPollOnly:= (GMode='poll');
+  {$else}
+  GPollOnly:= true;
+  {$endif}
+end;
+
+procedure DirWatchSetPollInterval(AMs: integer);
+begin
+  if AMs<cMinPollIntervalMs then
+    AMs:= cMinPollIntervalMs;
+  GAppPollIntervalMs:= AMs;
+end;
+
+function DirWatchActiveForApp: boolean;
+begin
+  {$ifdef windows}
+  Result:= not GPollOnly;
+  {$else}
+  Result:= false;
+  {$endif}
+end;
+
+function DirWatchState: integer;
+var
+  i: integer;
+  bNative, bPoll: boolean;
+begin
+  if not DirWatchActiveForApp then
+  begin
+    if GThread<>nil then
+      Result:= DIRWATCH_STATE_POLL_ONLY
+    else
+      Result:= DIRWATCH_STATE_OFF;
+    exit;
+  end;
+
+  GLock.Enter;
+  try
+    if GThread=nil then
+      exit(DIRWATCH_STATE_OFF);
+
+    bNative:= false;
+    bPoll:= false;
+    for i:= 0 to GFolders.Count-1 do
+      case TDirWatchFolder(GFolders[i]).Mode of
+        TFolderWatchMode.fmNative:
+          bNative:= true;
+        TFolderWatchMode.fmPoll:
+          bPoll:= true;
+        else;
+      end;
+
+    if bNative and bPoll then
+      exit(DIRWATCH_STATE_NATIVE_FALLBACK);
+    if bNative then
+      exit(DIRWATCH_STATE_NATIVE);
+    exit(DIRWATCH_STATE_POLL_ONLY);
+  finally
+    GLock.Leave;
+  end;
+end;
+
+procedure DirWatchSetAppCallback(ACallback: TDirWatchAppEvent);
+begin
+  GAppCallback:= ACallback;
+end;
+
+procedure DirWatchSetPluginCallback(ACallback: TDirWatchPluginEvent);
+begin
+  GPluginCallback:= ACallback;
+end;
+
+procedure StartThreadIfNeeded;
+begin
+  if GStopping then exit;
+  if GThread<>nil then exit;
+  {$ifdef windows}
+  if not GPollOnly then
+  begin
+    GPort:= DirWatchCreateIoPort(INVALID_HANDLE_VALUE, 0, 0, 1);
+    if GPort=0 then
+    begin
+      //cannot create port: all folders will poll
+      GPollOnly:= true;
+    end;
+  end;
+  {$endif}
+  GThread:= TDirWatchThread.Create;
+end;
+
+{$ifdef windows}
+procedure TryFolderNative(AFolder: TDirWatchFolder);
+var
+  h: THandle;
+begin
+  if GPollOnly then
+  begin
+    AFolder.Mode:= TFolderWatchMode.fmPoll;
+    exit;
+  end;
+
+  h:= CreateFileW(
+    PWideChar(UTF8Decode(AFolder.Path)),
+    cFileListDirectory,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+    nil,
+    OPEN_EXISTING,
+    cFileFlagBackupSemantics or cFileFlagOverlapped,
+    0);
+  if h=INVALID_HANDLE_VALUE then
+  begin
+    //some network shares (SMB1 servers, some NAS) reject the notify API;
+    //disconnected network drives also fail here
+    AFolder.Mode:= TFolderWatchMode.fmPoll;
+    exit;
+  end;
+
+  if DirWatchCreateIoPort(h, GPort, ULONG_PTR(AFolder), 0)<>GPort then
+  begin
+    CloseHandle(h);
+    AFolder.Mode:= TFolderWatchMode.fmPoll;
+    exit;
+  end;
+
+  AFolder.DirHandle:= h;
+  AFolder.Mode:= TFolderWatchMode.fmNative;
+  AFolder.Arming:= true; //thread arms it on next pass
+end;
+{$else}
+procedure TryFolderNative(AFolder: TDirWatchFolder);
+begin
+  //non-Windows: never native
+  AFolder.Mode:= TFolderWatchMode.fmPoll;
+end;
+{$endif}
+
+function EnsureFolder(const APath: string; ARecursive: boolean;
+  AFilter: integer): TDirWatchFolder;
+var
+  SKey: string;
+begin
+  SKey:= FolderKeyOf(APath, ARecursive, AFilter);
+  Result:= FindFolderByKey(SKey);
+  if Result<>nil then exit;
+  if GFolders.Count>=cMaxFolders then exit(nil);
+
+  Result:= TDirWatchFolder.Create;
+  Result.Handle:= GNextHandle;
+  Inc(GNextHandle);
+  Result.Key:= SKey;
+  Result.Path:= APath;
+  Result.Recursive:= ARecursive;
+  Result.NotifyFilter:= AFilter;
+  Result.NextPollTick:= 0;
+  GFolders.Add(Result);
+
+  StartThreadIfNeeded;
+  if GThread<>nil then
+    TryFolderNative(Result);
+end;
+
+procedure DirWatchSyncAppFiles(AFiles: TStrings);
+var
+  i, j: integer;
+  Folder: TDirWatchFolder;
+  FileItem: TDirWatchedFileItem;
+  SFileName, SFolder: string;
+begin
+  GLock.Enter;
+  try
+    if GStopping then exit;
+
+    for i:= 0 to GFiles.Count-1 do
+      TDirWatchedFileItem(GFiles[i]).Used:= false;
+
+    //register files only when native watching is active for the app;
+    //otherwise the old TAppNotifThread polling covers everything
+    if DirWatchActiveForApp then
+      for i:= 0 to AFiles.Count-1 do
+      begin
+        SFileName:= RemoveStreamSuffix(AFiles[i]);
+        if SFileName='' then Continue;
+
+        FileItem:= FindFileItem(SFileName);
+        if FileItem=nil then
+        begin
+          if GFiles.Count>=cMaxAppFiles then Continue;
+          SFolder:= NormalizeFolderPath(SFileName);
+          Folder:= EnsureFolder(SFolder, false, cAppNotifyFilter);
+          if Folder=nil then Continue;
+          if Folder.Mode=TFolderWatchMode.fmDead then Continue;
+
+          FileItem:= TDirWatchedFileItem.Create;
+          FileItem.FileName:= SFileName;
+          FileItem.NameOnly:= FileNameInside(SFileName);
+          FileItem.Props.Init(SFileName);
+          GFiles.Add(FileItem);
+          Folder.AppFiles.Add(FileItem);
+        end;
+        FileItem.Used:= true;
+      end;
+
+    //remove files which are gone from the list
+    for i:= GFiles.Count-1 downto 0 do
+    begin
+      FileItem:= TDirWatchedFileItem(GFiles[i]);
+      if FileItem.Used then Continue;
+      for j:= 0 to GFolders.Count-1 do
+      begin
+        Folder:= TDirWatchFolder(GFolders[j]);
+        if Folder.AppFiles.IndexOf(FileItem)>=0 then
+          Folder.AppFiles.Remove(FileItem);
+      end;
+      GFiles.Delete(i);
+      FileItem.Free;
+    end;
+
+    for i:= GFolders.Count-1 downto 0 do
+      RemoveFolderIfUnused(TDirWatchFolder(GFolders[i]));
+  finally
+    GLock.Leave;
+  end;
+end;
+
+function DirWatchIsFileWatched(const AFileName: string): boolean;
+var
+  FileItem: TDirWatchedFileItem;
+  Folder: TDirWatchFolder;
+  i: integer;
+begin
+  Result:= false;
+  if GThread=nil then exit;
+
+  GLock.Enter;
+  try
+    FileItem:= FindFileItem(RemoveStreamSuffix(AFileName));
+    if FileItem=nil then exit;
+    for i:= 0 to GFolders.Count-1 do
+    begin
+      Folder:= TDirWatchFolder(GFolders[i]);
+      if Folder.AppFiles.IndexOf(FileItem)>=0 then
+        exit(Folder.Mode<>TFolderWatchMode.fmDead);
+    end;
+  finally
+    GLock.Leave;
+  end;
+end;
+
+function DirWatchAddFolder(const APath, ACallback, AUserTag: string;
+  ARecursive: boolean;
+  AFallbackPoll: boolean;
+  AIntervalMs: integer;
+  ANotifyFilter: integer;
+  const AFilenameFilter: string): boolean;
+var
+  Folder: TDirWatchFolder;
+  SPath, SCallback: string;
+  i, N: integer;
+  Request: TDirWatchRequest;
+begin
+  Result:= false;
+  SCallback:= ACallback;
+  if SCallback='' then exit;
+  if APath='' then exit;
+
+  GLock.Enter;
+  try
+    if GStopping then exit;
+
+    //callback already watches something? move it to the new params
+    for i:= GFolders.Count-1 downto 0 do
+    begin
+      Folder:= TDirWatchFolder(GFolders[i]);
+      for N:= Folder.Requests.Count-1 downto 0 do
+        if TDirWatchRequest(Folder.Requests[N]).Callback=SCallback then
+        begin
+          TObject(Folder.Requests[N]).Free;
+          Folder.Requests.Delete(N);
+        end;
+      RemoveFolderIfUnused(Folder);
+    end;
+
+    SPath:= NormalizeFolderPath(APath);
+    if not DirectoryExistsUTF8(SPath) then exit;
+    if GFolders.Count>=cMaxFolders then exit;
+
+    if ANotifyFilter<=0 then
+      ANotifyFilter:= DIRWATCH_NOTIFY_DEFAULT;
+    if AIntervalMs>0 then
+      if AIntervalMs<cMinPollIntervalMs then
+        AIntervalMs:= cMinPollIntervalMs;
+
+    Folder:= EnsureFolder(SPath, ARecursive, ANotifyFilter);
+    if Folder=nil then exit;
+    if Folder.Mode=TFolderWatchMode.fmDead then exit;
+    if Folder.Requests.Count>=cMaxRequests then exit;
+
+    Request:= TDirWatchRequest.Create;
+    Request.Callback:= SCallback;
+    Request.UserTag:= AUserTag;
+    Request.FilenameFilter:= AFilenameFilter;
+    Request.Recursive:= ARecursive;
+    Request.NotifyFilter:= ANotifyFilter;
+    Request.FallbackPoll:= AFallbackPoll;
+    Request.IntervalMs:= AIntervalMs;
+    Folder.Requests.Add(Request);
+    Folder.NextPollTick:= 0; //poll now (snapshot capture), then by interval
+    Result:= true;
+  finally
+    GLock.Leave;
+  end;
+end;
+
+function DirWatchRemoveByTag(const ACallback: string): boolean;
+var
+  Folder: TDirWatchFolder;
+  i, N: integer;
+begin
+  Result:= false;
+  if ACallback='' then exit;
+
+  GLock.Enter;
+  try
+    for i:= GFolders.Count-1 downto 0 do
+    begin
+      Folder:= TDirWatchFolder(GFolders[i]);
+      for N:= Folder.Requests.Count-1 downto 0 do
+        if TDirWatchRequest(Folder.Requests[N]).Callback=ACallback then
+        begin
+          TObject(Folder.Requests[N]).Free;
+          Folder.Requests.Delete(N);
+          Result:= true;
+        end;
+      RemoveFolderIfUnused(Folder);
+    end;
+  finally
+    GLock.Leave;
+  end;
+end;
+
+procedure DirWatchAppStop;
+var
+  i: integer;
+begin
+  GStopping:= true;
+  if GStopEvent<>nil then
+    GStopEvent.SetEvent;
+
+  if GThread<>nil then
+  begin
+    GThread.Terminate;
+    //wait up to 2s; on timeout don't free anything (app is exiting),
+    //leaking is safer than freeing while the thread still runs
+    if (GThreadDone<>nil) and (GThreadDone.WaitFor(2000)=wrSignaled) then
+    begin
+      GLock.Enter;
+      try
+        for i:= 0 to GFiles.Count-1 do
+          TObject(GFiles[i]).Free;
+        GFiles.Clear;
+        for i:= 0 to GFolders.Count-1 do
+          TObject(GFolders[i]).Free;
+        GFolders.Clear;
+      finally
+        GLock.Leave;
+      end;
+      FreeAndNil(GThread);
+    end;
+  end;
+
+  {$ifdef windows}
+  if GPort<>0 then
+  begin
+    CloseHandle(GPort);
+    GPort:= 0;
+  end;
+  {$endif}
+end;
+
+initialization
+  GLock:= syncobjs.TCriticalSection.Create;
+  GFiles:= TFPList.Create;
+  GFolders:= TFPList.Create;
+  GStopEvent:= TEvent.Create(nil, true, false, '');
+  GThreadDone:= TEvent.Create(nil, true, false, '');
+  {$ifndef windows}
+  GPollOnly:= true;
+  {$endif}
+
+finalization
+  try
+    DirWatchAppStop;
+  except
+  end;
+  FreeAndNil(GStopEvent);
+  FreeAndNil(GThreadDone);
+  FreeAndNil(GFiles);
+  FreeAndNil(GFolders);
+  FreeAndNil(GLock);
+
+end.

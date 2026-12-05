@@ -5,6 +5,8 @@
 
 1.241.2 (2026/12)
 
++ add: Windows: detection of changed files of opened tabs is now event-driven, it uses ReadDirectoryChangesW API instead of polling loop, issue #6328. Folders which reject this API (e.g. some network shares) automatically fall back to old polling. New option "file_watch" ("auto"/"native"/"poll") to control it; other OSes still use polling (by Alexey with Z.ai)
++ add: API dirwatch_proc(): plugins can watch folders (or single files) for file changes, Windows: ReadDirectoryChangesW with polling fallback, other OSes: polling; supports recursive watching, notify-filters mask, poll-fallback on/off, poll interval; see cudatext.py and wiki CudaText_API.md (by Alexey with Z.ai)
 + add: Project Manager improvements; see changelog in py/cuda_project_man/readme/history.txt (by @badrelmers)
 + add: 'fast way' of lexer-parsing is allowed is more cases, when option "lexer_folding_max_lines" takes effect (on big files), e.g. typing "+" inside an identifier in JavaScript function-header now allows 'fast way' because folding is disabled and no folding can be broken by "+" (by Alexey with Z.ai)
 

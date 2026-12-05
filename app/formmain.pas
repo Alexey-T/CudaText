@@ -106,6 +106,7 @@ uses
   proc_keysdialog,
   proc_customdialog,
   proc_customdialog_dummy,
+  proc_dirwatch,
   {$ifdef windows}
   proc_windows_dragfiles,
   {$endif}
@@ -147,6 +148,7 @@ type
     procedure HandleOneFrame;
     procedure NotifyFrame1;
     procedure NotifyFrame2;
+    procedure SyncWatchedFiles;
   protected
     procedure Execute; override;
   end;
@@ -964,6 +966,8 @@ type
     procedure DoSwitchTabSimply(ANext: boolean);
     procedure DoSwitchTabToRecent;
     procedure DoPyTimerTick(Sender: TObject);
+    procedure DirWatchAppEventCallback(const AInfo: TDirWatchInfo);
+    procedure DirWatchPluginEventCallback(const ACallback, AUserTag: string; const AInfo: TDirWatchInfo);
     procedure DoPyRunLastPlugin(AInvoke: TATCommandInvoke);
     procedure DoPyResetPlugins;
     procedure DoPyRescanPlugins;
@@ -2056,6 +2060,11 @@ procedure TAppNotifThread.HandleOneFrame;
     else
       SFileName:= CurFrame.FileName2;
     if SFileName='' then exit;
+    //file is watched by proc_dirwatch (ReadDirectoryChangesW, issue #6328)?
+    //then skip polling here: watcher fires DirWatchAppEventCallback, which
+    //calls NotifyAboutChange itself, and prop-compare in the callback
+    //filters out false positives (e.g. our own file saves)
+    if DirWatchIsFileWatched(SFileName) then exit;
 
     Props.Init(SFileName);
     if not CurFrame.FileProps[EdIndex].Inited then
@@ -2077,6 +2086,40 @@ begin
       Synchronize(@NotifyFrame2);
 end;
 
+procedure TAppNotifThread.SyncWatchedFiles;
+//collect filenames of all editor frames, pass them to proc_dirwatch;
+//watcher registers folders for ReadDirectoryChangesW (issue #6328),
+//old polling loop then skips these files (see HandleOneFrame).
+//Also pushes ui_notif_time to the watcher, so its poll fallback interval
+//follows the option live (option change applies without restart)
+var
+  List: TStringList;
+  i: integer;
+  Frame: TEditorFrame;
+begin
+  if not DirWatchActiveForApp then exit;
+
+  DirWatchSetPollInterval(UiOps.NotificationTimeSeconds*1000);
+
+  List:= TStringList.Create;
+  try
+    for i:= 0 to AppFrameList2.Count-1 do
+    begin
+      Frame:= TEditorFrame(AppFrameList2[i]);
+      if Frame.FileName='' then Continue;
+      if not Frame.NotifEnabled then Continue;
+      if Frame.FrameKind<>TAppFrameKind.Editor then Continue;
+      List.Add(Frame.FileName);
+      if not Frame.EditorsLinked then
+        if Frame.FileName2<>'' then
+          List.Add(Frame.FileName2);
+    end;
+    DirWatchSyncAppFiles(List);
+  finally
+    FreeAndNil(List);
+  end;
+end;
+
 procedure TAppNotifThread.Execute;
 var
   i: integer;
@@ -2095,6 +2138,8 @@ begin
     AppEventWatcher.ResetEvent;
 
     try
+      SyncWatchedFiles;
+
       for i:= 0 to AppFrameList2.Count-1 do
       begin
         CurFrame:= TEditorFrame(AppFrameList2[i]);
@@ -2107,6 +2152,62 @@ begin
       AppEventWatcher.SetEvent;
     end;
   until false;
+end;
+
+procedure TfmMain.DirWatchAppEventCallback(const AInfo: TDirWatchInfo);
+//called from proc_dirwatch (via Synchronize, main thread) when a watched
+//file was changed/added/removed by ReadDirectoryChangesW or poll fallback.
+//It runs the same logic the old polling loop ran: compare file props,
+//then NotifyAboutChange; prop-compare filters out events we don't care
+//about (e.g. writes made by CudaText itself, touches which don't change
+//size/time)
+var
+  i: integer;
+  Frame: TEditorFrame;
+  SFileName: string;
+  Props: TAppFileProps;
+  EdIndex: integer;
+begin
+  if AppClosingTabs then exit;
+  if not UiOps.NotificationEnabled then exit;
+  if AInfo.Filename='' then exit;
+
+  //find frame(s) with this filename, in both editors of split view
+  for i:= 0 to AppFrameList1.Count-1 do
+  begin
+    Frame:= TEditorFrame(AppFrameList1[i]);
+    if not Frame.NotifEnabled then Continue;
+    if Frame.FrameKind<>TAppFrameKind.Editor then Continue;
+
+    for EdIndex:= 0 to 1 do
+    begin
+      if EdIndex=0 then
+        SFileName:= Frame.FileName
+      else
+      begin
+        if Frame.EditorsLinked then Break;
+        SFileName:= Frame.FileName2;
+      end;
+      if SFileName='' then Continue;
+      if not SameFileName(SFileName, AInfo.Path+AInfo.Filename) then Continue;
+
+      //compare props, exactly like TAppNotifThread.HandleOneFrame did;
+      //this also updates FileProps so the polling loop (if it still runs
+      //for other files) won't fire again for the same change
+      Props.Init(SFileName);
+      if not Frame.FileProps[EdIndex].Inited then
+        Frame.FileProps[EdIndex]:= Props
+      else
+      if Frame.FileProps[EdIndex]<>Props then
+      begin
+        Frame.FileProps[EdIndex]:= Props;
+        if EdIndex=0 then
+          Frame.NotifyAboutChange(Frame.EdFirst)
+        else
+          Frame.NotifyAboutChange(Frame.EdSecond);
+      end;
+    end;
+  end;
 end;
 
 { TFrameEditState }
@@ -2135,6 +2236,21 @@ end;
 {$I formmain_py_api.inc}
 {$I formmain_py_helpers.inc}
 {$I formmain_py_pluginwork.inc}
+
+procedure TfmMain.DirWatchPluginEventCallback(const ACallback, AUserTag: string; const AInfo: TDirWatchInfo);
+//called from proc_dirwatch (via Synchronize, main thread) for watches
+//registered by Python plugins via dirwatch_proc().
+//Placed after the {$I formmain_py_*} includes: it needs
+//DoPyCallbackFromAPI, which is defined in formmain_py_helpers.inc.
+begin
+  if ACallback='' then exit;
+  DoPyCallbackFromAPI(
+    ACallback,
+    [AppVariant(AUserTag), AppVariant(AInfo.Path), AppVariant(AInfo.Filename),
+     AppVariant(AInfo.Action), AppVariant(Ord(AInfo.Native)), AppVariant(Ord(AInfo.IsDir))],
+    ['tag', 'path', 'filename', 'action', 'native', 'is_dir']
+    );
+end;
 
 procedure TfmMain.MenuViewerModeClick(Sender: TObject);
 var
@@ -3387,6 +3503,9 @@ begin
     Sleep(cNotifThreadSleepTime+10);
   end;
 
+  //stop file watcher thread (issue #6328) before frames are freed
+  DirWatchAppStop;
+
   bAddTabsToRecents:= not UiOps.ReopenSession;
 
   //save history of all frames,
@@ -4564,6 +4683,13 @@ begin
   try
     if UiOps.NotificationEnabled then
     begin
+      //file watcher (issue #6328): ReadDirectoryChangesW on Windows,
+      //with automatic poll fallback; callbacks are set first, thread
+      //starts lazily when the first folder is registered
+      DirWatchSetMode(UiOps.FileWatch);
+      DirWatchSetAppCallback(@DirWatchAppEventCallback);
+      DirWatchSetPluginCallback(@DirWatchPluginEventCallback);
+
       AppNotifThread:= TAppNotifThread.Create(false);
       AppNotifThread.Priority:= tpLower;
     end;
