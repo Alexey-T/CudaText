@@ -300,7 +300,7 @@ var
   nLocalGroup, nGlobalGroup, nTabInGroup: integer;
   nCountFiles, nCountUntitled, iSavingTabIndex: integer;
   nNewFrameCount, nPrevFrameCount: integer;
-  bModified, bUntitled, bUntitled2: boolean;
+  bModified, bUntitled, bUntitled2, bTextSaved: boolean;
   bSessionUpdated, bSessionFileExisted: boolean;
   currFramesEditState: array of TFrameEditState;
   fileWriteTimeBeforeSaving,
@@ -435,6 +435,7 @@ begin
 
       GetFrameLocation(Frame, TempGrp, TempPages, nLocalGroup, nGlobalGroup, nTabInGroup);
       bModified:= Frame.EdFirst.Modified or (bUntitled and not Frame.IsEmpty);
+      bTextSaved:= false;
 
       if AByTimer then
         currFramesEditState[iSavingTabIndex].Assign(Frame);
@@ -496,6 +497,7 @@ begin
           (bUntitled and ASaveUntitledTabs) then
           if not Frame.EdFirst.Strings.IsSizeBig(UiOps.MaxSizeForSession) then
         begin
+          bTextSaved:= true;
           cfg.SetValue(sJsonPath+'/text', Frame.EdFirst.Text);
           cfg.SetValue(sJsonPath+'/ends', Ord(Frame.EdFirst.Strings.Endings));
           if (not bUntitled) and FileExists(sTabFilename) then
@@ -512,6 +514,16 @@ begin
           end;
         end;
 
+      if not bTextSaved then
+      begin
+        cfg.SetValue(sJsonPath+'/modified', false);
+        cfg.DeleteValue(sJsonPath+'/text');
+        cfg.DeleteValue(sJsonPath+'/ends');
+        cfg.DeleteValue(sJsonPath+'/file_date');
+        cfg.DeleteValue(sJsonPath+'/undo');
+        cfg.DeleteValue(sJsonPath+'/redo');
+      end;
+
       Frame.DoSaveHistoryEx(Frame.EdFirst, cfg, sJsonPath, true{AForSession});
 
       if Assigned(cfg_bookmarks) then
@@ -522,6 +534,7 @@ begin
       if not Frame.EditorsLinked then
       begin
         sJsonPath+= '/pair';
+        bTextSaved:= false;
 
         if Frame.EdSecond.Strings.LoadingFromStream then Continue;
 
@@ -539,6 +552,7 @@ begin
             (bUntitled2 and ASaveUntitledTabs) then
             if not Frame.EdSecond.Strings.IsSizeBig(UiOps.MaxSizeForSession) then
         begin
+          bTextSaved:= true;
           cfg.SetValue(sJsonPath+'/text', Frame.EdSecond.Text);
           cfg.SetValue(sJsonPath+'/ends', Ord(Frame.EdSecond.Strings.Endings));
           if FileExists(sTabFilename2) then
@@ -552,6 +566,16 @@ begin
             if Length(sUndo)<=UiOps.MaxUndoSizeForSessionFile then
               cfg.SetValue(sJsonPath+'/redo', sUndo);
           end;
+        end;
+
+        if not bTextSaved then
+        begin
+          cfg.SetValue(sJsonPath+'/modified', false);
+          cfg.DeleteValue(sJsonPath+'/text');
+          cfg.DeleteValue(sJsonPath+'/ends');
+          cfg.DeleteValue(sJsonPath+'/file_date');
+          cfg.DeleteValue(sJsonPath+'/undo');
+          cfg.DeleteValue(sJsonPath+'/redo');
         end;
 
         Frame.DoSaveHistoryEx(Frame.EdSecond, cfg, sJsonPath, true{AForSession});
