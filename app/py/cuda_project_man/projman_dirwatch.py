@@ -15,34 +15,43 @@ the same CudaText builds that carry the dirwatch API, so the engine's
 poll IS the plugin's poll - there is no fallback and no compatibility
 shim, the imports below are unconditional.
 
-THE 'watcher_mode' OPTION (a dropdown in the options dialog, replacing
-the old on/off checkbox) says HOW the watches are armed - five modes:
+THE 'watcher_mode' OPTION (a dropdown in the options dialog) says
+HOW the watches are armed - five modes:
 
 - 'default' - follow the app's own option "file_watch" (user.json,
   read through cudax_lib.get_opt, see app_file_watch): 'auto' (the
-  app's default) and 'poll' arm with the poll fallback, 'native' arms
-  native-only. This is what the old checkbox's on-state did.
+  app's default) and 'poll' arm with the poll fallback, 'native'
+  arms native-only.
 - 'native' - native only, fallback=False: a folder which rejects
   ReadDirectoryChangesW (some network shares) or degrades later
   (a notify-buffer overflow) is DROPPED by the engine - the START on
   an already-polling record is rejected, a later degrade sends
   DIRWEVENT_ERROR - and the folder keeps the interaction triggers
-  (retried by every reconcile: the share may come back). On
-  non-Windows everything polls in the engine whatever this says.
+  (retried by every reconcile: the share may come back). NATIVE OR
+  NOTHING also answers the platform question (see native_possible):
+  where NO folder can run the native API - non-Windows, or the app's
+  own file_watch='poll' which forces the engine's global poll-only
+  state - the plugin arms NOTHING AT ALL instead of letting the
+  engine poll: the current engine ACCEPTS a no-fallback START in
+  that state (it only rejects one on a record which degraded while
+  native watching was active), so the promise is the plugin's to
+  keep.
 - 'native_fallback' - native with the engine's poll as the fallback
-  face: a folder which cannot run native degrades to the engine's own
-  poll and heals itself. The self-healing choice, and what 'default'
-  gives with the app's file_watch='auto'.
+  face: a folder which cannot run native degrades to the engine's
+  own poll and heals itself. The self-healing choice, and what
+  'default' gives with the app's file_watch='auto'.
 - 'poll' - polling only. The engine API has NO per-watch "force
-  poll" switch (its poll-only flag is global and set by the app from
-  file_watch), so this mode does not arm engine watches at all: the
-  plugin runs its OWN repeating timer (Command._dirwatch_poll_tick)
-  which re-scans the visible unfolded folders through the shared
-  time-sliced pipeline. One knob, one cost: the 'watcher_interval'
-  option IS the timer's cadence here, and the 'autorefresh'
-  interaction triggers cover the freshness between ticks - which is
-  why a HIGH interval is fine in this mode (cheap background, fresh
-  on attention).
+  poll" switch: its 'fallback' flag only says what happens when the
+  native API FAILS for a folder (degrade to poll, or drop), a
+  healthy folder always arms native, and the engine's poll-only
+  state is GLOBAL (set by the app at startup from file_watch). So
+  this mode arms NO engine watches at all: the plugin runs its OWN
+  repeating timer (Command._dirwatch_poll_tick) which re-scans the
+  visible unfolded folders through the shared time-sliced pipeline.
+  One knob, one cost: the 'watcher_interval' option IS the timer's
+  cadence here, and the 'autorefresh' interaction triggers cover
+  the freshness between ticks - which is why a HIGH interval is
+  fine in this mode (cheap background, fresh on attention).
 - 'disabled' - no watcher at all; the lazy interaction triggers (the
   'autorefresh' option) are the whole story.
 
@@ -101,7 +110,12 @@ params, and the engine keys its folder records by
 A folder which vanished between the walk and the START, a full
 engine budget, or a no-fallback START on an already-polling record
 simply fails the START - the folder keeps the
-interaction triggers and is retried on the next reconcile.
+interaction triggers and is retried on the next reconcile. In the
+native-only modes a post-check watches the engine's answer: watches
+which ended up served BY POLLING (the engine's completion port
+failed to create - its global poll-only state turns on AFTER the
+arming, so native_possible cannot know it in advance) are dropped -
+"native or nothing" is kept even there.
 
 HOW the watches are armed - DIRWATCH_START with recursive=False,
 the 'watcher_interval' option as the interval, the narrow
@@ -248,9 +262,7 @@ WATCHER_INTERVAL_DEFAULT_MS = 60000
 MOD_SORTS = ('mtime', 'mtime-', 'size', 'size-')
 
 #: the 'watcher_mode' option values, in the options dialog's dropdown
-#: order (see the module docstring for what each one means). The
-#: 'watcher' boolean of older builds migrates into this at load
-#: (Command.__init__: False -> 'disabled', True -> 'default').
+#: order (see the module docstring for what each one means).
 WATCHER_MODES = ('default', 'native', 'native_fallback', 'poll',
                  'disabled')
 #: the mode a missing/garbage 'watcher_mode' falls back to
@@ -306,10 +318,9 @@ def watch_key(path):
 
 def mode_of(cmd):
     """The normalized 'watcher_mode' option value: one of
-    WATCHER_MODES. A missing key (a config written before the option
-    existed - the 'watcher' boolean migration in Command.__init__ has
-    not seen it), a hand-edited typo, or a value written by a newer
-    build falls back to WATCHER_MODE_DEFAULT - never an exception."""
+    WATCHER_MODES. A missing key, a hand-edited typo, or a value
+    written by a newer build falls back to WATCHER_MODE_DEFAULT -
+    never an exception."""
     v = str(cmd.options.get('watcher_mode', WATCHER_MODE_DEFAULT)
             or WATCHER_MODE_DEFAULT)
     return v if v in WATCHER_MODES else WATCHER_MODE_DEFAULT
@@ -375,6 +386,33 @@ def watch_fallback(cmd):
     if m == WATCHER_MODE_DEFAULT and app_file_watch() == 'native':
         return False
     return True
+
+
+def native_only(cmd):
+    """True when the current mode arms watches NATIVE-ONLY (the
+    engine's fallback flag is refused): the 'native' mode, or
+    'default' with the app's own "file_watch"='native' - exactly the
+    arming watch_fallback() answers False for. The modes whose
+    promise is "native or nothing" and which the native_possible
+    gate below applies to."""
+    return watch_fallback(cmd) is False
+
+
+def native_possible():
+    """True when the engine can serve a NATIVE watch AT ALL: Windows
+    (the only OS whose engine arms ReadDirectoryChangesW) and the
+    app not in its GLOBAL poll-only state (its own option
+    "file_watch"='poll', applied by the app at startup). Everywhere
+    else every engine watch runs by the engine's background polling
+    - and the current engine ACCEPTS a no-fallback START there (it
+    only rejects one on a record which degraded while native
+    watching was active, see DirWatchAddFolder's
+    DirWatchActiveForApp check), so "native or nothing" cannot be
+    left to the engine: a native-only mode arms NOTHING where this
+    answers False. The engine's io-port creation failure lands in
+    the same poll-only state but AFTER the arming - not knowable
+    here; the reconcile's POLL_ONLY post-check drops those watches."""
+    return os.name == 'nt' and app_file_watch() != 'poll'
 
 
 def plugin_poll_interval(cmd):
@@ -576,10 +614,13 @@ class FolderWatcher:
         cudatext.py wrapper pins callables at START and un-pins them
         when a START returns falsy - passing the closure here would
         corrupt its pin bookkeeping (GET_STATE returns the state
-        int, 0=OFF is a legitimate answer). Informational only - the
-        watcher runs the SAME watches whatever the state: POLL_ONLY
-        is the normal condition on non-Windows (the engine's poll is
-        the watcher there), not a reason to disarm."""
+        int, 0=OFF is a legitimate answer - and since the dir_watch4
+        engine, a LIVE watcher thread with zero watched folders also
+        answers OFF, not POLL_ONLY: an empty engine no longer looks
+        like a "forced poll mode"). Informational only - the watcher
+        runs the SAME watches whatever the state: POLL_ONLY is the
+        normal condition on non-Windows (the engine's poll is the
+        watcher there), not a reason to disarm."""
         try:
             return dirwatch_proc(DIRWATCH_GET_STATE, '')
         except Exception:
@@ -600,6 +641,32 @@ class FolderWatcher:
             return ', native'
         return ''
 
+    @staticmethod
+    def _records_by_mode(lst):
+        """{mode: {(watch_key(path), filter)}} of a DIRWATCH_GET_LIST
+        answer - only the NON-RECURSIVE folder records (all our
+        watches are non-recursive). The engine keys its folder
+        records by (path, recursive, notify-filter), so ANOTHER
+        watcher of the same folder with a different filter - e.g. the
+        app's own opened-file watching with its own mask - is a
+        DIFFERENT record: matching by path alone would mistake that
+        record's mode for our watch's, so the filter is matched
+        too (and the recursive flag, for a recursive record of the
+        same path)."""
+        res = {}
+        for it in lst or []:
+            if not isinstance(it, dict) or it.get('kind') != 'folder':
+                continue
+            if it.get('rec'):
+                continue
+            try:
+                flt = int(it.get('filter', 0) or 0)
+            except (TypeError, ValueError):
+                flt = 0
+            res.setdefault(str(it.get('mode', '')), set()).add(
+                (watch_key(it.get('path', '')), flt))
+        return res
+
     def suspend_poll_watches(self):
         """App deactivation (Command._dirwatch_suspend_poll): stop
         every watch of THIS tree which the engine serves BY POLLING,
@@ -613,12 +680,14 @@ class FolderWatcher:
         kernel-queued wakeup per REAL change, near zero on a quiet
         disk. Returns the number of watches stopped.
 
-        Which watches poll is the engine's answer, per folder:
-        GET_STATE POLL_ONLY - every watch polls (non-Windows, or the
-        app option file_watch='poll'), stop them all; NATIVE_FALLBACK
-        - a mixed set, DIRWATCH_GET_LIST names the folder records
-        which run by poll ('mode'='poll', or 'dead' - a record no
-        watcher may poll, defensive), stop only those; NATIVE -
+        Which watches poll is the engine's answer, per record:
+        GET_STATE POLL_ONLY - every record polls (non-Windows, or
+        the app option file_watch='poll'), stop them all;
+        NATIVE_FALLBACK - a mixed set, DIRWATCH_GET_LIST names the
+        records which run by poll ('mode'='poll', or 'dead' - a
+        record no watcher may poll, defensive), stop only those
+        (matched by (path, filter) - another watcher's record of
+        the same folder must not decide OUR watch's fate); NATIVE -
         nothing to do; OFF / None - nothing is watching anyway."""
         if not self._watches:
             return 0
@@ -638,16 +707,13 @@ class FolderWatcher:
             log_error('Project Manager: cannot read the watcher '
                       'list on deactivation: {}'.format(ex))
             return 0
-        polled = set()
-        for it in lst:
-            if not isinstance(it, dict) or it.get('kind') != 'folder':
-                continue
-            if str(it.get('mode', '')) in ('poll', 'dead'):
-                polled.add(watch_key(it.get('path', '')))
+        by_mode = self._records_by_mode(lst)
+        polled = by_mode.get('poll', set()) | by_mode.get('dead', set())
         if not polled:
             return 0
         stopped = 0
-        for key in [k for k in self._watches if k in polled]:
+        for key in [k for k, v in self._watches.items()
+                    if (k, v[2]) in polled]:
             self._stop(key)
             stopped += 1
         return stopped
@@ -670,7 +736,20 @@ class FolderWatcher:
         from the bookkeeping, so the diff STARTs it again - with a
         fresh silent snapshot in the engine, exactly the semantics
         the suspend relies on (the app-focus content round which
-        runs after it is what makes the tree correct)."""
+        runs after it is what makes the tree correct).
+
+        The tail is the native-only POST-CHECK: in a fallback=False
+        arming, watches which the engine ended up serving BY POLLING
+        are dropped (stop_all). POLL_ONLY with our watches armed
+        means the engine's global poll-only state turned on behind
+        our back - its completion port failed to create (a state
+        native_possible cannot know in advance; the app's own
+        file_watch='poll' is caught by that gate already, and
+        non-Windows never gets here) - or a degrade whose ERROR
+        event is still in flight (dropping the watch now is the same
+        end state the ERROR handler produces, just earlier). Either
+        way "native or nothing" is kept: the folders fall back to
+        the interaction triggers."""
         flt = notify_filter(self.cmd)
         interval = poll_interval(self.cmd)
         fallback = watch_fallback(self.cmd)
@@ -712,7 +791,13 @@ class FolderWatcher:
                 self._native_keys.discard(key)
             # a failed START is not cached: the next reconcile
             # retries the folder (a cheap call, no disk I/O)
-        self._refresh_native_keys()
+        st = self._refresh_native_keys()
+        if fallback is False and st == DIRWSTATE_POLL_ONLY and cur:
+            # the native-only post-check (see the docstring): every
+            # record the engine holds runs by poll - not what a
+            # fallback=False arming promises, drop them all
+            self.stop_all()
+            return 0
         return len(cur)
 
     def _refresh_native_keys(self):
@@ -721,32 +806,35 @@ class FolderWatcher:
         GET_STATE NATIVE - no poll record exists anywhere, every
         armed watch runs ReadDirectoryChangesW; NATIVE_FALLBACK - a
         mixed set, DIRWATCH_GET_LIST names the records which run
-        native, and only those of OUR watches count; POLL_ONLY / OFF
-        / a probe failure - nothing is native. Never raises; the
-        cache simply stays empty when the engine cannot be asked
-        (the interaction triggers then keep running everywhere -
-        the safe direction)."""
+        native, and only those of OUR watches count (matched by
+        (path, filter) - another watcher's record of the same folder
+        with a different filter is a different record and must not
+        make our watch look native); POLL_ONLY / OFF / a probe
+        failure - nothing is native. Returns the engine state (or
+        None), so the reconcile's native-only post-check reuses the
+        same probe. Never raises; the cache simply stays empty when
+        the engine cannot be asked (the interaction triggers then
+        keep running everywhere - the safe direction)."""
         if not self._watches:
+            # nothing to classify - and no probe either (the caller's
+            # post-check has nothing to act on with no watches)
             self._native_keys = set()
-            return
+            return None
         st = self._engine_state()
         if st == DIRWSTATE_NATIVE:
             self._native_keys = set(self._watches)
-            return
+            return st
         if st != DIRWSTATE_NATIVE_FALLBACK:
             self._native_keys = set()
-            return
+            return st
         # the callback param is ignored for GET_LIST, '' keeps it a
         # non-callable (no pin games - see _engine_state)
         try:
             lst = dirwatch_proc(DIRWATCH_GET_LIST, '') or []
         except Exception:
             self._native_keys = set()
-            return
-        native = set()
-        for it in lst:
-            if not isinstance(it, dict) or it.get('kind') != 'folder':
-                continue
-            if str(it.get('mode', '')) == 'native':
-                native.add(watch_key(it.get('path', '')))
-        self._native_keys = native & set(self._watches)
+            return st
+        native = self._records_by_mode(lst).get('native', set())
+        self._native_keys = {k for k, v in self._watches.items()
+                             if (k, v[2]) in native}
+        return st

@@ -1,26 +1,49 @@
 2026.12.07 (@badrelmers)
 + ADDED: the folder watcher's MODE dropdown ("Folder watcher", in
-  the "Auto-refresh of folders" section) - the old on/off checkbox
-  grew up (its off state is "Disabled", its on state is "Default";
-  an old config migrates at load). Five modes: "Default" follows
-  CudaText's own option "file_watch" ('auto'/'poll' arm with the
-  poll fallback, 'native' arms native-only - the app watches its
-  opened files the same way); "Native only" drops a folder which
-  cannot run ReadDirectoryChangesW instead of degrading it (it
-  keeps the refresh-on-interaction, every tree change retries it);
-  "Native with poll fallback" is the old fixed behavior (a sick
-  network share degrades to the engine's own poll and heals);
-  "Poll only" runs the plugin's OWN repeating timer (the app's
-  watcher API cannot force polling for single folders - its
-  poll-only flag is global and app-set): every interval one
-  time-sliced re-scan round of the visible unfolded folders, off
-  while the app is inactive or the panel hidden; "Disabled" watches
-  nothing. The "Poll interval" option now serves BOTH poll faces
-  (the engine's and the "Poll only" timer) and the doc says what
-  it should: a HIGHER interval is fine - it only makes background
-  polling cheaper, the refresh-on-interaction re-reads a folder
-  the moment you look at it (cheap in the background, fresh on
-  attention).
+  the "Auto-refresh of folders" section). Five modes: "Default"
+  follows CudaText's own option "file_watch" ('auto'/'poll' arm
+  with the poll fallback, 'native' arms native-only - the app
+  watches its opened files the same way); "Native only" drops a
+  folder which cannot run ReadDirectoryChangesW instead of
+  degrading it (it keeps the refresh-on-interaction, every tree
+  change retries it) - and where NO folder can run the native API
+  (non-Windows, or the app's file_watch='poll') it arms NOTHING at
+  all: the engine would accept the no-fallback watches and serve
+  them by its background polling, "native or nothing" is the
+  plugin's own promise (a reconcile post-check drops such watches
+  even when the engine turns poll-only after the arming - its
+  completion port failed to create); "Native with poll fallback"
+  is the self-healing choice (a folder which cannot run native is
+  watched by CudaText's own background polling until it accepts
+  native again); "Poll only" runs the plugin's OWN repeating timer
+  (the watcher API cannot poll single folders: its fallback flag
+  only covers native failures, its poll-only state is global and
+  app-set - so no engine watch is armed and the app's watched list
+  stays empty): every interval one time-sliced re-scan round of
+  the visible unfolded folders, off while the app is inactive or
+  the panel hidden; "Disabled" watches nothing. The "Poll
+  interval" option serves BOTH poll faces (the engine's and the
+  "Poll only" timer) and the docs say what they should: a LOW
+  interval is expensive and should be avoided (every tick reads
+  every watched folder, on the UI thread in "Poll only"); a
+  HIGHER interval is safe - the refresh-on-interaction re-reads a
+  folder the moment you look at it (cheap in the background, fresh
+  on attention).
++ CHANGED: the engine's GET_LIST answers (the deactivation suspend,
+  the native-skip cache) are now matched by (path, notify filter),
+  never by path alone - the dir_watch4 engine keys its folder
+  records by (path, recursive, filter), so another watcher's
+  record of the same folder (the app's own opened-file watching
+  uses its own mask) is a different record and must not decide
+  our watch's fate.
++ CHANGED: the '.gitignore' files of the root nodes are no longer
+  re-read on every scan start (the watcher's "Poll only" mode made
+  that a re-read per tick - the 1-second cache was always expired
+  by then): each root's file is stat-checked (at most once a
+  second) and READ + parsed only when its (mtime, size) changed on
+  disk. The masks are still applied on every scan - against the
+  cached parse, pure in-memory work (they decide which rows exist;
+  a diff must use the same rules on both sides).
 + ADDED: the NATIVE SKIP of the lazy interaction triggers - a
   folder whose watch runs ReadDirectoryChangesW right now needs no
   click/key-navigation re-scan: every disk change of the level

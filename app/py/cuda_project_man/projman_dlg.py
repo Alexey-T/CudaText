@@ -698,10 +698,8 @@ def dialog_config(op):
     # The section's order (request): the watcher MODE dropdown first -
     # it owns the whole watching machinery - then the poll interval
     # (the knob of the watcher's polling faces), then the
-    # 'autorefresh' checkbox (the interaction triggers). The old
-    # 'watcher' on/off checkbox is GONE: its off state is the
-    # dropdown's 'Disabled' entry, its on state is 'Default'. Hints
-    # are SHORT SINGLE LINES: a hint label is one 16px line, a long
+    # 'autorefresh' checkbox (the interaction triggers). Hints are
+    # SHORT SINGLE LINES: a hint label is one 16px line, a long
     # sentence overflows the scrollbox and shows a horizontal
     # scrollbar - the text is wrapped by hand into several hint()
     # rows instead
@@ -722,24 +720,34 @@ def dialog_config(op):
         wmode = 'default'
     row_combo(_('Folder &watcher:'), 'watcher_mode',
               items_wmode_str, items_wmode_id.index(wmode))
-    hint(_('Default follows CudaText\'s option "file_watch" for the tree:'))
-    hint(_('the app watches its opened files the same way.'))
-    hint(_('"Native only": folders which cannot run the native API are'))
-    hint(_('not watched (they keep the refresh-on-interaction); on other'))
-    hint(_('OSes everything polls anyway.'))
-    hint(_('"Native with poll fallback": such folders degrade to the'))
-    hint(_('app\'s own background polling and heal themselves.'))
-    hint(_('"Poll only": the app\'s watcher API cannot force polling for'))
-    hint(_('single folders, this plugin runs its own timer then.'))
+    hint(_('Default: follow CudaText\'s own option "file_watch" - the'))
+    hint(_('tree is watched the way the app watches its opened files.'))
+    hint(_('"Native only": ReadDirectoryChangesW or nothing. A folder'))
+    hint(_('which cannot run it is not watched at all (it keeps the'))
+    hint(_('refresh-on-interaction); on non-Windows, and when the app\'s'))
+    hint(_('"file_watch" is "poll", NO folder can run it - so nothing'))
+    hint(_('is watched at all and the tree keeps the interactions.'))
+    hint(_('"Native with poll fallback": a folder which cannot run the'))
+    hint(_('native API (some network shares) is still watched - by'))
+    hint(_('CudaText\'s own background polling - and returns to native'))
+    hint(_('watching by itself when the folder accepts it again.'))
+    hint(_('"Poll only": the plugin\'s OWN timer re-scans the visible'))
+    hint(_('folders (nothing appears in the app\'s watched list - the'))
+    hint(_('watcher API cannot poll single folders: its fallback flag'))
+    hint(_('only covers native failures, and its poll mode is global,'))
+    hint(_('set by the app\'s own option). The tree still refreshes -'))
+    hint(_('the timer feeds the same scan pipeline as every trigger.'))
 
     row_edit(_('Poll &interval, milliseconds:'), 'watcher_interval',
              str(op.get('watcher_interval', 60000)), edit_w=90)
     hint(_('Used only where watching runs by polling: non-Windows systems,'))
     hint(_('folders which rejected the native API, and the "Poll only"'))
     hint(_('mode above. Native watching ignores the interval.'))
-    hint(_('A HIGHER interval is fine: it only makes background polling'))
-    hint(_('cheaper, and the refresh-on-interaction below re-reads a'))
-    hint(_('folder the moment you look at it.'))
+    hint(_('A LOW interval is expensive and should be avoided: every'))
+    hint(_('tick reads every watched folder (in "Poll only" every'))
+    hint(_('visible folder, on the UI thread). A HIGHER interval is'))
+    hint(_('fine - the refresh-on-interaction below re-reads a folder'))
+    hint(_('the moment you look at it.'))
     hint(_('0 = the app option "ui_notif_time" (a few seconds); values'))
     hint(_('below 50 are raised to 50. Default: 60000 (one minute).'))
 

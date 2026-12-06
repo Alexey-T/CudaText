@@ -860,29 +860,6 @@ def resolve_session_pointer(ptr):
 NONE_SESSION_FILENAME = '-.cuda-session'
 
 
-def _migrate_watcher_option(loaded, options):
-    """ONE-WAY migration of the folder watcher's option, which grew
-    from a boolean ('watcher': on/off) to a MODE ('watcher_mode':
-    default/native/native_fallback/poll/disabled - a dropdown in the
-    options dialog, see projman_dirwatch). `loaded` is the dict read
-    from the options file, `options` the live one (defaults merged
-    on top of it); a config written by an older build carries the
-    boolean: watcher=false -> 'disabled' (the user switched the
-    watcher off - it must stay off), watcher=true -> 'default'
-    (follow the app's own "file_watch" - exactly what the boolean's
-    on-state did). A config which already carries 'watcher_mode'
-    keeps it; the stale boolean is dropped either way. Returns True
-    when the options FILE should be rewritten (the boolean was
-    there - the rewrite keeps it from ever coming back)."""
-    if 'watcher' not in loaded:
-        return False
-    was_on = bool(loaded['watcher'])
-    options.pop('watcher', None)
-    if 'watcher_mode' not in loaded:
-        options['watcher_mode'] = 'default' if was_on else 'disabled'
-    return True
-
-
 def _session_restore_disabled():
     """True when CudaText's "Restore session" option (ui_reopen_session
     in user.json) is off. The app then restores NO session at start, and
@@ -1390,21 +1367,21 @@ class Command:
         # folders and the plugin refreshes the visible levels at
         # once - see projman_dirwatch. Project Manager is a builtin
         # of the same builds that carry the API, so there is no
-        # fallback and no OS gate: Windows watches natively
+        # fallback: Windows watches natively
         # (ReadDirectoryChangesW, instant), other systems - and any
-        # folder which cannot run native - are served by the engine's
-        # own background poll. While the app is inactive, the polled
-        # watches are suspended and re-armed (with the visible levels
-        # re-read) on return; native watches stay armed. The values
-        # (a dropdown in the options dialog; the old 'watcher'
-        # boolean of earlier builds migrates at load - False to
-        # 'disabled', True to 'default'):
+        # Windows folder which cannot run native - are served by the
+        # engine's own background poll. While the app is inactive,
+        # the polled watches are suspended and re-armed (with the
+        # visible levels re-read) on return; native watches stay
+        # armed. The values (a dropdown in the options dialog):
         # - 'default' - follow the app's own "file_watch" option:
         #   'auto'/'poll' arm with the poll fallback, 'native' arms
         #   native-only
         # - 'native' - native only: a folder which cannot run
         #   ReadDirectoryChangesW is not watched, it keeps the
-        #   interaction triggers
+        #   interaction triggers; and where NO folder can run it
+        #   (non-Windows, the app's file_watch='poll') nothing is
+        #   watched at all - native or nothing
         # - 'native_fallback' - native with the engine's poll as the
         #   fallback face (self-healing network shares)
         # - 'poll' - the plugin's OWN repeating poll timer (the
@@ -1538,12 +1515,15 @@ class Command:
     #: options snapshot of the running/last scan (for the lazy
     #: single-level fallback refill of folders the index does not know)
     _filter_opts = None
-    #: (key, stamp, snapshot) cache of the per-root '.gitignore' masks
-    #: of the 'gitignore' option (see _gitignore_snapshot): the key is
-    #: the roots tuple - any project change re-reads at once; the
-    #: monotonic stamp makes the open/read round of the '.gitignore'
-    #: files run at most once a second (the tree fill asks per entry)
-    _gitignore_cache = (None, 0.0, [])
+    #: (roots, stamp, snapshot, per-root) cache of the '.gitignore'
+    #: masks of the 'gitignore' option (see _gitignore_snapshot):
+    #: 'roots' is the project's root tuple - any project change
+    #: re-validates at once; the monotonic 'stamp' short-circuits the
+    #: whole validation for one second (the scans of one round ask in
+    #: a burst); 'per-root' is {root: (stat key, files masks, dirs
+    #: masks)} - a root's '.gitignore' is READ AND PARSED again only
+    #: when its (mtime, size) changed on disk, never on a timer
+    _gitignore_cache = (None, 0.0, [], {})
     #: the live set of the scan whose (finished or cancelled) result is
     #: in _filter_index: the uniform live filter of _filter_rows_for
     #: keeps needing it after the worker object is dropped
@@ -1749,13 +1729,6 @@ class Command:
                 if not isinstance(loaded, dict):
                     raise ValueError('not a json object')
                 self.options.update(loaded)
-                # the folder watcher's 'watcher' boolean grew into the
-                # 'watcher_mode' dropdown - migrate a config written by
-                # an older build once, then rewrite the file so the
-                # stale boolean never comes back (see
-                # _migrate_watcher_option)
-                if _migrate_watcher_option(loaded, self.options):
-                    self.save_options()
             except FileNotFoundError:
                 # intentional silence: no options file yet (first run)
                 pass
@@ -5273,7 +5246,10 @@ class Command:
         mid-gesture (drag, filter, apply) is not a stable state -
         the reconcile waits for the next chance. 'disabled' stops
         everything; 'poll' stops the engine watches and keeps the
-        plugin's own poll timer armed. Announces the watcher once
+        plugin's own poll timer armed; a NATIVE-ONLY mode where the
+        engine cannot run native at all (non-Windows, the app's
+        file_watch='poll' - see projman_dirwatch.native_possible)
+        arms NOTHING and says so once. Announces the watcher once
         per tree rebuild."""
         if not _dw.available(self):
             if self._dirwatch is not None or self._dirwatch_poll_on \
@@ -5295,7 +5271,31 @@ class Command:
                 if n:
                     self._dirwatch_announced = True
                     msg_status(_('Project Manager: folder watcher '
-                                 'active (%d folders, polled)') % (n,))
+                                 'active (%d folders, plugin timer)')
+                               % (n,))
+            return
+        if _dw.native_only(self) and not _dw.native_possible():
+            # a NATIVE-ONLY arming (the 'native' mode, or 'default'
+            # with the app's file_watch='native') where the engine
+            # cannot serve a native watch AT ALL: non-Windows, or the
+            # app's own file_watch='poll' (the engine's global
+            # poll-only state). The engine would ACCEPT the watches
+            # and serve them by its background polling - not what
+            # "Native only" promises - so NOTHING is armed: the tree
+            # keeps the interaction triggers, and the focus round
+            # (the watcher's healing net) stays on. Stop anything a
+            # previous mode/state left armed, drop the deferred set
+            # (its events belonged to engine watches), disarm the
+            # plugin poll timer (a previous 'poll' mode).
+            self._dirwatch_poll_disarm()
+            if self._dirwatch is not None:
+                self._dirwatch.stop_all()
+                self._dirwatch = None
+            self._dirwatch_deferred = None
+            if not self._dirwatch_announced:
+                self._dirwatch_announced = True
+                msg_status(_('Project Manager: folder watcher off '
+                             '(native watching is not available)'))
             return
         # an engine mode: the plugin's own poll timer (if a previous
         # mode ran it) is off, the engine's watches follow the tree
@@ -9379,30 +9379,61 @@ class Command:
         '<root>/.gitignore' cannot exist and the open below fails).
         The masks hide files/folders exactly like the 'no_files'/
         'no_dirs' options do (base-name fnmatch, see
-        parse_gitignore_lines). Cached by (roots, 1s): every root's
-        '.gitignore' is read once and re-read when the tree asks again
-        after a second - the fill and the scans ask per entry, so the
-        roots key stays pure string work (no stat per call)."""
+        parse_gitignore_lines).
+
+        The READ is stat-validated, not timed: a scan start needs the
+        masks (they decide which rows exist - a diff against a
+        snapshot computed with different masks would be wrong), but a
+        '.gitignore' changes ~never, so re-reading it on every scan
+        start - which the watcher's 'poll' mode does on every tick,
+        the old 1-second cache always expired by then - was pure
+        waste. Now each root's file is STAT-ed (one metadata syscall,
+        at most once a second - the burst short-circuit) and READ +
+        PARSED only when its (mtime_ns, size) changed on disk, the
+        project's roots changed, or it was never read. The APPLY
+        still runs on every scan - against the cached masks, which is
+        pure in-memory string work per entry."""
         if not self.options.get('gitignore', False):
             return []
         roots = tuple(str(n) for n in self.project.get('nodes', []) or [])
-        ckey, stamp, snapshot = self._gitignore_cache
+        ckey, stamp, snapshot, per_root = self._gitignore_cache
         now = time.monotonic()
         if ckey == roots and now - stamp < 1.0:
             return snapshot
+        if ckey != roots:
+            # a different project (or the first ask): the per-root
+            # parse cache belongs to other folders - start clean
+            per_root = {}
         snapshot = []
         for root in roots:
+            gi = os.path.join(root, '.gitignore')
             try:
-                with open(os.path.join(root, '.gitignore'),
-                          encoding='utf8', errors='replace') as fin:
-                    fm, dm = parse_gitignore_lines(fin.read())
-            # intentional silence: no '.gitignore', unreadable, or a
-            # foreign encoding - the root contributes no masks
+                st = os.stat(gi)
+                skey = (st.st_mtime_ns, st.st_size)
             except OSError:
+                # no '.gitignore' (or an unreadable path): the root
+                # contributes no masks, and a cached parse of a file
+                # which existed a moment ago must not survive
+                per_root.pop(root, None)
                 continue
+            got = per_root.get(root)
+            if got is not None and got[0] == skey:
+                fm, dm = got[1], got[2]
+            else:
+                # the file is new or changed on disk: read + parse it
+                try:
+                    with open(gi, encoding='utf8',
+                              errors='replace') as fin:
+                        fm, dm = parse_gitignore_lines(fin.read())
+                # intentional silence: unreadable, or a foreign
+                # encoding - the root contributes no masks
+                except OSError:
+                    per_root.pop(root, None)
+                    continue
+                per_root[root] = (skey, fm, dm)
             if fm or dm:
                 snapshot.append((root, fm, dm))
-        self._gitignore_cache = (roots, now, snapshot)
+        self._gitignore_cache = (roots, now, snapshot, per_root)
         return snapshot
 
     def is_filename_ignored(self, fn, is_dir):
