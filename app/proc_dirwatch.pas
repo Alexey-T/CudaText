@@ -31,6 +31,15 @@ Two kinds of watchers:
   each watch has its own params: recursive, notify-filter mask,
   poll-fallback on/off, poll interval, single-filename filter
 
+Folder records are keyed by (path, recursive, notify-filter): two watchers
+of the same folder with DIFFERENT filters create two records (on Windows
+two directory handles, elsewhere two scans per interval). This is
+deliberate: the record's detection runs with exactly the filter its
+watchers asked for, so delivery needs no per-request filter re-check.
+Merging records (key by path, AND/OR per-request filters) would save the
+rare duplicate handle but complicate delivery; not worth it for a first
+merge - revisit only if real plugins hit it.
+
 Events are ALWAYS delivered to callbacks in the main thread (Synchronize),
 never from the watcher thread itself, and never with locks held. Detection
 itself (native API wait and poll scans) always runs in the watcher thread.
@@ -202,6 +211,8 @@ const
   cCompletionTimeoutMs = 250;
   cDirBuffer = 64*1024;
   cMaxScanDepth = 32;       //recursive poll scan: max subfolder depth
+  cZombieTimeoutMs = 5000;  //safety net: free a retired folder even when
+                            //its final completion packet never came
   cAppNotifyFilter = DIRWFILTER_FILE_NAME or DIRWFILTER_LAST_WRITE or
     DIRWFILTER_SIZE or DIRWFILTER_CREATION;
 
@@ -254,6 +265,7 @@ function DirWatchGetQueuedStatus(
   dwMilliseconds: DWORD): BOOL; stdcall; external 'kernel32' name 'GetQueuedCompletionStatus';
 
 function DirWatchCancelIo(hFile: THandle): BOOL; stdcall; external 'kernel32' name 'CancelIo';
+function DirWatchCancelIoEx(hFile: THandle; lpOverlapped: POverlapped): BOOL; stdcall; external 'kernel32' name 'CancelIoEx';
 {$endif}
 
 type
@@ -306,6 +318,16 @@ type
     NotifyFilter: integer;
     Mode: TFolderWatchMode;
     Arming: boolean;       //thread-side: folder needs initial arming
+    {$ifdef windows}
+    Zombie: boolean;       //retired from GFolders but not freed yet: thread
+                           //may still get a completion packet with its
+                           //pointer; freed by the thread after that
+    RetiredTick: Int64;    //when it was moved to GZombies, for the
+                           //safety-net timeout
+    EverNative: boolean;   //was armed natively at least once: freeing must
+                           //go through the zombie list, the port may hold
+                           //a completion packet with this pointer as key
+    {$endif}
     AppFiles: TFPList;     //of TDirWatchedFileItem
     Requests: TFPList;     //of TDirWatchRequest
     Snapshot: TSnapMap;    //for poll of plugin watches
@@ -365,6 +387,12 @@ var
   GLock: syncobjs.TCriticalSection = nil;
   GFiles: TFPList = nil;    //of TDirWatchedFileItem
   GFolders: TFPList = nil;  //of TDirWatchFolder
+  {$ifdef windows}
+  //folders retired from GFolders whose last completion packet may still
+  //sit in the port; freed by the watcher thread (only it may free a folder
+  //which was ever armed natively, its pointer is the completion key)
+  GZombies: TFPList = nil;  //of TDirWatchFolder
+  {$endif}
   GNextHandle: Int64 = 1;
   GMode: string = 'auto';
   GAppPollIntervalMs: integer = 2000;
@@ -542,20 +570,60 @@ begin
   AFolder.NextPollTick:= ANow + NInterval;
 end;
 
+{$ifdef windows}
+procedure RetireFolderNative(AFolder: TDirWatchFolder); forward;
+{$endif}
+
 procedure RemoveFolderIfUnused(AFolder: TDirWatchFolder);
 begin
   if AFolder=nil then exit;
   if AFolder.AppFiles.Count>0 then exit;
   if AFolder.Requests.Count>0 then exit;
+  {$ifdef windows}
+  if AFolder.Zombie then exit; //already retired
+  if AFolder.EverNative then
+  begin
+    //folder was armed natively (even if the handle is closed by now):
+    //the port may still hold a completion packet with this pointer as
+    //key. Don't free it here (main thread!): retire it, the watcher
+    //thread frees it when the packet is consumed
+    RetireFolderNative(AFolder);
+    exit;
+  end;
+  {$endif}
   GFolders.Remove(AFolder);
   AFolder.Free;
 end;
 
 {$ifdef windows}
+procedure RetireFolderNative(AFolder: TDirWatchFolder);
+//detaches a folder from watching without freeing it: cancels the pending
+//read (CancelIoEx completes it with a fixed packet), closes the handle.
+//The object stays alive in GZombies, because the thread may still get its
+//last completion packet (the pointer is the completion key); the thread
+//frees it after consuming that packet. Caller holds GLock.
+begin
+  if AFolder.DirHandle<>INVALID_HANDLE_VALUE then
+  begin
+    DirWatchCancelIoEx(AFolder.DirHandle, nil);
+    CloseHandle(AFolder.DirHandle);
+    AFolder.DirHandle:= INVALID_HANDLE_VALUE;
+  end;
+  AFolder.Arming:= false;
+  AFolder.Zombie:= true;
+  AFolder.RetiredTick:= GetTickCount64();
+  GFolders.Remove(AFolder);
+  GZombies.Add(AFolder);
+end;
+
 procedure DegradeFolder(AFolder: TDirWatchFolder; AEvents: TFPList);
 //native API failed for the folder: either degrade it to polling (when at
 //least one watcher allows fallback) or drop all no-fallback watchers.
-//Caller holds GLock.
+//Caller holds GLock. Runs in the watcher thread (ArmFolder/HandleNativeResult)
+//or in the main thread (TryFolderNative before the folder was armed):
+//when the folder had a native handle, it must NOT be freed here directly,
+//the thread may still get its completion packet (pointer key) - the
+//object is retired to GZombies when the last watcher is gone.
 var
   i: integer;
   Request: TDirWatchRequest;
@@ -563,7 +631,7 @@ var
 begin
   if AFolder.DirHandle<>INVALID_HANDLE_VALUE then
   begin
-    DirWatchCancelIo(AFolder.DirHandle);
+    DirWatchCancelIoEx(AFolder.DirHandle, nil);
     CloseHandle(AFolder.DirHandle);
     AFolder.DirHandle:= INVALID_HANDLE_VALUE;
   end;
@@ -626,6 +694,11 @@ begin
   NotifyFilter:= DIRWFILTER_DEFAULT;
   Mode:= TFolderWatchMode.fmPoll;
   Arming:= false;
+  {$ifdef windows}
+  Zombie:= false;
+  RetiredTick:= 0;
+  EverNative:= false;
+  {$endif}
   AppFiles:= TFPList.Create;
   Requests:= TFPList.Create;
   Snapshot:= TSnapMap.Create;
@@ -643,9 +716,10 @@ begin
   {$ifdef windows}
   if DirHandle<>INVALID_HANDLE_VALUE then
   begin
-    //thread is already stopped here (or never started), so CancelIo
-    //from another thread is safe
-    DirWatchCancelIo(DirHandle);
+    //thread is already stopped here (or folder was never armed), so
+    //CancelIoEx from another thread is safe (CancelIo would not be:
+    //it only cancels I/O issued by the *calling* thread)
+    DirWatchCancelIoEx(DirHandle, nil);
     CloseHandle(DirHandle);
     DirHandle:= INVALID_HANDLE_VALUE;
   end;
@@ -958,7 +1032,14 @@ begin
           end;
         end;
 
-        //plugin watches: one call per matching request
+        //plugin watches: one call per matching request.
+        //NOTE: events are routed to requests WITHOUT re-checking
+        //Request.NotifyFilter. That is correct ONLY because the folder
+        //record key includes the notify filter (FolderKeyOf): a request
+        //can only sit on a record whose detection ran with exactly its
+        //own filter, so nothing filtered-out can arrive here. If the
+        //keying ever changes (e.g. one record per path with filters
+        //AND-ed), re-checking the filter here becomes MANDATORY
         for j:= 0 to Folder.Requests.Count-1 do
         begin
           Request:= TDirWatchRequest(Folder.Requests[j]);
@@ -1062,8 +1143,36 @@ begin
       if bOkVal then
       begin
         Folder:= TDirWatchFolder(PKey);
+        //the pointer is the completion key: it is valid, because folder
+        //objects which were watched natively are freed ONLY here (thread
+        //side), never by the main thread; a retired object sits in
+        //GZombies with Zombie=true until this loop frees it
+        if Folder.Zombie then
+        begin
+          //late completion packet for a retired folder: drop it, free
+          //the object (its watchers are gone, nobody to deliver to)
+          GZombies.Remove(Folder);
+          Folder.Free;
+        end
+        else
         if FindFolderByHandle(Folder.Handle)<>nil then
           HandleNativeResult(Folder, NBytes);
+      end;
+
+      //free retired folders whose last completion packet was consumed
+      //(or which never had one pending). CancelIoEx above already made
+      //the kernel complete any pending read with a fixed packet, so by
+      //now every retired folder has had exactly one final packet; the
+      //ones consumed above are already freed, the rest is freed here
+      for i:= GZombies.Count-1 downto 0 do
+      begin
+        Folder:= TDirWatchFolder(GZombies[i]);
+        if NTick-Folder.RetiredTick>=cZombieTimeoutMs then
+        begin
+          //safety net: packet was lost (should not happen); don't leak
+          GZombies.Delete(i);
+          Folder.Free;
+        end;
       end;
       {$endif}
 
@@ -1268,6 +1377,7 @@ begin
 
   AFolder.DirHandle:= h;
   AFolder.Mode:= TFolderWatchMode.fmNative;
+  AFolder.EverNative:= true;
   AFolder.Arming:= true; //thread arms it on next pass
 end;
 {$else}
@@ -1450,10 +1560,13 @@ begin
     if Folder=nil then exit(false);
     if Folder.Mode=TFolderWatchMode.fmDead then exit(false);
     if Folder.Requests.Count>=cMaxRequests then exit(false);
-    if (not AFallbackPoll) and (Folder.Mode=TFolderWatchMode.fmPoll) then
+    if (not AFallbackPoll) and DirWatchActiveForApp and
+       (Folder.Mode=TFolderWatchMode.fmPoll) then
     begin
       //folder is already degraded (native API rejected it): a no-fallback
-      //watch cannot run here, reject it instead of polling silently
+      //watch cannot run here, reject it instead of polling silently.
+      //On non-Windows / 'poll' mode (DirWatchActiveForApp=false) all
+      //folders legitimately run by polling, don't reject there
       exit(false);
     end;
 
@@ -1509,6 +1622,28 @@ begin
   if GStopEvent<>nil then
     GStopEvent.SetEvent;
 
+  {$ifdef windows}
+  //cancel all pending reads first, so the thread's final GetQueuedStatus
+  //passes drain the completion packets (they carry folder pointers as
+  //keys; freeing a folder with an unconsumed packet would let the kernel
+  //write into freed memory)
+  if GPort<>0 then
+  begin
+    GLock.Enter;
+    try
+      for i:= 0 to GFolders.Count-1 do
+        if TDirWatchFolder(GFolders[i]).DirHandle<>INVALID_HANDLE_VALUE then
+        begin
+          DirWatchCancelIoEx(TDirWatchFolder(GFolders[i]).DirHandle, nil);
+          CloseHandle(TDirWatchFolder(GFolders[i]).DirHandle);
+          TDirWatchFolder(GFolders[i]).DirHandle:= INVALID_HANDLE_VALUE;
+        end;
+    finally
+      GLock.Leave;
+    end;
+  end;
+  {$endif}
+
   if GThread<>nil then
   begin
     GThread.Terminate;
@@ -1524,6 +1659,11 @@ begin
         for i:= 0 to GFolders.Count-1 do
           TObject(GFolders[i]).Free;
         GFolders.Clear;
+        {$ifdef windows}
+        for i:= 0 to GZombies.Count-1 do
+          TObject(GZombies[i]).Free;
+        GZombies.Clear;
+        {$endif}
       finally
         GLock.Leave;
       end;
@@ -1544,6 +1684,9 @@ initialization
   GLock:= syncobjs.TCriticalSection.Create;
   GFiles:= TFPList.Create;
   GFolders:= TFPList.Create;
+  {$ifdef windows}
+  GZombies:= TFPList.Create;
+  {$endif}
   GStopEvent:= TEvent.Create(nil, true, false, '');
   GThreadDone:= TEvent.Create(nil, true, false, '');
   {$ifndef windows}
@@ -1559,6 +1702,9 @@ finalization
   FreeAndNil(GThreadDone);
   FreeAndNil(GFiles);
   FreeAndNil(GFolders);
+  {$ifdef windows}
+  FreeAndNil(GZombies);
+  {$endif}
   FreeAndNil(GLock);
 
 end.

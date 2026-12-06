@@ -1557,6 +1557,9 @@ def dirwatch_proc(id, callback, path='', tag='', recursive=False,
         dropped and the callback gets a single DIRWEVENT_ERROR event.
         Default on. On non-Windows everything is polling, this param only
         controls the ERROR behavior there.
+    (STOP returns False both when not watching and when the engine already
+    dropped the watch itself; treat False as "nothing to stop", not an
+    error.)
     interval: for START, poll interval in msec for the poll fallback;
         0 = use app interval (option "ui_notif_time"). Values below 50 are
         raised to 50. Default 0.
