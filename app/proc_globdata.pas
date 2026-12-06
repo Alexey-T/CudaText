@@ -505,6 +505,12 @@ type
     NotificationPanelHeight: integer;
     NotificationButtonHeight: integer;
     NotificationButtonsDistance: integer;
+    FileWatch: string;
+      //mode of file watching, issue #6328:
+      //'auto' (default): ReadDirectoryChangesW on Windows, folders which
+      //  reject it (e.g. some network shares) fall back to time-stamp polling
+      //'native': only ReadDirectoryChangesW, no fallback
+      //'poll': only time-stamp polling, like before issue #6328
 
     NonTextFiles: integer; //0: prompt, 1: open, 2: don't open
     NonTextFilesBufferKb: integer;
@@ -2410,6 +2416,7 @@ begin
     NotificationPanelHeight:= 31;
     NotificationButtonHeight:= 25;
     NotificationButtonsDistance:= 4;
+    FileWatch:= 'auto';
 
     NonTextFiles:= 0;
     NonTextFilesBufferKb:= 64;
