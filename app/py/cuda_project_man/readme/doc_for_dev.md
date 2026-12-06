@@ -1348,16 +1348,18 @@ folder path; the queue (`_autorefresh_queue`) applies the valves
 the TTL, `fresh=True` user actions bypass both), the `FolderScanner`
 (projman_autorefresh.py) scans it in main-thread time slices, and
 `_autorefresh_apply` diffs the rows in place under TREE_LOCK. There
-is NO plugin-owned poll anymore: Project Manager is a builtin of the
-same builds that carry the dirwatch API, and the engine's own
-background poll IS the poll wherever a native watch cannot run.
+is NO plugin-owned poll in the default configuration: Project Manager
+is a builtin of the same builds that carry the dirwatch API, and the
+engine's own background poll IS the poll wherever a native watch
+cannot run (the one exception is the 'poll' watcher mode below,
+which runs the plugin's own timer by necessity).
 
 - Interaction triggers (click / resting key selection / expand /
   app-activate / panel re-show), the 'autorefresh' option:
   `projman_autorefresh.py` holds the helpers; the state lives on
   the Command (`_ar_*` class attrs, so a pickled command from an
   old session keeps working).
-- Engine watcher (`projman_dirwatch.py`, the 'watcher' option,
+- Engine watcher (`projman_dirwatch.py`, the 'watcher_mode' option,
   INDEPENDENT of 'autorefresh'): CudaText's `dirwatch_proc` -
   native ReadDirectoryChangesW on Windows, the engine's own
   background poll on the other OSes and on the folders which reject
@@ -1369,25 +1371,24 @@ background poll IS the poll wherever a native watch cannot run.
   watch (the engine keys a watch by callback string, the
   cudatext.py wrapper keys that by `str(callable)` - a fresh
   closure for the same folder would LEAK the old watch, never
-  rebuild closures for live watches). START carries `fallback=True`
-  (a folder which cannot run native - some network shares, a
-  dropped share, a notify-buffer overflow - silently degrades to
-  the engine's poll and heals back by itself), the
+  rebuild closures for live watches). START carries the MODE's
+  `fallback` flag (`watch_fallback()`; see below), the
   `poll_interval()` ms (the 'watcher_interval' option, default
   60000; 0 = the app's ui_notif_time; only the poll face uses it)
   and the `notify_filter()` mask (name bits, plus LAST_WRITE under
-  `_dw.MOD_SORTS`) - a filter or interval change re-STARTs the SAME
-  closure, the API moves an already-watching callback to the new
-  params. `DIRWEVENT_ERROR` cannot arrive for a fallback=True watch
-  (the engine sends it only when it drops a no-fallback watcher);
-  the handler keeps a defensive `FolderWatcher.forget()` branch
-  anyway - bookkeeping drop + STOP (the STOP is what releases the
-  wrapper's callback pin) - and the next reconcile retries the
-  folder. The engine state is probed (GET_STATE, with a
-  NON-callable callback - the wrapper pins callables at START and
-  would corrupt its pin set on a falsy GET_STATE answer) for the
-  one-time status announcement suffix (`mode_suffix()`: ',
-  native' / ', polled') and by the deactivation suspend; the
+  `_dw.MOD_SORTS`) - a filter, interval or fallback change
+  re-STARTs the SAME closure, the API moves an already-watching
+  callback to the new params. `DIRWEVENT_ERROR` is the engine
+  dropping a no-fallback watcher - impossible for the fallback
+  modes, the 'native' mode's NORMAL path for a degraded folder;
+  the handler's `FolderWatcher.forget()` does the bookkeeping drop
+  + STOP (the STOP is what releases the wrapper's callback pin),
+  and the next reconcile retries the folder. The engine state is
+  probed (GET_STATE, with a NON-callable callback - the wrapper
+  pins callables at START and would corrupt its pin set on a
+  falsy GET_STATE answer) for the one-time status announcement
+  suffix (`mode_suffix()`: ', native' / ', polled'), by the
+  deactivation suspend, and by the native-skip cache below; the
   watches are armed whatever the state reports, POLL_ONLY is the
   normal condition on non-Windows, not a reason to disarm.
   Reconcile hooks: `action_refresh` (full rebuild, immediate),
@@ -1398,15 +1399,86 @@ background poll IS the poll wherever a native watch cannot run.
   round. Events land in `Command._dirwatch_event` in the MAIN
   thread (signature: tag, path, filename, action, native, is_dir -
   the last two not forwarded: every kept event just means 'rescan
-  the level'); ERROR runs first (bookkeeping), a drag/filter and
-  the inactive app drop the rest, a MODIFIED under a non-MOD sort
-  is dropped; a hidden PANEL does NOT drop events - the engine
-  already did the disk read, and applying to the hidden tree is
-  cheaper than healing it on the panel's next show.
+  the level'); ERROR runs first (bookkeeping), a drag/filter/apply
+  DEFERS the event instead of dropping it (below), the inactive
+  app drops the rest, a MODIFIED under a non-MOD sort is dropped;
+  a hidden PANEL does NOT drop events - the engine already did
+  the disk read, and applying to the hidden tree is cheaper than
+  healing it on the panel's next show.
+
+THE 'watcher_mode' OPTION (the options-dialog dropdown; the old
+'watcher' boolean migrates at load in `Command.__init__` - False to
+'disabled', True to 'default'; the file is rewritten once):
+
+- 'default' - follow the app's own "file_watch" option
+  (`_dw.app_file_watch()`, read via cudax_lib.get_opt):
+  'auto'/'poll' arm with fallback=True, 'native' arms fallback=False.
+- 'native' - fallback=False: the engine rejects a no-fallback START
+  on an already-polling record and sends DIRWEVENT_ERROR on a later
+  degrade, so a folder which cannot run ReadDirectoryChangesW is
+  NOT watched - it keeps the interaction triggers and every
+  reconcile retries it (the share may come back). NOTE this relies
+  on the final dir_watch4 engine (DegradeFolder at first arm +
+  the AddFolder degraded-record check); on the earlier engine
+  iteration such a folder would be polled silently - harmless, the
+  tree stays fresh.
+- 'native_fallback' - fallback=True (the self-healing choice).
+- 'poll' - NO engine watches (the API's poll-only flag is GLOBAL
+  and app-set from "file_watch"; a plugin cannot force polling per
+  folder). `_dirwatch_reconcile` routes to the plugin's own
+  repeating timer (`_dirwatch_poll_tick`, interval
+  `_dw.plugin_poll_interval()` - the 'watcher_interval' option, 0 =
+  ui_notif_time, min 50): every tick queues the visible unfolded
+  folders through the shared pipeline. Its audience rules are
+  stricter than the engine events' (the app must be active AND the
+  panel visible - the poll is ABOUT to spend UI-thread reads, the
+  engine's sunk-cost logic does not apply). Deactivation stops the
+  timer (`_dirwatch_suspend_poll`), the focus round's head
+  reconcile re-arms it. An unchanged interval never restarts the
+  timer (`_dirwatch_poll_ms` guard - the reconcile runs often
+  enough that a restart-per-reconcile would starve a long
+  interval). This is the one mode where 'watcher_interval' is a
+  real UI-thread cost knob - a high value is the sane choice, the
+  'autorefresh' triggers cover the attention between ticks.
+- 'disabled' - `_dw.available()` is False, `_dirwatch_stop_all`
+  tears everything down.
+
+THE NATIVE SKIP of the interaction triggers
+(`_autorefresh_native_covered`): a folder whose watch runs
+ReadDirectoryChangesW RIGHT NOW (the reconcile's cache,
+`FolderWatcher._native_keys` / `is_native()`: GET_STATE NATIVE =
+all keys, NATIVE_FALLBACK = the GET_LIST 'native' records, else
+none) needs no lazy click/key-nav re-scans - every change of the
+level already arrived as an instant event. Two-sided by design: a
+folder whose watch is missing, poll-faced or breaker-locked KEEPS
+its triggers (poll is slow by design - the interval may be raised
+BECAUSE the triggers cover the attention; the click is the escape
+hatch which bypasses a breaker window), and the focus round is
+NEVER skipped - it is the healing net. The cache can go stale when
+a folder degrades between reconciles: the next reconcile refreshes
+it, the poll face still delivers events, the focus round still
+re-reads - the worst case is one skipped click.
+
+DEFERRED EVENTS (`_dirwatch_deferred` / `_dirwatch_pump_deferred`):
+an event which arrives while a drag, a filter session or the
+applier's own refill owns the tree is DEFERRED, not dropped - rows
+must not move under a gesture, but the change is real, and a plain
+drop could rely only on the interaction triggers healing it, which
+the native skip took away for natively watched folders. The set is
+pumped (queued with watcher=True - TTL bypassed, breaker kept) at
+the three points where the tree becomes stable again: the head of
+every stable reconcile, the end of a drag (`tree_mouse_up`), and
+the end of every applied scan (`_autorefresh_pump` - which guards
+against the pump having started the next scan already).
+`_autorefresh_reset` drops the set (a full refresh re-reads every
+visible level, the deferred events' result is produced directly),
+and the 'poll'/'disabled' modes clear it in their reconcile
+branch.
 
 SUSPEND / RESUME around the app's deactivation
 (`_dirwatch_suspend_poll` on on_app_deactivate): the watches served
-by POLLING are stopped - a poll is a cost which runs whether or not
+by POLLING are stopped - and so is the 'poll' mode's own timer (the
+same cost shape) - because a poll is a cost which runs whether or not
 anything changed, and a backgrounded app has nobody looking at the
 tree. Which watches poll is the engine's answer: GET_STATE
 POLL_ONLY stops them all; NATIVE_FALLBACK asks DIRWATCH_GET_LIST
@@ -1422,14 +1494,16 @@ silent snapshot (a stopped watch is simply absent from the
 FolderWatcher bookkeeping, the reconcile diff STARTs it again).
 
 The option gates: `_autorefresh_blocked(watcher)` routes the
-'watcher' option to the watcher's paths (reconcile, events) and the
-'autorefresh' option to the interaction triggers; the shared
-mid-gesture guards (drag, filter, rows being applied) live in
+'watcher_mode' option (anything but 'disabled' - `_dw.available()`)
+to the watcher's paths (reconcile, events) and the 'autorefresh'
+option to the interaction triggers; the shared mid-gesture guards
+(drag, filter, rows being applied) live in
 `_autorefresh_state_blocked()` and block every trigger. The
 app-focus round (`_autorefresh_on_focus`) runs whenever EITHER
 option is on - it is the watcher's healing net - skips its scan
 halves for a hidden panel (the watcher's events still refresh the
-hidden tree), and is throttled to one round per
+hidden tree; in the 'poll' mode the TIMER keeps running but its
+ticks skip a hidden panel too), and is throttled to one round per
 AUTOREFRESH_FOCUS_MIN_SEC.
 
 - `on_exit` and every tree-clearing flow end in `action_refresh`,

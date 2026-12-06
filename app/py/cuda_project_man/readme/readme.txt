@@ -489,9 +489,9 @@ changed, stacked so that each one covers the gaps of the other:
 1. The LAZY triggers (below): a folder is re-read at the moments
    you interact with the tree. "Auto-refresh while the tree is
    used", zero cost while the tree is untouched.
-2. The FOLDER WATCHER ("Folder watcher", on by default): CudaText's
-   dirwatch API reports real disk changes of the tree's OPEN folders
-   the moment they happen - natively on Windows
+2. The FOLDER WATCHER ("Folder watcher", the "Default" mode is
+   on): CudaText's dirwatch API reports real disk changes of the
+   tree's OPEN folders the moment they happen - natively on Windows
    (ReadDirectoryChangesW), by the app's own background poll on
    Linux/macOS and on Windows folders which reject the native API.
    Project Manager is a builtin of the same builds that carry the
@@ -524,39 +524,63 @@ tree re-reads a folder from disk:
   keyboard navigation, app focus. One quick scandir per action;
   costs nothing while the tree is untouched.
 
-  "Folder watcher (event-driven)" - the event-driven half, ON by
-  default: CudaText's dirwatch API watches the tree's OPEN folders
-  - natively on Windows (ReadDirectoryChangesW), by the engine's
-  own background poll on other systems - and the plugin refreshes
-  the visible levels the moment the disk changes - see "FOLDER
-  WATCHER" below.
+  "Folder watcher" - the event-driven half, a DROPDOWN with five
+  modes (the old on/off checkbox grew up: its off state is
+  "Disabled", its on state is "Default"):
+  * "Default (CudaText \"file_watch\")" - follow the app's own
+    option "file_watch": 'auto' (the app's default) and 'poll' arm
+    the watches with the poll fallback, 'native' arms them
+    native-only. The app watches its opened files the same way.
+  * "Native only" - ReadDirectoryChangesW and nothing else: a
+    folder which cannot run the native API (some network shares)
+    is not watched at all - it keeps the refresh-on-interaction
+    and is retried by every tree change (the share may come
+    back). On Linux/macOS everything polls in the engine anyway,
+    whatever this says.
+  * "Native with poll fallback" - the self-healing choice: a
+    folder which cannot run native degrades to the engine's own
+    background poll and heals itself when the share returns.
+  * "Poll only (plugin timer)" - polling only. The app's watcher
+    API cannot force polling for single folders (its poll-only
+    flag is global, set by the app's own "file_watch" option),
+    so this mode arms NO engine watches: the plugin runs its own
+    repeating timer which re-scans the visible unfolded folders
+    through the same time-sliced pipeline.
+  * "Disabled" - no watcher at all.
 
   "Poll interval, milliseconds" - the interval of the watcher's
-  POLL face (default 60000): used only where watching runs by
-  polling - non-Windows systems, and Windows folders which rejected
-  the native API; native watches ignore it. Every interval costs
-  ONE background folder listing per watched folder, which is why
-  small values are EXPENSIVE on non-Windows systems - a few
-  watched folders are fine, hundreds are not. 0 is special: it
-  means "the app's ui_notif_time option" - the same knob which
-  governs how fast CudaText notices external changes of opened
-  tabs (a few seconds) - convenient for small trees, costly for
-  big ones. Values below 50 are raised to 50 by the engine.
+  POLL faces (default 60000): used only where watching runs by
+  polling - non-Windows systems, Windows folders which rejected
+  the native API, and the "Poll only" mode above; native watches
+  ignore it. Every interval costs ONE background folder listing
+  per watched folder (in the "Poll only" mode: one time-sliced
+  re-scan round on the UI timer). A HIGHER interval is fine -
+  it only makes the background polling cheaper, and the
+  "Auto-refresh while the tree is used" option re-reads a folder
+  the moment you interact with the tree: cheap in the background,
+  fresh on attention. 0 is special: it means "the app's
+  ui_notif_time option" - the same knob which governs how fast
+  CudaText notices external changes of opened tabs (a few
+  seconds) - convenient for small trees, costly for big ones.
+  Values below 50 are raised to 50.
 
-The two options are INDEPENDENT: with both disabled nothing ever
-refreshes on its own; with only the lazy half you get the full
-interaction-driven model; with only the watcher you still get the
-app-focus round - it is the watcher's healing net (below), and it
-needs no lazy triggers to run. The watcher's own events are applied
-even while the Project panel is hidden (the engine already did the
-disk read - a hidden tree might as well take the result), and the
-panel's next show re-syncs everything anyway.
+The two options are INDEPENDENT: with the watcher "Disabled" and
+the lazy half off nothing ever refreshes on its own; with only the
+lazy half you get the full interaction-driven model; with only the
+watcher you still get the app-focus round - it is the watcher's
+healing net (below), and it needs no lazy triggers to run. The
+watcher's own events are applied even while the Project panel is
+hidden (the engine already did the disk read - a hidden tree might
+as well take the result), and the panel's next show re-syncs
+everything anyway.
 
 FOLDER WATCHER - the event-driven trigger
 CudaText's dirwatch API (issue #6328) watches the folders whose rows
 are ON SCREEN: every UNFOLDED folder node (the whole ancestor chain
-unfolded), deduplicated by path - a Favorites copy of a node does not
-spend a second watch. Whenever the disk under a watched folder
+unfolded), deduplicated by path - the same folder tracked twice (as a
+root and nested inside another) does not spend a second watch. The
+Favorites section is never watched (its rows are refreshed by their
+own unfolds). Whenever the disk under a watched folder
 changes - a file or subfolder added, removed, renamed, a save - the
 engine notifies the plugin (in the main thread), and the folder is
 queued through the same pipeline every other trigger uses. The tree
@@ -598,6 +622,12 @@ Details worth knowing:
   the engine already did the disk read, and applying the change
   to the hidden tree is cheaper than healing a stale one when the
   panel is shown again (the show runs the very same focus round).
+- Events which arrive while a DRAG, a tree FILTER session or the
+  applier's own refill owns the tree are DEFERRED, not dropped:
+  rows must not move under a gesture, but the change is real - the
+  folder is queued the moment the tree is stable again (at the end
+  of the drag, at the end of every applied scan, and at the head
+  of every tree-shape reconcile).
 - MODIFIED events (content saves) are ignored unless the tree is
   sorted by modification time or size - the only sorts a pure
   content save can move a row under (the watches are armed with a
@@ -605,15 +635,29 @@ Details worth knowing:
   the others). Added/removed/renamed is what moves rows, and that
   is what is answered.
 - Network folders which reject ReadDirectoryChangesW (SMB1
-  servers, some NAS, a share which drops offline) do NOT lose
-  their watcher: the plugin arms every watch with fallback=True,
-  so the engine silently degrades that one folder to its own
-  background poll - the tree keeps following the disk, and when
-  the share comes back the events heal (a reconnect's files
-  arrive as one added-burst).
-- If the app option file_watch is set to "poll", the watcher
-  still runs: every watch is then served by the engine's own
+  servers, some NAS, a share which drops offline) are handled per
+  the watcher MODE: "Native with poll fallback" (and "Default"
+  with the app's file_watch='auto') lets the engine silently
+  degrade that one folder to its own background poll - the tree
+  keeps following the disk, and when the share comes back the
+  events heal (a reconnect's files arrive as one added-burst);
+  "Native only" drops such a watch instead - the folder keeps
+  the interaction triggers and is retried by every tree change.
+- The watcher MODES map onto the engine's own knobs: "Default"
+  follows the app option "file_watch" ('auto'/'native'/'poll'),
+  and "Poll only" bypasses the engine entirely (the API's
+  poll-only flag is global - a plugin cannot force polling for
+  single folders) with the plugin's own timer. If file_watch is
+  "poll", every engine watch is served by the engine's own
   background poll (the same face Linux/macOS always use).
+- A NATIVELY WATCHED folder needs no lazy re-scans: every change
+  of the level already arrived as an instant event, so the click
+  and keyboard-navigation triggers skip it ("the native skip").
+  The skip is per folder and careful: a folder whose watch is
+  missing, poll-faced, or breaker-locked KEEPS its triggers - and
+  the app-focus round never skips anything, it is the healing net
+  of the events dropped while the app was inactive or a gesture
+  owned the tree.
 - A folder whose scans keep failing or crawling keeps its circuit
   breaker backoff: watcher events do not bypass it (only an
   explicit click or F5 does) - a sick network share must not turn
@@ -628,13 +672,16 @@ WHEN a refresh happens - the interaction triggers:
 1. CLICK on a folder node (or on a file): the clicked folder itself
    is re-scanned fresh (the TTL cache below is ignored - you pointed
    AT it). For a clicked FILE, the PARENT folder is re-scanned, its
-   row lives in the parent's level.
+   row lives in the parent's level. A folder whose watch runs
+   ReadDirectoryChangesW right now is skipped - its events already
+   keep the level correct (the native skip) - unless its circuit
+   breaker is open (the click is then the escape hatch).
 
 2. KEYBOARD NAVIGATION: arrowing through the tree does not scan per
    key; a one-shot ~0.35 s debounce timer restarts on every Up/Down/
    Home/End/PgUp/PgDn, and the folder under the selection is scanned
    once it RESTS there (the file's parent folder for a resting file
-   selection).
+   selection). The native skip applies here too.
 
 3. EXPAND of a node: the level refill already reads the folder from
    disk - nothing extra runs, but the scan cache is stamped so a
@@ -890,43 +937,54 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                         on keyboard navigation, on app focus. One
                         quick scan per action, no cost while the tree
                         is untouched. Independent of the folder
-                        watcher below. See "How the folder
-                        auto-refresh works" above. Default: on.
+                        watcher below; skipped for a folder whose
+                        native watch already reports every change
+                        instantly. See "How the folder auto-refresh
+                        works" above. Default: on.
 
 
-  Folder watcher
-  (event-driven):       ON by default. CudaText's dirwatch API
-                        watches the tree's open (unfolded) folders -
-                        natively on Windows (ReadDirectoryChangesW,
-                        instant), by the engine's own background
-                        poll on other systems - and the plugin
-                        refreshes the visible levels the moment the
-                        disk changes. Independent of the option
-                        above: either one alone refreshes the tree,
-                        and the app-focus round (the watcher's
-                        healing net) runs whenever either is on.
-                        While CudaText sits in the background, the
-                        polled watches are stopped and re-armed
-                        (with the visible levels re-read) on your
-                        return. At most 512 folders are watched,
-                        the shallowest first; a network folder whose
-                        native watch cannot run silently degrades to
-                        the engine's poll (nothing is lost).
-                        See "How the folder auto-refresh works"
-                        above. Default: on.
+  Folder watcher:       A dropdown with five modes (the old on/off
+                        checkbox grew up: its off state is
+                        "Disabled", its on state is "Default").
+                        CudaText's dirwatch API watches the tree's
+                        open (unfolded) folders - natively on Windows
+                        (ReadDirectoryChangesW, instant), by the
+                        engine's own background poll on other systems
+                        - and the plugin refreshes the visible levels
+                        the moment the disk changes. "Default" follows
+                        the app option "file_watch"; "Native only"
+                        does not watch folders which reject the
+                        native API; "Native with poll fallback" lets
+                        such folders degrade to the engine's poll;
+                        "Poll only" runs the plugin's own timer (the
+                        app's watcher API cannot force polling for
+                        single folders); "Disabled" watches nothing.
+                        Independent of the option above: either one
+                        alone refreshes the tree, and the app-focus
+                        round (the watcher's healing net) runs
+                        whenever either is on. While CudaText sits in
+                        the background, the polled watches are
+                        stopped and re-armed (with the visible levels
+                        re-read) on your return. At most 512 folders
+                        are watched, the shallowest first. See "How
+                        the folder auto-refresh works" above.
+                        Default: "Default (CudaText "file_watch")".
 
   Poll interval,
-  milliseconds:         The interval of the watcher's POLL face:
+  milliseconds:         The interval of the watcher's POLL faces:
                         used only where watching runs by polling
-                        (non-Windows systems, and Windows folders
-                        which rejected the native API) - every
-                        interval, one background folder listing per
-                        watched folder, so small values are
-                        expensive on non-Windows systems. Native
-                        watching ignores the interval. 0 = the app
-                        option "ui_notif_time" (a few seconds);
-                        values below 50 are raised to 50.
-                        Default: 60000 (one minute).
+                        (non-Windows systems, Windows folders which
+                        rejected the native API, and the "Poll only"
+                        watcher mode) - every interval, one background
+                        folder listing per watched folder, so small
+                        values are expensive there. A higher interval
+                        is fine: the "Auto-refresh while the tree is
+                        used" option re-reads a folder the moment you
+                        look at it - cheap in the background, fresh
+                        on attention. Native watching ignores the
+                        interval. 0 = the app option "ui_notif_time"
+                        (a few seconds); values below 50 are raised
+                        to 50. Default: 60000 (one minute).
 
 
   Read '.gitignore' of

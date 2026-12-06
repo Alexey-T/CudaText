@@ -1,4 +1,47 @@
 2026.12.07 (@badrelmers)
++ ADDED: the folder watcher's MODE dropdown ("Folder watcher", in
+  the "Auto-refresh of folders" section) - the old on/off checkbox
+  grew up (its off state is "Disabled", its on state is "Default";
+  an old config migrates at load). Five modes: "Default" follows
+  CudaText's own option "file_watch" ('auto'/'poll' arm with the
+  poll fallback, 'native' arms native-only - the app watches its
+  opened files the same way); "Native only" drops a folder which
+  cannot run ReadDirectoryChangesW instead of degrading it (it
+  keeps the refresh-on-interaction, every tree change retries it);
+  "Native with poll fallback" is the old fixed behavior (a sick
+  network share degrades to the engine's own poll and heals);
+  "Poll only" runs the plugin's OWN repeating timer (the app's
+  watcher API cannot force polling for single folders - its
+  poll-only flag is global and app-set): every interval one
+  time-sliced re-scan round of the visible unfolded folders, off
+  while the app is inactive or the panel hidden; "Disabled" watches
+  nothing. The "Poll interval" option now serves BOTH poll faces
+  (the engine's and the "Poll only" timer) and the doc says what
+  it should: a HIGHER interval is fine - it only makes background
+  polling cheaper, the refresh-on-interaction re-reads a folder
+  the moment you look at it (cheap in the background, fresh on
+  attention).
++ ADDED: the NATIVE SKIP of the lazy interaction triggers - a
+  folder whose watch runs ReadDirectoryChangesW right now needs no
+  click/key-navigation re-scan: every disk change of the level
+  already arrived as an instant event, the re-scan would read a
+  folder the events keep correct. The skip is per folder and
+  two-sided: a folder whose watch is missing, poll-faced or
+  breaker-locked KEEPS its triggers (the poll interval may be
+  raised BECAUSE the triggers cover the attention; a click is the
+  escape hatch which bypasses a sick folder's breaker), and the
+  app-focus round is never skipped - it is the healing net.
++ CHANGED: watcher events which arrive while a drag, a tree filter
+  session or the applier's own refill owns the tree are now
+  DEFERRED instead of dropped (rows must not move under a gesture,
+  but the change is real): the folder is queued the moment the
+  tree is stable again - at the end of the drag, at the end of
+  every applied scan, and at the head of every tree-shape
+  reconcile.
++ FIXED: the expand trigger's cache hygiene now runs whatever the
+  refresh options are - with "Auto-refresh" off and the watcher
+  on, a stale row snapshot after an expand refill could make the
+  next watcher diff re-insert rows the refill had already placed.
 + ADDED: the FOLDER WATCHER (issue #6328) - the event-driven
   auto-refresh trigger, INDEPENDENT of the lazy interaction
   triggers. CudaText's dirwatch API (a builtin, like Project
@@ -18,36 +61,36 @@
   completion port - instant), the engine's own background poll
   on Linux/macOS and on folders which reject the native API
   (there is no OS gate in the plugin, the poll face IS the
-  watcher there). Watches are armed with fallback=True (a network
-  folder which rejects the native API - SMB1 servers, some NAS, a
-  share which drops offline - silently degrades to the engine's
-  poll and heals back by itself). Expanded-but-EMPTY folders are
-  watched too - the first file landing in an empty folder is
-  exactly the change a tree wants to catch. MODIFIED events
-  (pure content saves) are dropped unless the tree is sorted by
-  mtime or size - a save cannot move a name/extension-sorted row.
-  The watch set is reconciled at every tree shape change (full
-  refresh, fold/unfold debounced into one reconcile - a new
-  on_fold handler exists now, the engine always had the event,
-  options apply) and at the head of every app-focus round; a
-  folded folder stops being watched (its expand re-reads the
-  level). The OS notify filter is narrowed to name changes, plus
-  the last-write bit under the mtime/size sorts (a sort-mode
-  change re-arms the affected watches with the same cached
-  closures). The events are dropped while a drag/filter owns the
-  tree or the app is inactive (the app-activate round re-reads
-  the visible levels from disk - the tree needs to be CORRECT,
-  not to have seen every event), but APPLIED to a hidden panel
-  (the engine already did the disk read, a hidden tree might as
-  well take the result); the breaker is respected (a sick
-  folder's backoff is not bypassed - only the TTL is: a real
-  disk change after a scan must not be swallowed by the 2 s
-  window). New "Folder watcher (event-driven)" option (on by
-  default) and a new "Poll interval, milliseconds" option
-  (default 60000; 0 = the app's "ui_notif_time"; used only by
-  the poll face - small values are expensive on non-Windows:
-  every interval, one background folder listing per watched
-  folder).
+  watcher there). Watches are armed with the poll fallback (a
+  network folder which rejects the native API - SMB1 servers,
+  some NAS, a share which drops offline - silently degrades to
+  the engine's poll and heals back by itself). Expanded-but-EMPTY
+  folders are watched too - the first file landing in an empty
+  folder is exactly the change a tree wants to catch. MODIFIED
+  events (pure content saves) are dropped unless the tree is
+  sorted by mtime or size - a save cannot move a
+  name/extension-sorted row. The watch set is reconciled at every
+  tree shape change (full refresh, fold/unfold debounced into one
+  reconcile - a new on_fold handler exists now, the engine always
+  had the event, options apply) and at the head of every
+  app-focus round; a folded folder stops being watched (its
+  expand re-reads the level). The OS notify filter is narrowed to
+  name changes, plus the last-write bit under the mtime/size
+  sorts (a sort-mode change re-arms the affected watches with the
+  same cached closures). The events are deferred while a
+  drag/filter owns the tree, and dropped while the app is
+  inactive (the app-activate round re-reads the visible levels
+  from disk - the tree needs to be CORRECT, not to have seen
+  every event), but APPLIED to a hidden panel (the engine
+  already did the disk read, a hidden tree might as well take
+  the result); the breaker is respected (a sick folder's backoff
+  is not bypassed - only the TTL is: a real disk change after a
+  scan must not be swallowed by the 2 s window). New "Folder
+  watcher" option (see the MODE dropdown above) and a new "Poll
+  interval, milliseconds" option (default 60000; 0 = the app's
+  "ui_notif_time"; used only by the poll faces - small values
+  are expensive where polling is the only face: every interval,
+  one background folder listing per watched folder).
 + ADDED: SUSPEND/RESUME around the app's deactivation: the
   watches served by POLLING are stopped when CudaText goes to the
   background (a poll is a cost which runs whether or not anything
