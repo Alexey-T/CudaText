@@ -1808,11 +1808,11 @@ begin
   UiOps.NotificationTimeSeconds:= Max(1, cfg.GetValue('ui_notif_time', UiOps.NotificationTimeSeconds)); //don't allow 0
   UiOps.NotificationConfirmReload:= cfg.GetValue('ui_notif_confirm', UiOps.NotificationConfirmReload);
 
-  UiOps.FileWatch:= LowerCase(cfg.GetValue('file_watch', UiOps.FileWatch));
-  if (UiOps.FileWatch<>'auto') and (UiOps.FileWatch<>'native') and (UiOps.FileWatch<>'poll') then
+  UiOps.NotificationMode:= LowerCase(cfg.GetValue('ui_notif_mode', UiOps.NotificationMode));
+  if (UiOps.NotificationMode<>'auto') and (UiOps.NotificationMode<>'native') and (UiOps.NotificationMode<>'poll') then
   begin
-    MsgLogConsole('ERROR: wrong value of option "file_watch": '+UiOps.FileWatch);
-    UiOps.FileWatch:= 'auto';
+    MsgLogConsole('ERROR: wrong value of option "ui_notif_mode": '+UiOps.NotificationMode);
+    UiOps.NotificationMode:= 'auto';
   end;
 
   UiOps.ConfirmLinksClicks:= cfg.GetValue('ui_links_confirm', UiOps.ConfirmLinksClicks);

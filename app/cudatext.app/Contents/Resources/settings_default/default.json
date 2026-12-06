@@ -208,8 +208,9 @@
   //  4: show modal prompt, if editor is modified
   "ui_notif_confirm": 0,
 
-  //[File/Detection]
   //How to detect changes of opened files and watched folders, on Windows.
+  //App default for plugins which call dirwatch_proc() with
+  //mode=DIRWMODE_DEFAULT; plugins can choose their own mode per watch.
   //  "auto": use Windows API ReadDirectoryChangesW; folders which reject it
   //          (e.g. some network shares/NAS) automatically fall back to
   //          time-stamp polling (recommended)
@@ -218,7 +219,8 @@
   //          most compatible)
   //Other OSes always use polling. Changing requires app restart.
   //Polling fallback interval is taken from option "ui_notif_time".
-  "file_watch": "auto",
+  "ui_notif_mode": "auto",
+
 
   //[File/Detection]
   //Non-text files: behaviour on opening such files.

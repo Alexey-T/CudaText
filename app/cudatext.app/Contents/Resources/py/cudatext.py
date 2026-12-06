@@ -147,6 +147,12 @@ DIRWATCH_STOP      = 1
 DIRWATCH_GET_STATE = 2
 DIRWATCH_GET_LIST  = 3
 
+#dirwatch_proc(): watch modes (param "mode" of DIRWATCH_START)
+DIRWMODE_DEFAULT         = 0
+DIRWMODE_NATIVE_FALLBACK = 1
+DIRWMODE_NATIVE          = 2
+DIRWMODE_POLL            = 3
+
 DIRWSTATE_OFF           = 0
 DIRWSTATE_POLL_ONLY     = 1
 DIRWSTATE_NATIVE        = 2
@@ -1533,7 +1539,7 @@ def _dirwatch_callback_proxy(info='', tag='', path='', filename='', action=-1, n
     return cb(tag, path, filename, action, native, is_dir)
 
 def dirwatch_proc(id, callback, path='', tag='', recursive=False,
-                  fallback=True, interval=0, filter=0):
+                  mode=DIRWMODE_DEFAULT, interval=0, filter=0):
     """Watch folder (or a single file) for changes, issue #6328.
     Windows: ReadDirectoryChangesW API; other OSes: time-stamp polling.
 
@@ -1552,20 +1558,26 @@ def dirwatch_proc(id, callback, path='', tag='', recursive=False,
     recursive: for START, watch subfolders too; "filename" of events then
         carries the relative subpath. Default off. One native handle watches
         the whole subtree; polling scans the tree.
-    fallback: for START, when native API fails for the folder (e.g. some
-        network shares), keep watching by polling. If False, the watch is
-        dropped and the callback gets a single DIRWEVENT_ERROR event.
-        Default on. On non-Windows everything is polling, this param only
-        controls the ERROR behavior there.
+    mode: for START, how to detect changes, one of DIRWMODE_*:
+        DIRWMODE_DEFAULT (default): use what the app option "ui_notif_mode"
+            configures ('auto' = native with poll fallback);
+        DIRWMODE_NATIVE_FALLBACK: ReadDirectoryChangesW, degrade to
+            time-stamp polling when the folder rejects it (network shares);
+        DIRWMODE_NATIVE: ReadDirectoryChangesW only; when the folder
+            rejects it, the watch is dropped and the callback gets a single
+            DIRWEVENT_ERROR event. On non-Windows START itself returns
+            False (no native API there);
+        DIRWMODE_POLL: time-stamp polling only, native API never tried.
+        The mode works per watch, independently of the app option.
     (STOP returns False both when not watching and when the engine already
     dropped the watch itself; treat False as "nothing to stop", not an
     error.)
-    interval: for START, poll interval in msec for the poll fallback;
-        0 = use app interval (option "ui_notif_time"). Values below 50 are
-        raised to 50. Default 0.
+    interval: for START, poll interval in msec for the poll fallback
+        (and for DIRWMODE_POLL); 0 = use app interval (option
+        "ui_notif_time"). Values below 50 are raised to 50. Default 0.
     filter: for START, OR-ed DIRWFILTER_* mask of changes to report;
-        0 = default mask. Polling fallback can only detect: FILE_NAME,
-        DIR_NAME, SIZE, LAST_WRITE; other bits need the native API.
+        0 = default mask. Polling can only detect: FILE_NAME, DIR_NAME,
+        SIZE, LAST_WRITE; other bits need the native API.
 
     One callback watches one folder; calling START again with the same
     callback moves it to the new params.
@@ -1573,6 +1585,7 @@ def dirwatch_proc(id, callback, path='', tag='', recursive=False,
     id=DIRWATCH_GET_LIST returns a list of dicts (snapshot, for
     troubleshooting): one per watched folder object
     {'kind': 'folder', 'path': ..., 'mode': 'native'|'poll'|'dead',
+    'watches': modes of plugin watches, e.g. 'native+fallback,poll',
     'n': plugin-watch count, 'appfiles': app-watched file count,
     'rec': 0/1, 'filter': mask} and one per app-watched file (opened tabs)
     {'kind': 'file', 'path': ..., 'watched': 0/1}. The 'callback' param is
@@ -1590,7 +1603,7 @@ def dirwatch_proc(id, callback, path='', tag='', recursive=False,
             started = True
         callback = 'module={};func=_dirwatch_callback_proxy;info="{}";'.format(__name__, sid_callback)
     res = ct.dirwatch_proc(id, callback, path, tag,
-                           recursive, fallback, interval, filter)
+                           recursive, mode, interval, filter)
     if started and not res:
         #engine did not register the watch (bad path, app terminating):
         #don't keep the callback pinned

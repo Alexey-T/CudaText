@@ -17,27 +17,29 @@ disconnected, notify buffer overflowed), watchers with poll fallback
 continue by time-stamp polling; watchers without it are dropped (they get
 a single DIRWEVENT_ERROR event). Other OSes: polling only.
 
-Option "file_watch" (user.json):
-  'auto'   - native API + poll fallback for app-watched files (default)
-  'native' - native API only; folders which reject it are not watched here,
-             app's TAppNotifThread polls them as before
-  'poll'   - no native API at all, old TAppNotifThread loop polls everything
+Option "ui_notif_mode" (user.json) gives the DEFAULT watch mode for
+plugins which don't choose one in dirwatch_proc():
+  'auto'   - native API + poll fallback (default)
+  'native' - native API only, no poll fallback
+  'poll'   - no native API at all, time-stamp polling only
 
 Two kinds of watchers:
 - app itself (editor frames): registers filenames via DirWatchSyncAppFiles();
   poll interval for them is DirWatchSetPollInterval(), the app passes
   ui_notif_time*1000 there (live, so option change applies without restart)
 - Python plugins: dirwatch_proc() API -> DirWatchAddFolder/DirWatchRemoveByTag;
-  each watch has its own params: recursive, notify-filter mask,
-  poll-fallback on/off, poll interval, single-filename filter
+  each watch has its own params: recursive, notify-filter mask, watch mode
+  (DIRWMODE_*), poll interval, single-filename filter
 
-Folder records are keyed by (path, recursive, notify-filter): two watchers
-of the same folder with DIFFERENT filters create two records (on Windows
-two directory handles, elsewhere two scans per interval). This is
-deliberate: the record's detection runs with exactly the filter its
-watchers asked for, so delivery needs no per-request filter re-check.
-Merging records (key by path, AND/OR per-request filters) would save the
-rare duplicate handle but complicate delivery; not worth it for a first
+Folder records are keyed by (path, recursive, notify-filter, watch kind):
+two watchers of the same folder with different filters, or with different
+modes (poll vs native), create two records (on Windows two directory
+handles, elsewhere two scans per interval). This is deliberate: the
+record's detection runs with exactly the filter and kind its watchers
+asked for, so delivery needs no per-request re-check and a degraded
+record never serves native-only watchers. Merging records (key by path,
+AND/OR per-request filters, per-request kinds) would save the rare
+duplicate handle but complicate delivery; not worth it for a first
 merge - revisit only if real plugins hit it.
 
 Events are ALWAYS delivered to callbacks in the main thread (Synchronize),
@@ -131,9 +133,12 @@ function DirWatchIsFileWatched(const AFileName: string): boolean;
   like timer_proc uses; AUserTag is passed back to the callback.
     ARecursive: watch subfolders too (native API: watch subtree; polling:
     scan recursively). Events then carry relative subpaths in Filename.
-    AFallbackPoll: when native API fails for this folder, keep watching by
-    polling; if false, the watch is dropped and the callback gets one
-    DIRWEVENT_ERROR event.
+    AWatchMode: one of DIRWMODE_DEFAULT / DIRWMODE_NATIVE_FALLBACK /
+    DIRWMODE_NATIVE / DIRWMODE_POLL. DEFAULT resolves to the app option
+    ui_notif_mode. NATIVE_FALLBACK: native API, degrade to polling when the
+    folder rejects it. NATIVE: native only, the watch is dropped (callback
+    gets one DIRWEVENT_ERROR event) when the folder rejects it; on
+    non-Windows OSes DIRWATCH_START itself returns False. POLL: polling only.
     AIntervalMs: poll interval for the poll fallback, in msec; 0 means
     "use the app interval" (ui_notif_time). Only values>=50 are used.
     ANotifyFilter: DIRWFILTER_* mask; values<=0 mean DEFAULT mask.
@@ -141,7 +146,7 @@ function DirWatchIsFileWatched(const AFileName: string): boolean;
   Returns True on success (path exists, limits not hit). }
 function DirWatchAddFolder(const APath, ACallback, AUserTag: string;
   ARecursive: boolean;
-  AFallbackPoll: boolean;
+  AWatchMode: integer;
   AIntervalMs: integer;
   ANotifyFilter: integer): boolean;
 
@@ -165,10 +170,19 @@ const
   //values must match Python constants DIRWATCH_* in cudatext.py;
   //DIRWATCH_START/STOP/GET_STATE live in proc_py_const.pas (used by
   //formmain_py_api.inc); the rest is private to this unit
+  DIRWMODE_DEFAULT         = 0;
+    //watch kind is taken from the app option ui_notif_mode
+  DIRWMODE_NATIVE_FALLBACK = 1;
+    //ReadDirectoryChangesW; degrade to polling when the folder rejects it
+  DIRWMODE_NATIVE          = 2;
+    //ReadDirectoryChangesW only; error out when the folder rejects it
+  DIRWMODE_POLL            = 3;
+    //time-stamp polling only
+
   DIRWSTATE_OFF           = 0;
     //watcher thread not created
   DIRWSTATE_POLL_ONLY     = 1;
-    //watching by polling only (non-Windows, or option "file_watch"="poll")
+    //watching by polling only (non-Windows, or option "ui_notif_mode"="poll")
   DIRWSTATE_NATIVE        = 2;
     //native API handles all currently watched folders
   DIRWSTATE_NATIVE_FALLBACK = 3;
@@ -269,10 +283,20 @@ function DirWatchCancelIoEx(hFile: THandle; lpOverlapped: POverlapped): BOOL; st
 {$endif}
 
 type
+  //how a folder OBJECT detects changes (several watches can share it);
+  //per-watch wishes are TDirWatchRequest.WatchKind
   TFolderWatchMode = (
     fmNative, //ReadDirectoryChangesW is active
-    fmPoll,   //polling fallback
-    fmDead    //native failed and fallback is not allowed: not watched here
+    fmPoll,   //time-stamp polling
+    fmDead    //native failed and no watcher wants (native-)fallback: dropped
+    );
+
+  //per-watch mode, resolved (wkDefault is never stored, it is resolved
+  //to one of the other three when the watch is added)
+  TDirWatchKind = (
+    wkNativeFallback, //native API, degrade to polling when it fails
+    wkNative,         //native API only, ERROR event when it fails
+    wkPoll            //polling only, native API never tried
     );
 
   { TDirWatchedFileItem: one app-watched file (editor frames) }
@@ -303,7 +327,7 @@ type
     FilenameFilter: string; //'' = all files
     Recursive: boolean;
     NotifyFilter: integer;  //DIRWFILTER_* mask
-    FallbackPoll: boolean;
+    WatchKind: TDirWatchKind; //how this watch wants to detect changes
     IntervalMs: integer;    //0 = use GAppPollIntervalMs
   end;
 
@@ -316,6 +340,7 @@ type
     Path: string;          //folder path with trailing path delimiter
     Recursive: boolean;
     NotifyFilter: integer;
+    Kind: TDirWatchKind;   //all watches on this folder object have this kind
     Mode: TFolderWatchMode;
     Arming: boolean;       //thread-side: folder needs initial arming
     {$ifdef windows}
@@ -402,10 +427,12 @@ var
   GStopEvent: TEvent = nil;
   GThreadDone: TEvent = nil;
   GPollOnly: boolean = false;
+  GDefaultKind: TDirWatchKind = wkNativeFallback; //resolved ui_notif_mode
 
 {$ifdef windows}
 var
   GPort: THandle = 0;
+  GPortOk: boolean = false;
 {$endif}
 
 { Helpers }
@@ -451,9 +478,14 @@ begin
   Result:= ExtractFileName(RemoveStreamSuffix(AFullFileName));
 end;
 
-function FolderKeyOf(const APath: string; ARecursive: boolean; AFilter: integer): string;
+function FolderKeyOf(const APath: string; ARecursive: boolean;
+  AFilter: integer; AKind: TDirWatchKind): string;
 begin
-  Result:= APath + #1 + IntToStr(Ord(ARecursive)) + #1 + IntToStr(AFilter);
+  //kind is part of the key: watches with different kinds don't share the
+  //folder object (a poll watcher must not receive native events and vice
+  //versa; separate poll folders poll separately)
+  Result:= APath + #1 + IntToStr(Ord(ARecursive)) + #1 +
+    IntToStr(AFilter) + #1 + IntToStr(Ord(AKind));
 end;
 
 function FindFolderByKey(const AKey: string): TDirWatchFolder;
@@ -616,18 +648,9 @@ begin
   GZombies.Add(AFolder);
 end;
 
-procedure DegradeFolder(AFolder: TDirWatchFolder; AEvents: TFPList);
-//native API failed for the folder: either degrade it to polling (when at
-//least one watcher allows fallback) or drop all no-fallback watchers.
-//Caller holds GLock. Runs in the watcher thread (ArmFolder/HandleNativeResult)
-//or in the main thread (TryFolderNative before the folder was armed):
-//when the folder had a native handle, it must NOT be freed here directly,
-//the thread may still get its completion packet (pointer key) - the
-//object is retired to GZombies when the last watcher is gone.
-var
-  i: integer;
-  Request: TDirWatchRequest;
-  bAnyFallback: boolean;
+procedure DetachFolderNative(AFolder: TDirWatchFolder);
+//closes the native handle of the folder (if any), stops arming.
+//Caller holds GLock.
 begin
   if AFolder.DirHandle<>INVALID_HANDLE_VALUE then
   begin
@@ -636,47 +659,60 @@ begin
     AFolder.DirHandle:= INVALID_HANDLE_VALUE;
   end;
   AFolder.Arming:= false;
+end;
 
-  //app files always use poll fallback here: global mode 'native' is
-  //handled by TAppNotifThread (it polls files not covered by this unit)
-  bAnyFallback:= AFolder.AppFiles.Count>0;
-  for i:= 0 to AFolder.Requests.Count-1 do
-    if TDirWatchRequest(AFolder.Requests[i]).FallbackPoll then
-    begin
-      bAnyFallback:= true;
-      Break;
-    end;
-
-  if bAnyFallback then
+procedure DropWatchers(AFolder: TDirWatchFolder; AEvents: TFPList;
+  AOnlyKind: TDirWatchKind);
+//drops plugin watchers (all of them, or only those of AOnlyKind) with a
+//DIRWEVENT_ERROR event per watcher. Caller holds GLock.
+var
+  i: integer;
+  Request: TDirWatchRequest;
+begin
+  for i:= AFolder.Requests.Count-1 downto 0 do
   begin
-    //drop no-fallback watchers with ERROR event, keep the rest
-    for i:= AFolder.Requests.Count-1 downto 0 do
+    Request:= TDirWatchRequest(AFolder.Requests[i]);
+    if (AOnlyKind<>wkNative) or (Request.WatchKind=wkNative) then
     begin
-      Request:= TDirWatchRequest(AFolder.Requests[i]);
-      if not Request.FallbackPoll then
-      begin
-        if AEvents<>nil then
-          AddDirectEventLocked(AEvents, Request.Callback, Request.UserTag,
-            AFolder.Path, DIRWEVENT_ERROR);
-        AFolder.Requests.Delete(i);
-        Request.Free;
-      end;
-    end;
-    AFolder.Mode:= TFolderWatchMode.fmPoll;
-    AFolder.SnapshotInited:= false; //first poll pass captures silently
-  end
-  else
-  begin
-    //drop all watchers with ERROR events
-    for i:= AFolder.Requests.Count-1 downto 0 do
-    begin
-      Request:= TDirWatchRequest(AFolder.Requests[i]);
       if AEvents<>nil then
         AddDirectEventLocked(AEvents, Request.Callback, Request.UserTag,
           AFolder.Path, DIRWEVENT_ERROR);
       AFolder.Requests.Delete(i);
       Request.Free;
     end;
+  end;
+end;
+
+procedure DegradeFolder(AFolder: TDirWatchFolder; AEvents: TFPList);
+//native API failed for the folder: degrade it to polling when at least
+//one watcher (or an app file) allows the fallback, else drop it.
+//Caller holds GLock. Runs in the watcher thread (ArmFolder/HandleNativeResult)
+//or in the main thread (TryFolderNative before the folder was armed):
+//when the folder had a native handle, it must NOT be freed here directly,
+//the thread may still get its completion packet (pointer key) - the
+//object is retired to GZombies when the last watcher is gone.
+var
+  bAnyFallback: boolean;
+begin
+  DetachFolderNative(AFolder);
+
+  //app files always use poll fallback here: global mode 'native' is
+  //handled by TAppNotifThread (it polls files not covered by this unit).
+  //By the folder keying, all plugin watches on this object share its Kind:
+  //wkNativeFallback folders (and app-file folders, which are
+  //wkNativeFallback-keyed) degrade to polling, wkNative folders are dead.
+  bAnyFallback:= (AFolder.Kind=wkNativeFallback);
+
+  if bAnyFallback then
+  begin
+    //no wkNative watchers can be here: nothing to drop, keep polling
+    AFolder.Mode:= TFolderWatchMode.fmPoll;
+    AFolder.SnapshotInited:= false; //first poll pass captures silently
+  end
+  else
+  begin
+    //no watcher allows the fallback: drop all with ERROR events
+    DropWatchers(AFolder, AEvents, wkNative); //drops all: none is wkNative
     AFolder.Mode:= TFolderWatchMode.fmDead;
   end;
 end;
@@ -1193,12 +1229,22 @@ end;
 { Public API }
 
 procedure DirWatchSetMode(const AValue: string);
+//AValue is the app option ui_notif_mode: 'auto'/'native'/'poll'.
+//It is only the DEFAULT for watches which pass DIRWMODE_DEFAULT; a
+//plugin can always override it per watch, whatever the option says.
 begin
   GMode:= AValue;
   {$ifdef windows}
   GPollOnly:= (GMode='poll');
+  if GMode='native' then
+    GDefaultKind:= wkNative
+  else if GMode='poll' then
+    GDefaultKind:= wkPoll
+  else
+    GDefaultKind:= wkNativeFallback; //'auto' and wrong values
   {$else}
   GPollOnly:= true;
+  GDefaultKind:= wkPoll; //no native API on this OS
   {$endif}
 end;
 
@@ -1277,6 +1323,37 @@ var
     end;
   end;
 
+  function KindToStr(K: TDirWatchKind): string;
+  begin
+    case K of
+      wkNativeFallback: Result:= 'native+fallback';
+      wkNative: Result:= 'native';
+      else Result:= 'poll';
+    end;
+  end;
+
+  function FolderKindsToStr(AFolder: TDirWatchFolder): string;
+  //modes of the plugin watches on this folder object, comma-sep, deduped;
+  //app files always run native with poll fallback
+  var
+    j: integer;
+    S: string;
+  begin
+    Result:= '';
+    for j:= 0 to AFolder.Requests.Count-1 do
+    begin
+      S:= KindToStr(TDirWatchRequest(AFolder.Requests[j]).WatchKind);
+      if Pos(S, Result)=0 then
+      begin
+        if Result<>'' then
+          Result:= Result+',';
+        Result:= Result+S;
+      end;
+    end;
+    if (Result='') and (AFolder.AppFiles.Count>0) then
+      Result:= 'native+fallback';
+  end;
+
 begin
   if AList=nil then exit;
   AList.Clear;
@@ -1289,6 +1366,7 @@ begin
       AList.Add(
         'kind=folder'+
         ';mode='+ModeToStr(Folder.Mode)+
+        ';watches='+FolderKindsToStr(Folder)+
         ';n='+IntToStr(Folder.Requests.Count)+
         ';appfiles='+IntToStr(Folder.AppFiles.Count)+
         ';rec='+IntToStr(Ord(Folder.Recursive))+
@@ -1326,15 +1404,13 @@ begin
   if GStopping then exit;
   if GThread<>nil then exit;
   {$ifdef windows}
-  if not GPollOnly then
-  begin
+  //port is always created: a plugin watch with DIRWMODE_NATIVE /
+  //DIRWMODE_NATIVE_FALLBACK must be able to use the native API even when
+  //the app option ui_notif_mode is 'poll' (the option only gives the
+  //default for DIRWMODE_DEFAULT watches)
+  if GPort=0 then
     GPort:= DirWatchCreateIoPort(INVALID_HANDLE_VALUE, 0, 0, 1);
-    if GPort=0 then
-    begin
-      //cannot create port: all folders will poll
-      GPollOnly:= true;
-    end;
-  end;
+  GPortOk:= (GPort<>0);
   {$endif}
   GThread:= TDirWatchThread.Create;
 end;
@@ -1344,9 +1420,12 @@ procedure TryFolderNative(AFolder: TDirWatchFolder);
 var
   h: THandle;
 begin
-  if GPollOnly then
+  if not GPortOk then
   begin
-    AFolder.Mode:= TFolderWatchMode.fmPoll;
+    //no completion port (creation failed): native API cannot be used.
+    //Per-kind handling: wkNative folders die (their watchers, if any
+    //yet, get ERROR), wkNativeFallback folders poll
+    DegradeFolder(AFolder, nil);
     exit;
   end;
 
@@ -1362,8 +1441,8 @@ begin
   begin
     //some network shares (SMB1 servers, some NAS) reject the notify API;
     //disconnected network drives also fail here.
-    //Same handling as a native failure later: watchers with fallback=False
-    //get the ERROR event and are dropped, others degrade to polling
+    //Same handling as a native failure later: native-only watches
+    //get the ERROR event and are dropped, fallback watches degrade to polling
     DegradeFolder(AFolder, nil);
     exit;
   end;
@@ -1389,11 +1468,11 @@ end;
 {$endif}
 
 function EnsureFolder(const APath: string; ARecursive: boolean;
-  AFilter: integer): TDirWatchFolder;
+  AFilter: integer; AKind: TDirWatchKind): TDirWatchFolder;
 var
   SKey: string;
 begin
-  SKey:= FolderKeyOf(APath, ARecursive, AFilter);
+  SKey:= FolderKeyOf(APath, ARecursive, AFilter, AKind);
   Result:= FindFolderByKey(SKey);
   if Result<>nil then exit;
   if GFolders.Count>=cMaxFolders then exit(nil);
@@ -1405,12 +1484,18 @@ begin
   Result.Path:= APath;
   Result.Recursive:= ARecursive;
   Result.NotifyFilter:= AFilter;
-  Result.NextPollTick:= 0;
+  Result.Kind:= AKind;
+  Result.NextPollTick:= 0; //poll now (snapshot capture), then by interval
   GFolders.Add(Result);
 
   StartThreadIfNeeded;
-  if GThread<>nil then
+  {$ifdef windows}
+  if AKind<>wkPoll then
     TryFolderNative(Result);
+  {$else}
+  //non-Windows: never native; caller already rejected non-poll kinds
+  Result.Mode:= TFolderWatchMode.fmPoll;
+  {$endif}
 end;
 
 procedure DirWatchSyncAppFiles(AFiles: TStrings);
@@ -1440,7 +1525,7 @@ begin
         begin
           if GFiles.Count>=cMaxAppFiles then Continue;
           SFolder:= NormalizeFolderPath(ExtractFilePath(RemoveStreamSuffix(SFileName)));
-          Folder:= EnsureFolder(SFolder, false, cAppNotifyFilter);
+          Folder:= EnsureFolder(SFolder, false, cAppNotifyFilter, wkNativeFallback);
           if Folder=nil then Continue;
           if Folder.Mode=TFolderWatchMode.fmDead then Continue;
 
@@ -1500,9 +1585,25 @@ begin
   end;
 end;
 
+function KindFromMode(AMode: integer): TDirWatchKind;
+//resolves the DIRWMODE_* param to a watch kind; DIRWMODE_DEFAULT uses
+//the app option ui_notif_mode (GDefaultKind)
+begin
+  case AMode of
+    DIRWMODE_NATIVE_FALLBACK:
+      Result:= wkNativeFallback;
+    DIRWMODE_NATIVE:
+      Result:= wkNative;
+    DIRWMODE_POLL:
+      Result:= wkPoll;
+    else
+      Result:= GDefaultKind;
+  end;
+end;
+
 function DirWatchAddFolder(const APath, ACallback, AUserTag: string;
   ARecursive: boolean;
-  AFallbackPoll: boolean;
+  AWatchMode: integer;
   AIntervalMs: integer;
   ANotifyFilter: integer): boolean;
 var
@@ -1510,12 +1611,23 @@ var
   SPath, SCallback, SFileFilter: string;
   i, N: integer;
   Request: TDirWatchRequest;
+  Kind: TDirWatchKind;
   bOk: boolean;
 begin
   bOk:= false;
   SCallback:= ACallback;
   if SCallback='' then exit(false);
   if APath='' then exit(false);
+
+  Kind:= KindFromMode(AWatchMode);
+  {$ifndef windows}
+  //native API does not exist on this OS: NATIVE / NATIVE_FALLBACK
+  //cannot be honored. DEFAULT falls back to poll here (GDefaultKind is
+  //wkPoll on non-Windows). NATIVE is a hard error (the caller asked for
+  //something impossible); NATIVE_FALLBACK degrades to poll.
+  if Kind=wkNative then exit(false);
+  if Kind=wkNativeFallback then Kind:= wkPoll;
+  {$endif}
 
   GLock.Enter;
   try
@@ -1556,19 +1668,10 @@ begin
     if Length(SFileFilter)>cMaxFilterLength then
       exit(false);
 
-    Folder:= EnsureFolder(SPath, ARecursive, ANotifyFilter);
+    Folder:= EnsureFolder(SPath, ARecursive, ANotifyFilter, Kind);
     if Folder=nil then exit(false);
     if Folder.Mode=TFolderWatchMode.fmDead then exit(false);
     if Folder.Requests.Count>=cMaxRequests then exit(false);
-    if (not AFallbackPoll) and DirWatchActiveForApp and
-       (Folder.Mode=TFolderWatchMode.fmPoll) then
-    begin
-      //folder is already degraded (native API rejected it): a no-fallback
-      //watch cannot run here, reject it instead of polling silently.
-      //On non-Windows / 'poll' mode (DirWatchActiveForApp=false) all
-      //folders legitimately run by polling, don't reject there
-      exit(false);
-    end;
 
     Request:= TDirWatchRequest.Create;
     Request.Callback:= SCallback;
@@ -1576,7 +1679,7 @@ begin
     Request.FilenameFilter:= SFileFilter;
     Request.Recursive:= ARecursive;
     Request.NotifyFilter:= ANotifyFilter;
-    Request.FallbackPoll:= AFallbackPoll;
+    Request.WatchKind:= Kind;
     Request.IntervalMs:= AIntervalMs;
     Folder.Requests.Add(Request);
     Folder.NextPollTick:= 0; //poll now (snapshot capture), then by interval

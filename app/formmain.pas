@@ -4686,7 +4686,7 @@ begin
       //file watcher (issue #6328): ReadDirectoryChangesW on Windows,
       //with automatic poll fallback; callbacks are set first, thread
       //starts lazily when the first folder is registered
-      DirWatchSetMode(UiOps.FileWatch);
+      DirWatchSetMode(UiOps.NotificationMode);
       DirWatchSetAppCallback(@DirWatchAppEventCallback);
       DirWatchSetPluginCallback(@DirWatchPluginEventCallback);
 

@@ -9960,7 +9960,7 @@ end;
 
 
 //dirwatch_proc(id, callback, path='', tag='', recursive=False,
-//              fallback=True, interval=0, filter=0)
+//              mode=DIRWMODE_DEFAULT, interval=0, filter=0)
 //  id: DIRWATCH_START/STOP/GET_STATE/GET_LIST
 //  callback: for START, 'module=X;func=Y' or callable; ignored otherwise.
 //    callback is called as callback(tag, path, filename, action, native, is_dir)
@@ -9972,15 +9972,22 @@ end;
 //  recursive: for START, watch subfolders too; events then carry relative
 //    subpaths in "filename" (Windows native API watches the whole subtree
 //    with a single handle; polling scans the tree recursively)
-//  fallback: for START, when native API fails for the folder (e.g. some
-//    network shares), keep watching by polling; if False, the watch is
-//    dropped and the callback gets a single DIRWEVENT_ERROR event
-//  interval: for START, poll interval in msec, used by the poll fallback
-//    (and always on non-Windows); 0 means "use app interval" (option
-//    ui_notif_time); values below 50 are raised to 50
+//  mode: for START, how to detect changes, one of DIRWMODE_*:
+//    DIRWMODE_DEFAULT: use the app option "ui_notif_mode";
+//    DIRWMODE_NATIVE_FALLBACK: native API, degrade to time-stamp polling
+//      when the folder rejects it (e.g. some network shares);
+//    DIRWMODE_NATIVE: native API only; when the folder rejects it, the
+//      watch is dropped and the callback gets a single DIRWEVENT_ERROR
+//      event (on non-Windows OSes START itself returns False);
+//    DIRWMODE_POLL: time-stamp polling only, native API never tried.
+//    The mode works per watch, independently of the app option.
+//  interval: for START, poll interval in msec, used when watching runs by
+//    polling (DIRWMODE_POLL, or the poll fallback of other modes);
+//    0 means "use app interval" (option ui_notif_time); values below 50
+//    are raised to 50
 //  filter: for START, OR-ed DIRWFILTER_* mask of changes to report;
-//    0 means the default mask. Polling fallback can only detect:
-//    FILE_NAME, DIR_NAME, SIZE, LAST_WRITE; other bits need native API
+//    0 means the default mask. Polling can only detect: FILE_NAME,
+//    DIR_NAME, SIZE, LAST_WRITE; other bits need native API
 //returns: START: bool (True=watching started);
 //  STOP: bool (True=callback was found and removed);
 //  GET_STATE: int DIRWSTATE_*;
@@ -9995,10 +10002,11 @@ function PyHelper_DirWatchGetList: PPyObject;
     {'kind': 'file', 'path': 'c:\dir\f.txt', 'watched': 1},
     ...
   ]
-  'mode': how the folder is watched: 'native' (ReadDirectoryChangesW),
-  'poll' (polling: non-Windows, option "file_watch"="poll", or native API
-  rejected the folder and watchers allow fallback), 'dead' (native API
-  rejected it and no watcher allows fallback).
+  'mode': how the folder object detects changes now: 'native'
+  (ReadDirectoryChangesW), 'poll' (time-stamp polling), 'dead' (native API
+  rejected it, no watcher allows fallback, object is unused).
+  'watches': modes of the plugin watches on the folder, comma-separated:
+  'native', 'native+fallback', 'poll'.
   'n': number of plugin watches on the folder.
   'appfiles': number of app-watched files (opened tabs) in the folder.
   'kind'='file' lines: app-watched filenames, 'watched' is 1 when the
@@ -10008,8 +10016,9 @@ function PyHelper_DirWatchGetList: PPyObject;
 var
   List: TStringList;
   ObjItem: PPyObject;
-  SLine, SKey, SValue: string;
-  i, NPos: integer;
+  SLine, SItem, SKey, SValue, STail: string;
+  i: integer;
+  SepLine: TATStringSeparator;
 begin
   List:= TStringList.Create;
   try
@@ -10026,32 +10035,26 @@ begin
         ObjItem:= PyDict_New();
         if not Assigned(ObjItem) then
           raise EPythonError.Create(msgPythonListError);
-        while SLine<>'' do
+        SepLine.Init(SLine, ';');
+        while SepLine.GetItemStr(SItem) do
         begin
-          NPos:= Pos(';', SLine);
-          if NPos=0 then NPos:= Length(SLine)+1;
-          SValue:= Copy(SLine, 1, NPos-1);
-          Delete(SLine, 1, NPos);
-          NPos:= Pos('=', SValue);
-          if NPos>0 then
+          if Pos('=', SItem)=0 then Continue; //not a key=value pair
+          SSplitByChar(SItem, '=', SKey, SValue);
+          if SKey='path' then
           begin
-            SKey:= Copy(SValue, 1, NPos-1);
-            Delete(SValue, 1, NPos);
-            if SKey='path' then
-            begin
-              //'path' is the last field: its value may be cut at the first
-              //';' of the path, rejoin it with the rest of the line
-              if SLine<>'' then
-                SValue:= SValue+';'+SLine;
-              PyDict_SetItemString(ObjItem, PChar(SKey), PyUnicodeFromString(SValue));
-              Break;
-            end;
-            if (SKey='n') or (SKey='appfiles') or (SKey='rec') or
-               (SKey='filter') or (SKey='watched') then
-              PyDict_SetItemString(ObjItem, PChar(SKey), PyLong_FromLong(StrToInt64Def(SValue, 0)))
-            else
-              PyDict_SetItemString(ObjItem, PChar(SKey), PyUnicodeFromString(SValue));
+            //'path' is the last field: its value may be cut at the first
+            //';' of the path, rejoin it with the untouched rest of the line
+            SepLine.GetRest(STail);
+            if STail<>'' then
+              SValue:= SValue+';'+STail;
+            PyDict_SetItemString(ObjItem, PChar(SKey), PyUnicodeFromString(SValue));
+            Break;
           end;
+          if (SKey='n') or (SKey='appfiles') or (SKey='rec') or
+             (SKey='filter') or (SKey='watched') then
+            PyDict_SetItemString(ObjItem, PChar(SKey), PyLong_FromLong(StrToInt64Def(SValue, 0)))
+          else
+            PyDict_SetItemString(ObjItem, PChar(SKey), PyUnicodeFromString(SValue));
         end;
         PyList_Append(Result, ObjItem);
       end;
@@ -10067,15 +10070,15 @@ var
   NIdAction: integer;
   PtrCallback, PtrFolder, PtrTag: PChar;
   StrCallback, StrFolder, StrTag: string;
-  NInterval, NFilter: integer;
-  bRecursive, bFallback: integer;
+  NInterval, NFilter, NMode: integer;
+  bRecursive: integer;
   bOk: boolean;
 begin
   with AppPython.Engine do
   begin
     if Bool(PyArg_ParseTuple(Args, 'isssiiii:dirwatch_proc',
             @NIdAction, @PtrCallback, @PtrFolder, @PtrTag,
-            @bRecursive, @bFallback, @NInterval, @NFilter)) then
+            @bRecursive, @NMode, @NInterval, @NFilter)) then
     begin
       StrCallback:= string(PtrCallback);
       StrFolder:= string(PtrFolder);
@@ -10086,10 +10089,12 @@ begin
           begin
             if StrCallback='' then
               exit(PyBool_FromLong(0));
+            if (NMode<DIRWMODE_DEFAULT) or (NMode>DIRWMODE_POLL) then
+              NMode:= DIRWMODE_DEFAULT;
             bOk:= DirWatchAddFolder(
               StrFolder, StrCallback, StrTag,
               bRecursive<>0,
-              bFallback<>0,
+              NMode,
               NInterval,
               NFilter);
             exit(PyBool_FromLong(Ord(bOk)));

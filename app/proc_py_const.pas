@@ -670,6 +670,12 @@ const
   DIRWATCH_GET_STATE = 2;
   DIRWATCH_GET_LIST  = 3;
 
+  //dirwatch_proc(): watch modes (param "mode" of DIRWATCH_START)
+  DIRWMODE_DEFAULT         = 0;
+  DIRWMODE_NATIVE_FALLBACK = 1;
+  DIRWMODE_NATIVE          = 2;
+  DIRWMODE_POLL            = 3;
+
   //dirwatch_proc(): event kinds
   DIRWEVENT_ADDED    = 0;
   DIRWEVENT_REMOVED  = 1;

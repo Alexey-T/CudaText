@@ -2,17 +2,23 @@
 
 Commands in this module:
   - "dirwatch demo: watch folder"   asks for a folder, starts watching it
+                                     (default mode: what option "ui_notif_mode"
+                                     configures)
   - "dirwatch demo: watch subtree"  like above, but recursive, content-changes only
   - "dirwatch demo: watch file"     asks for a file, watches it (its parent folder
                                      is watched, events filtered to that filename)
+  - "dirwatch demo: watch native"   asks for a folder, watches it with
+                                     ReadDirectoryChangesW only: when the folder
+                                     rejects the API (e.g. some network shares),
+                                     the watch is dropped with DIRWEVENT_ERROR
   - "dirwatch demo: stop watching"  stops the current watch
   - "dirwatch demo: show watched"   shows all watched folders/files, for
                                      troubleshooting (dirwatch_proc with
                                      DIRWATCH_GET_LIST)
 
 Windows uses ReadDirectoryChangesW; folders which reject that API (e.g. some
-network shares) automatically fall back to time-stamp polling, unless you
-pass fallback=False. Other OSes always use polling.
+network shares) fall back to time-stamp polling in the default and
+NATIVE_FALLBACK modes. Other OSes always use polling.
 """
 
 import os
@@ -35,12 +41,18 @@ _names_states = {
     DIRWSTATE_NATIVE: 'native API',
     DIRWSTATE_NATIVE_FALLBACK: 'native API + polling fallback',
     }
+_names_modes = {
+    DIRWMODE_DEFAULT: 'default (option ui_notif_mode)',
+    DIRWMODE_NATIVE_FALLBACK: 'native+poll fallback',
+    DIRWMODE_NATIVE: 'native only',
+    DIRWMODE_POLL: 'polling only',
+    }
 
 
 def _on_event(tag, path, filename, action, native, is_dir):
     src = 'ReadDirectoryChangesW' if native else 'polling'
     if action == DIRWEVENT_ERROR:
-        msg_status('[{}] watch was dropped: native API failed and fallback is off'.format(tag))
+        msg_status('[{}] watch was dropped: native API failed and the mode forbids the poll fallback'.format(tag))
         return
     kind = 'folder' if is_dir else 'file'
     msg_status('[{}] {} {} ({}, {})'.format(tag,
@@ -66,7 +78,8 @@ class Command:
         folder = dlg_dir('')
         if not folder:
             return
-        # defaults: non-recursive, poll fallback on, app poll interval
+        # default mode (option "ui_notif_mode"), non-recursive,
+        # app poll interval
         _start(path=folder, tag=TAG)
 
     def watch_subtree(self):
@@ -84,6 +97,14 @@ class Command:
         # path can name a file: its parent folder is watched,
         # events are filtered to that filename
         _start(path=fname, tag=TAG)
+
+    def watch_native(self):
+        folder = dlg_dir('')
+        if not folder:
+            return
+        # strict native: no poll fallback, DIRWEVENT_ERROR when the folder
+        # rejects ReadDirectoryChangesW (on non-Windows START returns False)
+        _start(path=folder, tag=TAG, mode=DIRWMODE_NATIVE)
 
     def stop_watching(self):
         global _callback
@@ -103,8 +124,9 @@ class Command:
             return
         for it in items:
             if it['kind'] == 'folder':
-                msg_status('  folder "{}": mode={}, plugin watches={}, app files={}, recursive={}, filter={}'.format(
-                    it['path'], it['mode'], it['n'], it['appfiles'],
+                msg_status('  folder "{}": mode={}, watches={}, plugin watches={}, app files={}, recursive={}, filter={}'.format(
+                    it['path'], it['mode'], it.get('watches', ''),
+                    it['n'], it['appfiles'],
                     bool(it['rec']), it['filter']))
             else:
                 msg_status('  file "{}": watched={}'.format(
