@@ -32,7 +32,7 @@ and #6366 (external session switch detection).
 16. Options dialog + toolbar internals (issues #6633/#6634)
 17. Error handling policy
 18. The OS name order and the hideable attachment columns
-19. The folder auto-refresh engine and the native watcher
+19. The folder auto-refresh engine and the folder watcher
 
 ---
 ## 1. Core concepts
@@ -1340,7 +1340,7 @@ engine's column list. The invariants that keep this safe:
   only the painting/header cell of the column is gone.
 
 ---
-## 19. The folder auto-refresh engine and the native watcher
+## 19. The folder auto-refresh engine and the folder watcher
 
 Three triggers, ONE pipeline. Every trigger only QUEUES a folder
 path; the queue (`_autorefresh_queue`) applies the valves (per-folder
@@ -1358,50 +1358,54 @@ TTL, circuit breaker - `watcher=True` events bypass only the TTL,
   `_dirwatch_reconcile()` as the watcher's safety net - the order
   matters: reconcile BEFORE the `_autorefresh_blocked()` bail-out,
   so a mid-gesture tree still reconciles on a later tick.
-- Native watcher (`projman_dirwatch.py`, the 'watcher' option):
-  CudaText's `dirwatch_proc` (ReadDirectoryChangesW) on Windows
-  builds with the API. `FolderWatcher.reconcile()` diffs
-  `_dw.desired_folders()` (BFS over the UNFOLDED nodes, dedup by
-  `watch_key`, cap 128 of the engine's global 256) against the armed
-  watches; one cached closure per folder STARTs and STOPs its watch
-  (the engine keys a watch by callback string, the cudatext.py
-  wrapper keys that by `str(callable)` - a fresh closure for the
-  same folder would LEAK the old watch, never rebuild closures for
-  live watches). START carries `fallback=False` plus the
-  `notify_filter()` mask (name bits, plus LAST_WRITE under
-  `_dw.MOD_SORTS`) - a filter change (sort mode flip) re-STARTs the
-  SAME closure, the API moves an already-watching callback to the
-  new params. A watch killed by the engine (`DIRWATCH_EVENT_ERROR`:
-  native API failed, no poll fallback wanted) is forgotten via
-  `FolderWatcher.forget()` - bookkeeping drop + STOP (the STOP is
-  what releases the wrapper's callback pin) - and retried on the
-  next reconcile. `reconcile()` also probes `DIRWATCH_GET_STATE`
-  before and after arming: POLL_ONLY (nothing native - the app
-  option file_watch='poll', or every folder rejected the API)
-  means the watches would be a pure background poll, so they are
-  dropped and the plugin's own timer poll covers the tree. The
-  probe passes a NON-callable callback: the wrapper pins
+- Engine watcher (`projman_dirwatch.py`, the 'watcher' option):
+  CudaText's `dirwatch_proc` on every build with the API - native
+  ReadDirectoryChangesW on Windows, the engine's own background
+  poll on the other OSes (there is NO OS gate in the plugin: the
+  poll face IS the watcher there). `FolderWatcher.reconcile()`
+  diffs `_dw.desired_folders()` (BFS over the UNFOLDED nodes,
+  dedup by `watch_key`, cap 512 of the engine's global 1024)
+  against the armed watches; one cached closure per folder STARTs
+  and STOPs its watch (the engine keys a watch by callback string,
+  the cudatext.py wrapper keys that by `str(callable)` - a fresh
+  closure for the same folder would LEAK the old watch, never
+  rebuild closures for live watches). START carries
+  `fallback=True` (a folder which cannot run native - some network
+  shares, a dropped share, a notify-buffer overflow - silently
+  degrades to the engine's poll and heals back by itself),
+  `interval=0` (the poll face runs at the app's ui_notif_time)
+  and the `notify_filter()` mask (name bits, plus LAST_WRITE under
+  `_dw.MOD_SORTS`) - a filter change (sort mode flip) re-STARTs
+  the SAME closure, the API moves an already-watching callback to
+  the new params. `DIRWEVENT_ERROR` cannot arrive for a
+  fallback=True watch (the engine sends it only when it drops a
+  no-fallback watcher); the handler keeps a defensive
+  `FolderWatcher.forget()` branch anyway - bookkeeping drop + STOP
+  (the STOP is what releases the wrapper's callback pin) - and the
+  next reconcile retries the folder. The engine state is probed
+  (GET_STATE, with a NON-callable callback - the wrapper pins
   callables at START and would corrupt its pin set on a falsy
-  GET_STATE answer. Reconcile hooks: `action_refresh` (full
-  rebuild, immediate), `tree_on_unfold` / `tree_on_fold`
-  (debounced 300 ms - programmatic TREE_ITEM_FOLD/UNFOLD also fire
-  these events, the engine's BlockedOnFold blocking is commented
-  out), `_polling_apply_options` (option flips), `_polling_tick`
-  (safety net). Events land in `Command._dirwatch_event` in the
-  MAIN thread (signature: tag, path, filename, action, native,
-  is_dir - the last two not forwarded: every kept event just means
-  'rescan the level') and obey the same audience rules as the
-  poll, except ERROR which is bookkeeping and runs first.
-- Capability gate: `_dw.available()` = API importable AND
-  `os.name=='nt'` AND both options on, plus the GET_STATE guard
-  above. The off-Windows (and forced-poll) mode of the core API is
-  a whole-folder snapshot poll in a background thread at the app's
-  notification interval - deliberately NOT used
-  (zero-background-cost design); dropping the OS gate is the
-  one-line change when the core grows inotify/FSEvents.
+  GET_STATE answer) ONLY for the one-time status announcement
+  suffix (`mode_suffix()`: ', native' / ', polled') - the watches
+  are armed whatever the state reports, POLL_ONLY is the normal
+  condition on non-Windows, not a reason to disarm. Reconcile
+  hooks: `action_refresh` (full rebuild, immediate),
+  `tree_on_unfold` / `tree_on_fold` (debounced 300 ms -
+  programmatic TREE_ITEM_FOLD/UNFOLD also fire these events, the
+  engine's BlockedOnFold blocking is commented out),
+  `_polling_apply_options` (option flips), `_polling_tick`
+  (safety net - which also means it never runs on builds with the
+  API, so the app-activate round's head reconcile is the real
+  safety net there). Events land in `Command._dirwatch_event` in
+  the MAIN thread (signature: tag, path, filename, action,
+  native, is_dir - the last two not forwarded: every kept event
+  just means 'rescan the level') and obey the same audience rules
+  as the poll, except ERROR which is bookkeeping and runs first.
+- Capability gate: `_dw.available()` = API importable AND both
+  options on. Builds without the API (older CudaText) keep the
+  plugin's own timer poll (see `_polling_apply_options`: the timer
+  runs only when the watcher is NOT live).
 - `on_exit` and every tree-clearing flow end in `action_refresh`,
-  which reconciles with an empty desired set - no watch outlives its
-  tree. A failed DIRWATCH_START (folder gone, engine budget full) is
-  retried on the next reconcile by design; same for a watch dropped
-  with DIRWATCH_EVENT_ERROR (a transient native failure heals back
-  to native, a folder which stays sick keeps the plugin's own poll).
+  which reconciles with an empty desired set - no watch outlives
+  its tree. A failed DIRWATCH_START (folder gone, engine budget
+  full) is retried on the next reconcile by design.

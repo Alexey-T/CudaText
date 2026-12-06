@@ -720,17 +720,19 @@ def dialog_config(op):
     hint(_('With the timer off, the first option still refreshes the tree'))
     hint(_('on every click, key, expand and app focus.'))
 
-    check('watcher', _('Folder &watcher (native, Windows)'),
+    check('watcher', _('Folder &watcher (event-driven)'),
           op.get('watcher', True))
-    hint(_('Watches the open folders of the tree with the OS API'))
-    hint(_('(ReadDirectoryChangesW) and refreshes the visible levels'))
-    hint(_('the moment the disk changes - no polling at all.'))
-    hint(_('Needs Windows and a CudaText build with the dirwatch API.'))
-    hint(_("Without it (other OSes, older CudaText, or off) the timer"))
-    hint(_('round above is the fallback. At most 128 folders are watched,'))
-    hint(_('the shallowest first; a folder whose watch cannot be armed or'))
-    hint(_('dies (some network folders reject the OS API) keeps the timer'))
-    hint(_('round and the interaction triggers, and is retried.'))
+    hint(_('The app watches the open folders of the tree and refreshes'))
+    hint(_('the visible levels the moment the disk changes: natively'))
+    hint(_("on Windows (ReadDirectoryChangesW, instant), by the app's"))
+    hint(_('own background poll on other systems.'))
+    hint(_('Needs a CudaText build with the dirwatch API (new builds).'))
+    hint(_('Without it (older CudaText, or off) the timer round above'))
+    hint(_('is the fallback. At most 512 folders are watched, the'))
+    hint(_('shallowest first; a folder whose watch cannot be armed'))
+    hint(_('keeps the timer round and the interaction triggers, and is'))
+    hint(_('retried. Changes made while the app is inactive are caught'))
+    hint(_('by the app-focus round.'))
 
     #--------- buttons (bottom-right) and the final height
 
@@ -825,9 +827,10 @@ def dialog_config(op):
         if n_sec >= 0:
             op['polling_seconds'] = max(5, n_sec)
 
-        # the native folder watcher (Windows + the dirwatch API):
-        # the reconcile in _polling_apply_options arms/disarms the
-        # watches right after the options land
+        # the engine folder watcher (the dirwatch API: native on
+        # Windows, the engine's own poll elsewhere): the reconcile in
+        # _polling_apply_options arms/disarms the watches right after
+        # the options land
         op['watcher'] = _val_bool(state.get('watcher'))
 
         # the "Recent projects" editor keeps one project per line -

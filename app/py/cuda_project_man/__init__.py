@@ -1358,26 +1358,32 @@ class Command:
         # costs one scandir per user interaction and never rebuilds an
         # unchanged level
         "autorefresh": True,
-        # the lightweight periodic auto-refresh (the timer half of the
-        # 'Auto-refresh of folders' options, together with 'autorefresh'):
-        # a repeating timer (every 'polling_seconds', 60 by default,
-        # min 5) which runs the two cheap halves of the focus round -
-        # the existence pass over the roots and a one-level scandir
-        # of the ROOT FOLDERS of the unfolded nodes. ON by default:
-        # a few file-system stats a minute catch what the interaction
-        # triggers cannot - the passive moments while the tree just
-        # sits open
+        # the lightweight periodic auto-refresh - the FALLBACK timer
+        # for CudaText builds without the dirwatch API (and for a
+        # turned-off 'watcher'): a repeating timer (every
+        # 'polling_seconds', 60 by default, min 5) which runs the two
+        # cheap halves of the focus round - the existence pass over
+        # the roots and a one-level scandir of the unfolded visible
+        # folders. On builds with the API it never runs (the engine
+        # watcher covers them better); on old builds it is ON by
+        # default: a few file-system stats a minute catch what the
+        # interaction triggers cannot - the passive moments while
+        # the tree just sits open
         "polling": True,
         "polling_seconds": 60,
-        # the native folder watcher (the event-driven third of the
+        # the folder watcher - the event-driven third of the
         # 'Auto-refresh of folders' options, together with
-        # 'autorefresh' and 'polling'): CudaText's dirwatch API
-        # (ReadDirectoryChangesW) reports real disk changes of the
-        # tree's OPEN folders and the plugin refreshes the visible
-        # levels at once - see projman_dirwatch. Windows + a
-        # CudaText build with the dirwatch API only; everywhere else
-        # (or off) the 'polling' timer stays the fallback. ON by
-        # default: it costs nothing while the disk is quiet
+        # 'autorefresh' and 'polling': CudaText's dirwatch API
+        # reports real disk changes of the tree's OPEN folders and
+        # the plugin refreshes the visible levels at once - see
+        # projman_dirwatch. Any OS with a CudaText build that has
+        # the API (it is a builtin, so that is every new build):
+        # Windows watches natively (ReadDirectoryChangesW, instant),
+        # Linux/macOS are served by the engine's own background poll
+        # (the app's 'ui_notif_time' cadence). A folder which cannot
+        # run native (some network shares) silently degrades to that
+        # same poll. ON by default; it costs nothing while the disk
+        # is quiet
         "watcher": True,
         "on_start": False,
         "on_start_activate": False,
@@ -1525,8 +1531,9 @@ class Command:
     _polling_timer_on = False
 
     #--- native folder watcher (see projman_dirwatch) -----
-    #: the FolderWatcher manager while the native watcher runs
-    #: (Windows + the CudaText dirwatch API + both options on);
+    #: the FolderWatcher manager while the engine watcher runs
+    #: (a CudaText build with the dirwatch API + both options on;
+    #: Windows natively, other OSes through the engine's poll);
     #: None when it is off/unavailable - the timer poll and the
     #: interaction triggers are then the whole story
     _dirwatch = None
@@ -5046,7 +5053,22 @@ class Command:
 
         Throttled to one round per AUTOREFRESH_FOCUS_MIN_SEC: the
         alt-tab spam stays free, and the per-folder TTL covers the
-        rest."""
+        rest. The round's head also carries the watcher's
+        safety-net reconcile: whatever tree shape change slipped
+        past the fold/unfold hooks is matched to the engine's
+        watches here (the legacy poll timer no longer runs on
+        builds with the dirwatch API, so this is its replacement
+        net). With the watcher live, the content round is mostly
+        redundancy - the engine already reported the changes which
+        happened while the app was ACTIVE (events while the app was
+        inactive are dropped on purpose, a background app's slices
+        would steal CPU from the user's foreground work) - but it
+        is bounded (at most AUTOREFRESH_FOCUS_MAX_DIRS folders,
+        time-sliced, TTL-deduped) and it is the healing net for
+        exactly those dropped events, so it runs ALWAYS."""
+        # the watcher's safety-net reconcile first: shape changes
+        # which slipped past the fold/unfold hooks are matched here
+        self._dirwatch_reconcile()
         if self._autorefresh_blocked():
             return
         now = time.monotonic()
@@ -5064,14 +5086,26 @@ class Command:
             self._autorefresh_queue(path)
 
     def _polling_apply_options(self):
-        """(Re)start or stop the optional lightweight POLLING timer
-        after the options changed (panel init, the options dialog's
-        OK, a config apply). The interval is read as SECONDS (the
+        """(Re)start or stop the legacy POLLING timer after the
+        options changed (panel init, the options dialog's OK, a
+        config apply). The interval is read as SECONDS (the
         'polling_seconds' option; the default 60, anything below
         POLLING_MIN_SEC clamps to POLLING_MIN_SEC - the dialog
         enforces it too, this is the safety net for hand-edited
-        config files)."""
-        want = self.options.get('polling', True)
+        config files).
+
+        The timer is a FALLBACK now: on builds with the dirwatch API
+        and the 'watcher' option on, the engine watcher already
+        follows the watched folders (natively on Windows, by its own
+        off-thread poll elsewhere) and the timer would only re-scan
+        what the engine just verified - it stays off. Without the
+        API (old CudaText) or with the watcher turned off, the timer
+        is the only periodic trigger and honors the option. The
+        watcher's own watches follow the options at once (the
+        reconcile below arms/disarms them)."""
+        watcher_live = _dw.available(self)
+        want = (not watcher_live) and bool(
+            self.options.get('polling', True))
         sec = self._polling_seconds()
         if self._polling_timer_on:
             timer_proc(TIMER_STOP, self._polling_tick, 0)
@@ -5079,10 +5113,6 @@ class Command:
         if want and self.tree:
             timer_proc(TIMER_START, self._polling_tick, sec * 1000)
             self._polling_timer_on = True
-        # the options dialog may have switched the native folder
-        # watcher on or off too - its watches follow at once (the
-        # timer round above carries the reconcile safety net only
-        # while the poll itself runs)
         self._dirwatch_reconcile()
 
     def _polling_seconds(self):
@@ -5098,26 +5128,27 @@ class Command:
         return max(_ar.POLLING_MIN_SEC, sec)
 
     def _polling_tick(self, tag=''):
-        """The repeating lightweight POLL (the 'polling' option):
+        """The repeating lightweight POLL - the LEGACY fallback
+        timer, which runs only on builds without the dirwatch API
+        (or with the 'watcher' option off, see _polling_apply_options;
+        on new builds the engine watcher replaces this whole round):
         exactly the two cheap halves of the focus round, nothing
         else - the existence pass over every root node (one
         os.path.exists per root, red '!' on/off + the alive/arrow
-        fixes), then a one-level scandir of the ROOT FOLDERS of the
-        UNFOLDED nodes (see _ar.polling_round_folders) through the
-        normal auto-refresh queue (TTL, breaker, main-thread
-        scanner, in-place diff). No background threads, no recursive
-        walks: a few stats a minute. Skipped whenever the
-        interaction-driven triggers are blocked (mid-drag, filter
-        active, dialog applying), and run only for an audience: the
-        app must be ACTIVE (the poll of a background app is pure
-        disk noise - see on_app_deactivate) and the panel VISIBLE
-        (a hidden panel shows no rows worth refreshing); with at
-        least BREAKER_MAX_LIVE folders in the penalty box the
-        environment - not the tree - is the problem, and the round
-        skips itself entirely. The round's head is also the native
-        watcher's safety-net reconcile: whatever tree shape change
-        slipped past the fold/unfold hooks is caught here."""
-        self._dirwatch_reconcile()
+        fixes), then a one-level scandir of the unfolded VISIBLE
+        folders (see _ar.polling_round_folders) through the normal
+        auto-refresh queue (TTL, breaker, main-thread scanner,
+        in-place diff). No background threads, no recursive walks:
+        a few stats a minute. Skipped whenever the interaction-driven
+        triggers are blocked (mid-drag, filter active, dialog
+        applying), and run only for an audience: the app must be
+        ACTIVE (the poll of a background app is pure disk noise -
+        see on_app_deactivate) and the panel VISIBLE (a hidden
+        panel shows no rows worth refreshing; unlike watcher events,
+        this round does its own disk reads - hiding the panel is
+        what saves them); with at least BREAKER_MAX_LIVE folders in
+        the penalty box the environment - not the tree - is the
+        problem, and the round skips itself entirely."""
         if self._autorefresh_blocked():
             return
         if not self._ar_app_active:
@@ -5155,8 +5186,10 @@ class Command:
     def _dirwatch_reconcile(self):
         """Match the native folder watches to the CURRENT tree (the
         third auto-refresh trigger, beside the interaction triggers
-        and the timer poll - Windows + the CudaText dirwatch API
-        only, see projman_dirwatch.available). Runs at every tree
+        and the timer poll - any CudaText build with the dirwatch
+        API, see projman_dirwatch.available: Windows watches
+        natively, the other OSes are served by the engine's own
+        background poll). Runs at every tree
         shape change (full refresh, fold/unfold debounced, options
         apply) and as the safety net at the head of every poll
         round; a tree mid-gesture (drag, filter, apply) is not a
@@ -5189,8 +5222,19 @@ class Command:
         n = self._dirwatch.reconcile()
         if n and not self._dirwatch_announced:
             self._dirwatch_announced = True
+            # the suffix tells the user which face of the engine
+            # serves the watches: ', native' (ReadDirectoryChangesW
+            # handles at least one folder) or ', polled' (non-Windows
+            # or the app option file_watch='poll' - the engine's
+            # background poll serves every watch)
+            try:
+                suffix = self._dirwatch.mode_suffix()
+            except Exception:
+                # intentional silence: the announcement must never
+                # break on an engine hiccup
+                suffix = ''
             msg_status(_('Project Manager: folder watcher active'
-                         ' (%d folders)') % n)
+                         ' (%d folders%s)') % (n, suffix))
 
     def _dirwatch_schedule(self):
         """(Re)arm the one-shot reconcile debounce: bursts of shape
@@ -5223,17 +5267,18 @@ class Command:
         re-scan (watcher=True - the TTL is bypassed, the breaker is
         not). Guards: the watch may be stale (the tree changed after
         the last reconcile - only folders with a LIVE watch react);
-        DIRWATCH_EVENT_ERROR is handled FIRST, before the audience
+        DIRWEVENT_ERROR is handled FIRST, before the audience
         guards - it is not a disk change but the engine DROPPING the
-        watch (native API failed for a live folder, the plugin arms
-        watches with fallback=False), pure bookkeeping which must
-        run even while the panel is hidden (the next reconcile may
-        not come for a minute, and a dead watch must not sit in the
-        bookkeeping - reconcile skips the keys it believes armed);
-        then the audience rules of the timer poll apply (a drag/filter
-        owns the tree, the app is inactive, the panel is hidden -
-        the interactions and the app-activate round re-sync on
-        comeback); a MODIFIED event - a pure content save - cannot
+        watch (the engine sends it only to no-fallback watchers, and
+        this plugin arms with fallback=True, so the event should
+        never arrive - the branch is defensive bookkeeping), and it
+        must run even while the panel is hidden (the next reconcile
+        may not come for a minute, and a dead watch must not sit in
+        the bookkeeping - reconcile skips the keys it believes
+        armed); then the audience rules of the timer poll apply (a
+        drag/filter owns the tree, the app is inactive, the panel is
+        hidden - the interactions and the app-activate round re-sync
+        on comeback); a MODIFIED event - a pure content save - cannot
         move a row except under the mtime/size sorts (MOD_SORTS) and
         is dropped elsewhere (the watches are armed with a matching
         notify filter, this is the defense in depth).
@@ -5242,7 +5287,7 @@ class Command:
         dw = self._dirwatch
         if dw is None or not dw.is_watching(path):
             return
-        if action == _dw.DIRWATCH_EVENT_ERROR:
+        if action == _dw.DIRWEVENT_ERROR:
             # the engine already dropped the watch; the STOP also
             # releases the cudatext.py wrapper's callback pin, and
             # the next reconcile retries the folder fresh
@@ -5254,7 +5299,7 @@ class Command:
             return
         if not self._panel_is_visible():
             return
-        if action == _dw.DIRWATCH_EVENT_MODIFIED \
+        if action == _dw.DIRWEVENT_MODIFIED \
                 and self.options.get('sort_order', 'ext') \
                 not in _dw.MOD_SORTS:
             return

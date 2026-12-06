@@ -1,64 +1,56 @@
 2026.12.07 (@badrelmers)
-+ ADDED: the native FOLDER WATCHER (issue #6328) - the third
-  auto-refresh trigger beside the interaction triggers and the
-  timer poll. On Windows, with a CudaText build that has the new
-  dirwatch API (ReadDirectoryChangesW behind it, one directory
-  handle per watched folder on one I/O completion port), the plugin
-  watches the tree's OPEN folders - every UNFOLDED folder node,
-  deduplicated by path, at most 32 of them walked breadth-first so
-  the shallow levels win (the core's watcher service keeps one
-  global 64-folder budget shared with the watching of opened
-  documents; what does not fit keeps the poll + interactions) - and
-  refreshes the visible levels the moment the disk changes: a file
-  or subfolder added/removed/renamed queues the folder through the
-  SAME pipeline every trigger uses (coalescing queue, breaker,
-  time-sliced main-thread scan, in-place diff). Expanded-but-EMPTY
++ ADDED: the FOLDER WATCHER (issue #6328) - the third auto-refresh
+  trigger beside the interaction triggers and the timer poll. With
+  a CudaText build that has the new dirwatch API (it is a builtin,
+  so every new build has it), the plugin watches the tree's OPEN
+  folders - every UNFOLDED folder node, deduplicated by path, at
+  most 512 of them walked breadth-first so the shallow levels win
+  (the engine keeps one global budget of 1024 watched folders
+  shared with the watching of opened documents; what does not fit
+  keeps the poll + interactions) - and refreshes the visible
+  levels the moment the disk changes: a file or subfolder
+  added/removed/renamed queues the folder through the SAME
+  pipeline every trigger uses (coalescing queue, breaker,
+  time-sliced main-thread scan, in-place diff). How the events are
+  detected is the ENGINE's business: ReadDirectoryChangesW on
+  Windows (one directory handle per watched folder on one I/O
+  completion port - instant), the engine's own background poll on
+  Linux/macOS (at the app's ui_notif_time cadence - there is no
+  OS gate in the plugin, the poll face IS the watcher there).
+  Watches are armed with fallback=True (a network folder which
+  rejects the native API - SMB1 servers, some NAS, a share which
+  drops offline - silently degrades to the engine's poll and
+  heals back by itself) and interval=0. Expanded-but-EMPTY
   folders are watched too - the poll round skips those (no
   sub_items), and the first file landing in an empty folder is
   exactly the change a tree wants to catch. MODIFIED events (pure
-  content saves) are dropped unless the tree is sorted by mtime - a
-  save cannot move a name/extension-sorted row. The watch set is
-  reconciled at every tree shape change (full refresh, fold/unfold
-  debounced into one reconcile - a new on_fold handler exists now,
-  the engine always had the event, options apply) and as the safety
-  net at the head of every timer round; a folded folder stops being
-  watched (its expand re-reads the level). The events obey the same
-  audience rules as the poll (dropped while the app is inactive,
-  the panel hidden, a drag/filter owns the tree) and the same
-  breaker (a sick folder's backoff is not bypassed - only the TTL
-  is: a real disk change after a scan must not be swallowed by the
-  2 s window). New "Folder watcher (native, Windows)" option (on by
-  default). Fallback ladder: other OSes, CudaText builds without
-  the dirwatch API, or the option off - the timer poll stays the
-  whole story, exactly as before (the core's off-Windows mode is a
-  1 s file-only snapshot poll in a background thread - against this
-  plugin's zero-background-cost design; when the core grows native
-  inotify/FSEvents, the plugin's OS gate is the one line to drop).
+  content saves) are dropped unless the tree is sorted by mtime
+  or size - a save cannot move a name/extension-sorted row. The
+  watch set is reconciled at every tree shape change (full
+  refresh, fold/unfold debounced into one reconcile - a new
+  on_fold handler exists now, the engine always had the event,
+  options apply) and as the safety net at the head of every timer
+  round; a folded folder stops being watched (its expand re-reads
+  the level). The OS notify filter is narrowed to name changes,
+  plus the last-write bit under the mtime/size sorts (a sort-mode
+  change re-arms the affected watches with the same cached
+  closures). The events obey the same audience rules as the poll
+  (dropped while the app is inactive, the panel hidden, a
+  drag/filter owns the tree) and the same breaker (a sick
+  folder's backoff is not bypassed - only the TTL is: a real disk
+  change after a scan must not be swallowed by the 2 s window).
+  New "Folder watcher (event-driven)" option (on by default).
++ CHANGED: the plugin's own TIMER POLL is retired to a fallback:
+  on builds with the dirwatch API (and the watcher option on) it
+  never runs at all - the engine already follows the watched
+  folders, better and off the UI thread; the plugin's timer round
+  would only re-read what the engine just verified. It still runs
+  on builds WITHOUT the API (older CudaText) or with the watcher
+  turned off, honoring the same option as before.
 + CHANGED: on CudaText builds without the dirwatch API nothing
-  changes at all - the watcher module probes the API at import
-  (ImportError is a normal expected state there), the option stays
-  in the dialog, and the reconcile is a no-op.
-+ CHANGED: the folder watcher was adapted to the final dirwatch API
-  of the dir_watch branch (the callback signature grew the is_dir
-  param; START takes the fallback and filter params now). Watches
-  are armed with fallback=False: a folder whose native watch dies
-  (the share went offline, the notify buffer overflowed) is NOT
-  silently switched to the core's background polling - the engine
-  sends one ERROR event, the plugin forgets the watch and the next
-  reconcile retries the folder, so a transient hiccup heals back to
-  the native watch by itself. The OS notify filter is narrowed to
-  name changes, plus the last-write bit under the mtime/size sorts
-  (a sort-mode change re-arms the affected watches with the new
-  mask) - the engine then never reports an event the tree cannot
-  use. MODIFIED events now also count under 'size', 'size-' and
-  'mtime-' (they were wrongly dropped before - a content save can
-  move a row in those sorts too). The watch cap rose to 128 folders
-  (the engine's global budget grew to 256, still shared with the
-  watching of opened documents). A GET_STATE probe guards the whole
-  watcher against the engine's poll-only modes (the app option
-  file_watch='poll', or every armed folder rejecting the native
-  API): whenever nothing runs native, the watcher stays off and
-  the plugin's own timer poll is the whole story.
+  else changes at all - the watcher module probes the API at
+  import (ImportError is a normal expected state there), the
+  option stays in the dialog, and the reconcile is a no-op.
 
 2026.12.07 (@badrelmers)
 + CHANGED: the auto-refresh re-scans run on the MAIN thread now, in
