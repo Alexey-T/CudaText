@@ -9961,7 +9961,7 @@ end;
 
 //dirwatch_proc(id, callback, path='', tag='', recursive=False,
 //              fallback=True, interval=0, filter=0)
-//  id: DIRWATCH_START/STOP/GET_STATE
+//  id: DIRWATCH_START/STOP/GET_STATE/GET_LIST
 //  callback: for START, 'module=X;func=Y' or callable; ignored otherwise.
 //    callback is called as callback(tag, path, filename, action, native, is_dir)
 //    in the main thread (see DIRWEVENT_* and DIRWFILTER_*)
@@ -9983,7 +9983,85 @@ end;
 //    FILE_NAME, DIR_NAME, SIZE, LAST_WRITE; other bits need native API
 //returns: START: bool (True=watching started);
 //  STOP: bool (True=callback was found and removed);
-//  GET_STATE: int DIRWSTATE_*
+//  GET_STATE: int DIRWSTATE_*;
+//  GET_LIST: list of dicts, one per watched folder object and one per
+//    app-watched file (opened tabs), see wiki
+function PyHelper_DirWatchGetList: PPyObject;
+(*
+  Returns list of dicts for dirwatch_proc(DIRWATCH_GET_LIST):
+  [
+    {'kind': 'folder', 'path': 'c:\dir\', 'mode': 'native', 'n': 2,
+     'appfiles': 1, 'rec': 0, 'filter': 95},
+    {'kind': 'file', 'path': 'c:\dir\f.txt', 'watched': 1},
+    ...
+  ]
+  'mode': how the folder is watched: 'native' (ReadDirectoryChangesW),
+  'poll' (polling: non-Windows, option "file_watch"="poll", or native API
+  rejected the folder and watchers allow fallback), 'dead' (native API
+  rejected it and no watcher allows fallback).
+  'n': number of plugin watches on the folder.
+  'appfiles': number of app-watched files (opened tabs) in the folder.
+  'kind'='file' lines: app-watched filenames, 'watched' is 1 when the
+  watcher covers the file (0 when it is degraded to 'poll'... covered by
+  the old polling loop instead).
+*)
+var
+  List: TStringList;
+  ObjItem: PPyObject;
+  SLine, SKey, SValue: string;
+  i, NPos: integer;
+begin
+  List:= TStringList.Create;
+  try
+    DirWatchGetList(List);
+    with AppPython.Engine do
+    begin
+      Result:= PyList_New(0);
+      if not Assigned(Result) then
+        raise EPythonError.Create(msgPythonListError);
+
+      for i:= 0 to List.Count-1 do
+      begin
+        SLine:= List[i];
+        ObjItem:= PyDict_New();
+        if not Assigned(ObjItem) then
+          raise EPythonError.Create(msgPythonListError);
+        while SLine<>'' do
+        begin
+          NPos:= Pos(';', SLine);
+          if NPos=0 then NPos:= Length(SLine)+1;
+          SValue:= Copy(SLine, 1, NPos-1);
+          Delete(SLine, 1, NPos);
+          NPos:= Pos('=', SValue);
+          if NPos>0 then
+          begin
+            SKey:= Copy(SValue, 1, NPos-1);
+            Delete(SValue, 1, NPos);
+            if SKey='path' then
+            begin
+              //'path' is the last field: its value may be cut at the first
+              //';' of the path, rejoin it with the rest of the line
+              if SLine<>'' then
+                SValue:= SValue+';'+SLine;
+              PyDict_SetItemString(ObjItem, PChar(SKey), PyUnicodeFromString(SValue));
+              Break;
+            end;
+            if (SKey='n') or (SKey='appfiles') or (SKey='rec') or
+               (SKey='filter') or (SKey='watched') then
+              PyDict_SetItemString(ObjItem, PChar(SKey), PyLong_FromLong(StrToInt64Def(SValue, 0)))
+            else
+              PyDict_SetItemString(ObjItem, PChar(SKey), PyUnicodeFromString(SValue));
+          end;
+        end;
+        PyList_Append(Result, ObjItem);
+      end;
+    end;
+  finally
+    FreeAndNil(List);
+  end;
+end;
+
+
 function api_dirwatch_proc(Self, Args: PPyObject): PPyObject; cdecl;
 var
   NIdAction: integer;
@@ -10025,6 +10103,9 @@ begin
 
         DIRWATCH_GET_STATE:
           exit(PyLong_FromLong(DirWatchState));
+
+        DIRWATCH_GET_LIST:
+          exit(PyHelper_DirWatchGetList);
 
         else
           Result:= ReturnNone;

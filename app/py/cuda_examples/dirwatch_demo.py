@@ -6,6 +6,9 @@ Commands in this module:
   - "dirwatch demo: watch file"     asks for a file, watches it (its parent folder
                                      is watched, events filtered to that filename)
   - "dirwatch demo: stop watching"  stops the current watch
+  - "dirwatch demo: show watched"   shows all watched folders/files, for
+                                     troubleshooting (dirwatch_proc with
+                                     DIRWATCH_GET_LIST)
 
 Windows uses ReadDirectoryChangesW; folders which reject that API (e.g. some
 network shares) automatically fall back to time-stamp polling, unless you
@@ -90,3 +93,19 @@ class Command:
         ok = dirwatch_proc(DIRWATCH_STOP, _callback)
         _callback = None
         msg_status('dirwatch demo: stopped: ' + str(ok))
+
+    def show_watched(self):
+        state = dirwatch_proc(DIRWATCH_GET_STATE, '')
+        msg_status('dirwatch demo: engine: ' + _names_states.get(state, '?'))
+        items = dirwatch_proc(DIRWATCH_GET_LIST, '')
+        if not items:
+            msg_status('  (nothing is watched)')
+            return
+        for it in items:
+            if it['kind'] == 'folder':
+                msg_status('  folder "{}": mode={}, plugin watches={}, app files={}, recursive={}, filter={}'.format(
+                    it['path'], it['mode'], it['n'], it['appfiles'],
+                    bool(it['rec']), it['filter']))
+            else:
+                msg_status('  file "{}": watched={}'.format(
+                    it['path'], bool(it['watched'])))

@@ -145,6 +145,7 @@ TIMER_DELETE    = 3
 DIRWATCH_START     = 0
 DIRWATCH_STOP      = 1
 DIRWATCH_GET_STATE = 2
+DIRWATCH_GET_LIST  = 3
 
 DIRWSTATE_OFF           = 0
 DIRWSTATE_POLL_ONLY     = 1
@@ -1536,7 +1537,8 @@ def dirwatch_proc(id, callback, path='', tag='', recursive=False,
     """Watch folder (or a single file) for changes, issue #6328.
     Windows: ReadDirectoryChangesW API; other OSes: time-stamp polling.
 
-    id: DIRWATCH_START / DIRWATCH_STOP / DIRWATCH_GET_STATE
+    id: DIRWATCH_START / DIRWATCH_STOP / DIRWATCH_GET_STATE /
+        DIRWATCH_GET_LIST
     callback: for START, callable(tag, path, filename, action, native, is_dir)
         or 'module=X;func=Y' string. action is one of DIRWEVENT_*;
         native is 1 when the event came from ReadDirectoryChangesW, 0 when
@@ -1564,6 +1566,14 @@ def dirwatch_proc(id, callback, path='', tag='', recursive=False,
 
     One callback watches one folder; calling START again with the same
     callback moves it to the new params.
+
+    id=DIRWATCH_GET_LIST returns a list of dicts (snapshot, for
+    troubleshooting): one per watched folder object
+    {'kind': 'folder', 'path': ..., 'mode': 'native'|'poll'|'dead',
+    'n': plugin-watch count, 'appfiles': app-watched file count,
+    'rec': 0/1, 'filter': mask} and one per app-watched file (opened tabs)
+    {'kind': 'file', 'path': ..., 'watched': 0/1}. The 'callback' param is
+    ignored for it.
     """
     started = False
     if callable(callback):

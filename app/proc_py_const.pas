@@ -668,6 +668,7 @@ const
   DIRWATCH_START     = 0;
   DIRWATCH_STOP      = 1;
   DIRWATCH_GET_STATE = 2;
+  DIRWATCH_GET_LIST  = 3;
 
   //dirwatch_proc(): event kinds
   DIRWEVENT_ADDED    = 0;

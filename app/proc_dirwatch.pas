@@ -84,6 +84,24 @@ function DirWatchActiveForApp: boolean;
 { State of the watcher, one of DIRWSTATE_*. }
 function DirWatchState: integer;
 
+{ Debug info for dirwatch_proc(DIRWATCH_GET_LIST): fills AList with one
+  line per watched folder object, then one line per app-watched file.
+  Line format is 'key=value;...' with keys:
+    kind    'folder' or 'file'
+    mode    how the folder is watched: 'native', 'poll', 'dead' (native API
+            rejected it and no watcher allows fallback)
+    n       number of plugin watches on the folder (folder only)
+    appfiles number of app-watched files in the folder (folder only)
+    rec     1 when recursive (folder only)
+    filter  notify-filter mask, decimal (folder only)
+    watched 1 when the watcher covers the file (file only)
+    path    folder path (with trailing delimiter) for kind='folder',
+            full filename for kind='file'; always the LAST field, so paths
+            with ';' inside don't break the parsing
+  The list is a snapshot taken under the lock; it may be slightly out of
+  date the moment it returns. }
+procedure DirWatchGetList(AList: TStrings);
+
 { Set callbacks (they run in the main thread). Assign both before watching
   starts. }
 procedure DirWatchSetAppCallback(ACallback: TDirWatchAppEvent);
@@ -152,7 +170,7 @@ const
   DIRWEVENT_REMOVED  = 1;
   DIRWEVENT_MODIFIED = 2;
   DIRWEVENT_RENAMED  = 3;
-    //Windows rename generates 2 records: RENAMED(old name) then RENAMED(new
+    //Windows rename generates 2 records: REMOVED(old name) then RENAMED(new
     //name); polling cannot detect renames at all, it reports them as
     //REMOVED(old)+ADDED(new)
   DIRWEVENT_ERROR    = 4;
@@ -1098,7 +1116,7 @@ var
 begin
   if not DirWatchActiveForApp then
   begin
-    if GThread<>nil then
+    if (GThread<>nil) and (GFolders.Count>0) then
       Result:= DIRWSTATE_POLL_ONLY
     else
       Result:= DIRWSTATE_OFF;
@@ -1108,6 +1126,10 @@ begin
   GLock.Enter;
   try
     if GThread=nil then
+      exit(DIRWSTATE_OFF);
+    if GFolders.Count=0 then
+      //live thread with nothing watched yet: not a polling engine,
+      //don't report POLL_ONLY (it would look like mode "poll")
       exit(DIRWSTATE_OFF);
 
     bNative:= false;
@@ -1126,6 +1148,55 @@ begin
     if bNative then
       exit(DIRWSTATE_NATIVE);
     exit(DIRWSTATE_POLL_ONLY);
+  finally
+    GLock.Leave;
+  end;
+end;
+
+procedure DirWatchGetList(AList: TStrings);
+var
+  i: integer;
+  Folder: TDirWatchFolder;
+  FileItem: TDirWatchedFileItem;
+
+  function ModeToStr(M: TFolderWatchMode): string;
+  begin
+    case M of
+      TFolderWatchMode.fmNative: Result:= 'native';
+      TFolderWatchMode.fmPoll: Result:= 'poll';
+      else Result:= 'dead';
+    end;
+  end;
+
+begin
+  if AList=nil then exit;
+  AList.Clear;
+
+  GLock.Enter;
+  try
+    for i:= 0 to GFolders.Count-1 do
+    begin
+      Folder:= TDirWatchFolder(GFolders[i]);
+      AList.Add(
+        'kind=folder'+
+        ';mode='+ModeToStr(Folder.Mode)+
+        ';n='+IntToStr(Folder.Requests.Count)+
+        ';appfiles='+IntToStr(Folder.AppFiles.Count)+
+        ';rec='+IntToStr(Ord(Folder.Recursive))+
+        ';filter='+IntToStr(Folder.NotifyFilter)+
+        ';path='+Folder.Path //must be last: paths can contain ';'
+        );
+    end;
+
+    for i:= 0 to GFiles.Count-1 do
+    begin
+      FileItem:= TDirWatchedFileItem(GFiles[i]);
+      AList.Add(
+        'kind=file'+
+        ';watched='+IntToStr(Ord(DirWatchIsFileWatched(FileItem.FileName)))+
+        ';path='+FileItem.FileName //must be last: paths can contain ';'
+        );
+    end;
   finally
     GLock.Leave;
   end;
@@ -1181,15 +1252,17 @@ begin
   if h=INVALID_HANDLE_VALUE then
   begin
     //some network shares (SMB1 servers, some NAS) reject the notify API;
-    //disconnected network drives also fail here
-    AFolder.Mode:= TFolderWatchMode.fmPoll;
+    //disconnected network drives also fail here.
+    //Same handling as a native failure later: watchers with fallback=False
+    //get the ERROR event and are dropped, others degrade to polling
+    DegradeFolder(AFolder, nil);
     exit;
   end;
 
   if DirWatchCreateIoPort(h, GPort, ULONG_PTR(AFolder), 0)<>GPort then
   begin
     CloseHandle(h);
-    AFolder.Mode:= TFolderWatchMode.fmPoll;
+    DegradeFolder(AFolder, nil);
     exit;
   end;
 
@@ -1377,6 +1450,12 @@ begin
     if Folder=nil then exit(false);
     if Folder.Mode=TFolderWatchMode.fmDead then exit(false);
     if Folder.Requests.Count>=cMaxRequests then exit(false);
+    if (not AFallbackPoll) and (Folder.Mode=TFolderWatchMode.fmPoll) then
+    begin
+      //folder is already degraded (native API rejected it): a no-fallback
+      //watch cannot run here, reject it instead of polling silently
+      exit(false);
+    end;
 
     Request:= TDirWatchRequest.Create;
     Request.Callback:= SCallback;
