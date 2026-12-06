@@ -709,10 +709,10 @@ def dialog_config(op):
     items_wmode_id = ['default', 'native', 'native_fallback',
                       'poll', 'disabled']
     items_wmode_str = [
-        _('Default (CudaText "file_watch")'),
+        _('Default (CudaText "ui_notif_mode")'),
         _('Native only'),
         _('Native with poll fallback'),
-        _('Poll only (plugin timer)'),
+        _('Poll only'),
         _('Disabled'),
     ]
     wmode = str(op.get('watcher_mode', 'default') or 'default')
@@ -720,34 +720,33 @@ def dialog_config(op):
         wmode = 'default'
     row_combo(_('Folder &watcher:'), 'watcher_mode',
               items_wmode_str, items_wmode_id.index(wmode))
-    hint(_('Default: follow CudaText\'s own option "file_watch" - the'))
-    hint(_('tree is watched the way the app watches its opened files.'))
+    hint(_('Default: follow CudaText\'s own option "ui_notif_mode" -'))
+    hint(_('the tree is watched the way the app watches its opened'))
+    hint(_('files (the option\'s old name was "file_watch").'))
     hint(_('"Native only": ReadDirectoryChangesW or nothing. A folder'))
     hint(_('which cannot run it is not watched at all (it keeps the'))
-    hint(_('refresh-on-interaction); on non-Windows, and when the app\'s'))
-    hint(_('"file_watch" is "poll", NO folder can run it - so nothing'))
-    hint(_('is watched at all and the tree keeps the interactions.'))
+    hint(_('refresh-on-interaction). On non-Windows NOTHING can run'))
+    hint(_('it - so nothing is watched, whatever the app option says.'))
     hint(_('"Native with poll fallback": a folder which cannot run the'))
-    hint(_('native API (some network shares) is still watched - by'))
-    hint(_('CudaText\'s own background polling - and returns to native'))
+    hint(_('native API (some network shares) is still watched - by the'))
+    hint(_('engine\'s own background polling - and returns to native'))
     hint(_('watching by itself when the folder accepts it again.'))
-    hint(_('"Poll only": the plugin\'s OWN timer re-scans the visible'))
-    hint(_('folders (nothing appears in the app\'s watched list - the'))
-    hint(_('watcher API cannot poll single folders: its fallback flag'))
-    hint(_('only covers native failures, and its poll mode is global,'))
-    hint(_('set by the app\'s own option). The tree still refreshes -'))
-    hint(_('the timer feeds the same scan pipeline as every trigger.'))
+    hint(_('"Poll only": the native API is never tried - the engine\'s'))
+    hint(_('own watcher thread polls the watched folders at the poll'))
+    hint(_('interval below and reports real changes as events. This is'))
+    hint(_('also what "Default" resolves to on non-Windows systems.'))
 
     row_edit(_('Poll &interval, milliseconds:'), 'watcher_interval',
              str(op.get('watcher_interval', 60000)), edit_w=90)
-    hint(_('Used only where watching runs by polling: non-Windows systems,'))
-    hint(_('folders which rejected the native API, and the "Poll only"'))
-    hint(_('mode above. Native watching ignores the interval.'))
+    hint(_('Used only where watching runs by polling: the "Poll only"'))
+    hint(_('mode, non-Windows systems, and folders which degraded from'))
+    hint(_('the native API. Native watching ignores the interval.'))
     hint(_('A LOW interval is expensive and should be avoided: every'))
-    hint(_('tick reads every watched folder (in "Poll only" every'))
-    hint(_('visible folder, on the UI thread). A HIGHER interval is'))
-    hint(_('fine - the refresh-on-interaction below re-reads a folder'))
-    hint(_('the moment you look at it.'))
+    hint(_('interval reads every EXPANDED folder of the tree (one disk'))
+    hint(_('listing per folder, in the engine\'s watcher thread - never'))
+    hint(_('on the UI thread). A HIGHER interval is fine - the'))
+    hint(_('refresh-on-interaction below re-reads a folder the moment'))
+    hint(_('you look at it.'))
     hint(_('0 = the app option "ui_notif_time" (a few seconds); values'))
     hint(_('below 50 are raised to 50. Default: 60000 (one minute).'))
 
@@ -844,11 +843,12 @@ def dialog_config(op):
         op['no_hidden'] = _val_bool(state.get('no_hidden'))
         op['autorefresh'] = _val_bool(state.get('autorefresh'))
 
-        # the engine folder watcher's MODE (the dirwatch API: native on
-        # Windows, the engine's own poll elsewhere, the plugin's own
-        # timer in the 'poll' mode - see projman_dirwatch) and its
-        # poll interval: the reconcile in config() arms/disarms/
-        # re-arms everything right after the options land
+        # the engine folder watcher's MODE (the dirwatch mode API:
+        # 'default' lets the engine resolve the app's "ui_notif_mode",
+        # the three explicit modes pass their DIRWMODE_* constant -
+        # see projman_dirwatch) and its poll interval: the reconcile
+        # in config() arms/disarms/re-arms everything right after
+        # the options land
         index = _val_int(state.get('watcher_mode'))
         if 0 <= index < len(items_wmode_id):
             op['watcher_mode'] = items_wmode_id[index]

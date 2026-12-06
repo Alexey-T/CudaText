@@ -1,49 +1,53 @@
 2026.12.07 (@badrelmers)
 + ADDED: the folder watcher's MODE dropdown ("Folder watcher", in
-  the "Auto-refresh of folders" section). Five modes: "Default"
-  follows CudaText's own option "file_watch" ('auto'/'poll' arm
-  with the poll fallback, 'native' arms native-only - the app
-  watches its opened files the same way); "Native only" drops a
-  folder which cannot run ReadDirectoryChangesW instead of
-  degrading it (it keeps the refresh-on-interaction, every tree
-  change retries it) - and where NO folder can run the native API
-  (non-Windows, or the app's file_watch='poll') it arms NOTHING at
-  all: the engine would accept the no-fallback watches and serve
-  them by its background polling, "native or nothing" is the
-  plugin's own promise (a reconcile post-check drops such watches
-  even when the engine turns poll-only after the arming - its
-  completion port failed to create); "Native with poll fallback"
-  is the self-healing choice (a folder which cannot run native is
-  watched by CudaText's own background polling until it accepts
-  native again); "Poll only" runs the plugin's OWN repeating timer
-  (the watcher API cannot poll single folders: its fallback flag
-  only covers native failures, its poll-only state is global and
-  app-set - so no engine watch is armed and the app's watched list
-  stays empty): every interval one time-sliced re-scan round of
-  the visible unfolded folders, off while the app is inactive or
-  the panel hidden; "Disabled" watches nothing. The "Poll
-  interval" option serves BOTH poll faces (the engine's and the
-  "Poll only" timer) and the docs say what they should: a LOW
-  interval is expensive and should be avoided (every tick reads
-  every watched folder, on the UI thread in "Poll only"); a
-  HIGHER interval is safe - the refresh-on-interaction re-reads a
-  folder the moment you look at it (cheap in the background, fresh
-  on attention).
-+ CHANGED: the engine's GET_LIST answers (the deactivation suspend,
-  the native-skip cache) are now matched by (path, notify filter),
+  the "Auto-refresh of folders" section) - five modes, every one
+  of them an ENGINE mode through the dirwatch mode API (the
+  plugin passes the mode to DIRWATCH_START and runs no watcher
+  code of its own): "Default" follows CudaText's own option
+  "ui_notif_mode" (its old name was "file_watch"; 'auto' arms
+  native with the poll fallback, 'native' arms native-only,
+  'poll' arms polling - the engine resolves it at START time, so
+  a changed app option re-arms the watches on the next tree
+  change); "Native only" is ReadDirectoryChangesW or nothing -
+  a folder which rejects it is not watched at all (it keeps the
+  refresh-on-interaction, every tree change retries it), and on
+  non-Windows the API rejects the START itself: nothing is
+  watched, and a native-kinded record is never served by polling
+  - the engine kills it with one ERROR event instead;
+  "Native with poll fallback" is the self-healing choice (a
+  folder which cannot run native is watched by the engine's own
+  background polling until it accepts native again); "Poll only"
+  never tries the native API - the engine's watcher thread polls
+  the watched (expanded) folders at the "Poll interval" option
+  and reports real changes as events; "Disabled" watches
+  nothing. The "Poll interval" option is the interval the
+  watches pass to START: used only by the poll faces, ignored by
+  the native ones. A LOW interval is expensive and should be
+  avoided (every interval, one background folder listing per
+  watched expanded folder, in the engine's watcher thread); a
+  HIGHER interval is safe - the refresh-on-interaction re-reads
+  a folder the moment you look at it (cheap in the background,
+  fresh on attention).
++ CHANGED: the engine's GET_LIST answers (the deactivation
+  suspend, the native-skip cache) are matched by our own RECORD,
   never by path alone - the dir_watch4 engine keys its folder
-  records by (path, recursive, filter), so another watcher's
-  record of the same folder (the app's own opened-file watching
-  uses its own mask) is a different record and must not decide
-  our watch's fate.
-+ CHANGED: the '.gitignore' files of the root nodes are no longer
-  re-read on every scan start (the watcher's "Poll only" mode made
-  that a re-read per tick - the 1-second cache was always expired
-  by then): each root's file is stat-checked (at most once a
-  second) and READ + parsed only when its (mtime, size) changed on
-  disk. The masks are still applied on every scan - against the
-  cached parse, pure in-memory work (they decide which rows exist;
-  a diff must use the same rules on both sides).
+  records by (path, recursive, filter, kind) and each record's
+  'watches' field names the kinds of the watches sitting on it,
+  so another watcher of the same folder (the app's own
+  opened-file watching with its own mask, another plugin's poll
+  watch) is a different record and must not decide our watch's
+  fate.
++ CHANGED: the '.gitignore' files of the root nodes are asked
+  for only when a refresh actually happens - the plugin has NO
+  periodic asker anymore (every watcher mode is served by the
+  engine, only real changes arrive as events), so the snapshot
+  is requested by the scan paths alone. Each root's file is
+  stat-checked (at most once a second - one refresh round of
+  many folders costs one stat per root) and READ + parsed only
+  when its (mtime, size) changed on disk. The masks are still
+  applied on every scan - against the cached parse, pure
+  in-memory work (they decide which rows exist; a diff must use
+  the same rules on both sides).
 + ADDED: the NATIVE SKIP of the lazy interaction triggers - a
   folder whose watch runs ReadDirectoryChangesW right now needs no
   click/key-navigation re-scan: every disk change of the level
@@ -84,10 +88,11 @@
   completion port - instant), the engine's own background poll
   on Linux/macOS and on folders which reject the native API
   (there is no OS gate in the plugin, the poll face IS the
-  watcher there). Watches are armed with the poll fallback (a
+  watcher there). Watches are armed per the MODE option (a
   network folder which rejects the native API - SMB1 servers,
   some NAS, a share which drops offline - silently degrades to
-  the engine's poll and heals back by itself). Expanded-but-EMPTY
+  the engine's poll under "Native with poll fallback" and heals
+  back by itself). Expanded-but-EMPTY
   folders are watched too - the first file landing in an empty
   folder is exactly the change a tree wants to catch. MODIFIED
   events (pure content saves) are dropped unless the tree is
@@ -113,19 +118,21 @@
   interval, milliseconds" option (default 60000; 0 = the app's
   "ui_notif_time"; used only by the poll faces - small values
   are expensive where polling is the only face: every interval,
-  one background folder listing per watched folder).
+  one background folder listing per watched expanded folder, in
+  the engine's watcher thread).
 + ADDED: SUSPEND/RESUME around the app's deactivation: the
   watches served by POLLING are stopped when CudaText goes to the
   background (a poll is a cost which runs whether or not anything
-  changed, and nobody looks at the tree of a backgrounded app;
-  which watches poll is the engine's answer - GET_STATE
-  POLL_ONLY stops them all, NATIVE_FALLBACK asks the new
-  DIRWATCH_GET_LIST and stops only the 'poll' records), the
-  watches served by ReadDirectoryChangesW stay armed (the kernel
-  queues their events, the idle cost is near zero); on
-  activation the app-focus round re-reads the visible levels and
-  its head reconcile re-arms the rest with fresh silent
-  snapshots.
+  changed, and nobody looks at the tree of a backgrounded app).
+  Which of OUR watches poll is answered per record by
+  DIRWATCH_GET_LIST - never by GET_STATE, which summarizes the
+  whole engine (other plugins' and the app's records included):
+  only the records matched as our own with mode 'poll' are
+  stopped. The watches served by ReadDirectoryChangesW stay
+  armed (the kernel queues their events, the idle cost is near
+  zero); on activation the app-focus round re-reads the visible
+  levels and its head reconcile re-arms the rest with fresh
+  silent snapshots.
 + REMOVED: the plugin's own TIMER POLL - the engine's own
   background poll IS the plugin's poll wherever a native watch
   cannot run, and Project Manager ships with the API as a

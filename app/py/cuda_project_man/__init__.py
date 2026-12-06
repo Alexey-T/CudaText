@@ -1354,57 +1354,62 @@ class Command:
         "always_sync": False,
         # lazy auto-refresh of the tree (see projman_autorefresh):
         # re-scan the folder under a click / the resting key selection /
-        # the visible unfolded folders on focus return; default on - it
+        # the expanded unfolded folders on focus return; default on - it
         # costs one scandir per user interaction and never rebuilds an
-        # unchanged level. In the watcher's 'poll' mode this option is
-        # the freshness net between the (possibly slow) ticks - see
+        # unchanged level. In the watcher's polling modes this option is
+        # the freshness net between the (possibly slow) poll ticks - see
         # 'watcher_mode' below
         "autorefresh": True,
         # the folder watcher's MODE - the event-driven half of the
         # 'Auto-refresh of folders' options, INDEPENDENT of
         # 'autorefresh' (the lazy interaction triggers): CudaText's
-        # dirwatch API reports real disk changes of the tree's OPEN
-        # folders and the plugin refreshes the visible levels at
-        # once - see projman_dirwatch. Project Manager is a builtin
-        # of the same builds that carry the API, so there is no
-        # fallback: Windows watches natively
-        # (ReadDirectoryChangesW, instant), other systems - and any
-        # Windows folder which cannot run native - are served by the
-        # engine's own background poll. While the app is inactive,
-        # the polled watches are suspended and re-armed (with the
-        # visible levels re-read) on return; native watches stay
-        # armed. The values (a dropdown in the options dialog):
-        # - 'default' - follow the app's own "file_watch" option:
-        #   'auto'/'poll' arm with the poll fallback, 'native' arms
-        #   native-only
-        # - 'native' - native only: a folder which cannot run
-        #   ReadDirectoryChangesW is not watched, it keeps the
-        #   interaction triggers; and where NO folder can run it
-        #   (non-Windows, the app's file_watch='poll') nothing is
-        #   watched at all - native or nothing
-        # - 'native_fallback' - native with the engine's poll as the
-        #   fallback face (self-healing network shares)
-        # - 'poll' - the plugin's OWN repeating poll timer (the
-        #   engine has no per-watch "force poll" switch); the
-        #   'watcher_interval' option is its cadence - a HIGH value
-        #   is fine there, the 'autorefresh' triggers cover the
-        #   attention between ticks
+        # dirwatch API reports real disk changes of the tree's open
+        # (unfolded) folders and the plugin refreshes the visible
+        # levels at once - see projman_dirwatch. Every mode but
+        # 'disabled' arms ENGINE watches (the dir_watch4 mode API -
+        # the engine's watcher thread does every poll, the plugin
+        # runs no timer of its own); Project Manager is a builtin of
+        # the same builds that carry the API, so there is no
+        # fallback. While the app is inactive, the polled watches
+        # are suspended and re-armed (with the visible levels
+        # re-read) on return; native watches stay armed. The values
+        # (a dropdown in the options dialog) map to the API's
+        # DIRWMODE_* modes:
+        # - 'default' - DIRWMODE_DEFAULT: the engine resolves the
+        #   app's own "ui_notif_mode" option at START time ('auto' =
+        #   native with poll fallback, 'native' = native only,
+        #   'poll' = polling; non-Windows always polls - the app
+        #   itself polls there)
+        # - 'native' - DIRWMODE_NATIVE, native or nothing: on
+        #   non-Windows START returns False and nothing is watched;
+        #   a Windows folder which rejects ReadDirectoryChangesW
+        #   fails the START (or dies with a DIRWEVENT_ERROR event
+        #   later) and keeps the interaction triggers until the next
+        #   reconcile retries it
+        # - 'native_fallback' - DIRWMODE_NATIVE_FALLBACK, the
+        #   self-healing choice (a folder which cannot run native
+        #   degrades to the engine's own poll; non-Windows runs the
+        #   whole mode as poll)
+        # - 'poll' - DIRWMODE_POLL: the engine's watcher thread
+        #   time-stamp-polls every watch, the native API is never
+        #   tried
         # - 'disabled' - no watcher at all
         "watcher_mode": "default",
         # the interval of the watcher's POLL faces, milliseconds -
         # one background directory listing per watched folder per
-        # interval (native watches ignore it). Used wherever watching
-        # runs by polling: the engine's poll face (non-Windows
-        # systems, folders which rejected or degraded from the native
-        # API) and the 'poll' watcher mode's own timer. The default
+        # interval, in the engine's watcher thread (native watches
+        # ignore it). Used wherever watching runs by polling: the
+        # 'poll' watcher mode, non-Windows systems, and Windows
+        # folders which degraded from the native API. The default
         # 60 s is noise even on big trees, and the freshness between
         # ticks is covered by the 'autorefresh' interaction triggers
         # - which is exactly why a high value is the sane choice.
-        # 0 means "the app's ui_notif_time" (the same knob which
-        # governs the notices of external changes of opened tabs - a
-        # few seconds), and values below 50 are raised to 50. Small
-        # values are EXPENSIVE where polling is the only face: each
-        # interval costs one folder listing per watched folder
+        # 0 means "the app's interval" (ui_notif_time - the same
+        # knob which governs the notices of external changes of
+        # opened tabs, a few seconds), and values below 50 are
+        # raised to 50. Small values are EXPENSIVE where polling is
+        # the only face: each interval costs one folder listing per
+        # watched folder
         "watcher_interval": 60000,
         "on_start": False,
         "on_start_activate": False,
@@ -1552,24 +1557,14 @@ class Command:
 
     #--- native folder watcher (see projman_dirwatch) -----
     #: the FolderWatcher manager while the engine watcher runs (any
-    #: 'watcher_mode' except 'poll' and 'disabled' - an INDEPENDENT
-    #: trigger of the scan pipeline, not a child of 'autorefresh');
-    #: None in the other modes - the 'poll' mode's own timer or the
-    #: interaction triggers are then the whole story
+    #: 'watcher_mode' except 'disabled' - an INDEPENDENT trigger of
+    #: the scan pipeline, not a child of 'autorefresh'; the 'poll'
+    #: mode is an ENGINE mode now too, the dirwatch API polls it)
     _dirwatch = None
     #: one status-bar announcement per tree rebuild: the reconcile
     #: says "folder watcher active" once when it armed the first
     #: watches, further reconciles stay silent
     _dirwatch_announced = False
-    #: True while the 'poll' mode's own repeating timer runs (the
-    #: plugin-side poll - the engine has no per-watch "force poll"
-    #: switch, see projman_dirwatch.uses_plugin_poll)
-    _dirwatch_poll_on = False
-    #: the interval (ms) the running poll timer was armed with: an
-    #: unchanged interval must NOT restart the timer (a restart at
-    #: every reconcile would keep re-anchoring the phase and could
-    #: starve a long interval), a changed one restarts it
-    _dirwatch_poll_ms = 0
     #: folder paths of watcher events which arrived while a drag, a
     #: filter session or the applier's own refill owned the tree: the
     #: tree must not change mid-gesture, but a REAL disk change is
@@ -1603,8 +1598,9 @@ class Command:
     #: (exponential, capped - see _ar_breaker_strike)
     _ar_breaker = None
     #: True while CudaText is the ACTIVE app (on_app_activate sets
-    #: it, on_app_deactivate clears it): the poll round skips itself
-    #: while the app is in the background
+    #: it, on_app_deactivate clears it): the watcher events of the
+    #: inactive gap are dropped while it is False (the app-focus
+    #: round re-reads the truth on return)
     _ar_app_active = True
     #: True while the auto-refresh applies its rows to the tree:
     #: blocks its own tree_on_unfold hook (TREE_ITEM_UNFOLD below would
@@ -5231,75 +5227,35 @@ class Command:
     #------------- native folder watcher (see projman_dirwatch)
 
     def _dirwatch_reconcile(self):
-        """Route the folder watcher to the CURRENT 'watcher_mode' and,
-        in the engine modes, match the folder watches to the CURRENT
-        tree (the event-driven auto-refresh trigger, INDEPENDENT of
-        the 'autorefresh' interaction triggers - see projman_dirwatch:
-        Windows watches natively, the other OSes and the
-        native-rejecting folders are served by the engine's own
-        background poll). Runs at every tree shape change (full
-        refresh, fold/unfold debounced, options apply, panel init)
-        and at the head of every app-focus round - which also makes
-        it the RESUME half of the deactivation suspend: a watch
-        stopped by _dirwatch_suspend_poll is simply absent from the
+        """Match the folder watcher to the CURRENT 'watcher_mode' and
+        the CURRENT tree (the event-driven auto-refresh trigger,
+        INDEPENDENT of the 'autorefresh' interaction triggers - see
+        projman_dirwatch: every mode but 'disabled' arms ENGINE
+        watches through the dir_watch4 mode API - 'default' passes
+        DIRWMODE_DEFAULT and the engine resolves the app's own
+        "ui_notif_mode", 'native'/'native_fallback'/'poll' pass
+        their DIRWMODE_* constant; the engine's watcher thread does
+        every poll, the plugin runs no timer of its own). Runs at
+        every tree shape change (full refresh, fold/unfold
+        debounced, options apply, panel init) and at the head of
+        every app-focus round - which also makes it the RESUME half
+        of the deactivation suspend: a watch stopped by
+        _dirwatch_suspend_poll is simply absent from the
         bookkeeping, and the diff STARTs it again. A tree
         mid-gesture (drag, filter, apply) is not a stable state -
         the reconcile waits for the next chance. 'disabled' stops
-        everything; 'poll' stops the engine watches and keeps the
-        plugin's own poll timer armed; a NATIVE-ONLY mode where the
-        engine cannot run native at all (non-Windows, the app's
-        file_watch='poll' - see projman_dirwatch.native_possible)
-        arms NOTHING and says so once. Announces the watcher once
-        per tree rebuild."""
+        everything. Announces the watcher once per tree rebuild:
+        "active (N folders, native/polled)" when watches armed - or
+        "off (native watching is not available)" in the 'native'
+        mode where NOTHING could arm (non-Windows: the API contract
+        says START itself returns False there; or the engine's
+        completion port failed to create on Windows) - the
+        interaction triggers and the focus round keep the tree
+        correct either way."""
         if not _dw.available(self):
-            if self._dirwatch is not None or self._dirwatch_poll_on \
-                    or self._dirwatch_deferred:
+            if self._dirwatch is not None or self._dirwatch_deferred:
                 self._dirwatch_stop_all()
             return
-        if _dw.uses_plugin_poll(self):
-            # 'poll': no engine watches at all - stop any left from a
-            # previous mode, drop the deferred set (its events
-            # belonged to engine watches), keep the poll timer armed
-            # (the tick re-reads the visible folders at the interval)
-            if self._dirwatch is not None:
-                self._dirwatch.stop_all()
-                self._dirwatch = None
-            self._dirwatch_deferred = None
-            self._dirwatch_poll_arm()
-            if not self._dirwatch_announced:
-                n = len(_dw.desired_folders(self)) if self.tree else 0
-                if n:
-                    self._dirwatch_announced = True
-                    msg_status(_('Project Manager: folder watcher '
-                                 'active (%d folders, plugin timer)')
-                               % (n,))
-            return
-        if _dw.native_only(self) and not _dw.native_possible():
-            # a NATIVE-ONLY arming (the 'native' mode, or 'default'
-            # with the app's file_watch='native') where the engine
-            # cannot serve a native watch AT ALL: non-Windows, or the
-            # app's own file_watch='poll' (the engine's global
-            # poll-only state). The engine would ACCEPT the watches
-            # and serve them by its background polling - not what
-            # "Native only" promises - so NOTHING is armed: the tree
-            # keeps the interaction triggers, and the focus round
-            # (the watcher's healing net) stays on. Stop anything a
-            # previous mode/state left armed, drop the deferred set
-            # (its events belonged to engine watches), disarm the
-            # plugin poll timer (a previous 'poll' mode).
-            self._dirwatch_poll_disarm()
-            if self._dirwatch is not None:
-                self._dirwatch.stop_all()
-                self._dirwatch = None
-            self._dirwatch_deferred = None
-            if not self._dirwatch_announced:
-                self._dirwatch_announced = True
-                msg_status(_('Project Manager: folder watcher off '
-                             '(native watching is not available)'))
-            return
-        # an engine mode: the plugin's own poll timer (if a previous
-        # mode ran it) is off, the engine's watches follow the tree
-        self._dirwatch_poll_disarm()
         if self._autorefresh_blocked(watcher=True):
             # no tree / mid-drag / filter active / rows being applied:
             # the tree is not in a stable state, the watches must not
@@ -5308,22 +5264,27 @@ class Command:
             return
         if self._dirwatch is None:
             self._dirwatch = _dw.FolderWatcher(self)
-        n = self._dirwatch.reconcile()
-        if n and not self._dirwatch_announced:
+        armed, wanted = self._dirwatch.reconcile()
+        if armed and not self._dirwatch_announced:
             self._dirwatch_announced = True
             # the suffix tells the user which face of the engine
             # serves the watches: ', native' (ReadDirectoryChangesW
-            # handles at least one folder) or ', polled' (non-Windows
-            # or the app option file_watch='poll' - the engine's
-            # background poll serves every watch)
-            try:
-                suffix = self._dirwatch.mode_suffix()
-            except Exception:
-                # intentional silence: the announcement must never
-                # break on an engine hiccup
-                suffix = ''
+            # serves at least one of our watches) or ', polled'
+            # (the engine's background poll serves them all)
             msg_status(_('Project Manager: folder watcher active'
-                         ' (%d folders%s)') % (n, suffix))
+                         ' (%d folders%s)')
+                       % (armed, self._dirwatch.mode_suffix()))
+        elif not armed and wanted \
+                and _dw.mode_of(self) == 'native':
+            # the 'native' mode with every START rejected: non-Windows
+            # (START itself returns False there - the API contract),
+            # or the engine's completion port could not be created.
+            # Nothing can run native - say so once; the folders keep
+            # the interaction triggers and the focus round
+            if not self._dirwatch_announced:
+                self._dirwatch_announced = True
+                msg_status(_('Project Manager: folder watcher off '
+                             '(native watching is not available)'))
         # the tree is stable now: the events which arrived while a
         # gesture owned it are real disk changes - queue them
         self._dirwatch_pump_deferred()
@@ -5341,60 +5302,6 @@ class Command:
     def _dirwatch_fire(self, tag=''):
         """The debounced reconcile (see _dirwatch_schedule)."""
         self._dirwatch_reconcile()
-
-    def _dirwatch_poll_arm(self):
-        """(Re)arm the 'poll' mode's own repeating timer. The interval
-        is the plugin-side poll cadence (projman_dirwatch.
-        plugin_poll_interval - the 'watcher_interval' option, 0 = the
-        app's ui_notif_time). An UNCHANGED interval never restarts
-        the timer: the reconcile runs at every shape change and every
-        app-focus round, and a restart at each of them would keep
-        re-anchoring the phase until a long interval starved."""
-        if not self.tree:
-            self._dirwatch_poll_disarm()
-            return
-        ms = _dw.plugin_poll_interval(self)
-        if self._dirwatch_poll_on and ms == self._dirwatch_poll_ms:
-            return
-        self._dirwatch_poll_disarm()
-        timer_proc(TIMER_START, self._dirwatch_poll_tick, ms)
-        self._dirwatch_poll_on = True
-        self._dirwatch_poll_ms = ms
-
-    def _dirwatch_poll_disarm(self):
-        """Stop the 'poll' mode's timer (mode switch, deactivation,
-        teardown) - a cheap no-op when it is not running."""
-        if self._dirwatch_poll_on:
-            timer_proc(TIMER_STOP, self._dirwatch_poll_tick, 0)
-            self._dirwatch_poll_on = False
-        self._dirwatch_poll_ms = 0
-
-    def _dirwatch_poll_tick(self, tag=''):
-        """One round of the 'poll' mode's own poll: queue every
-        visible unfolded folder (desired_folders - the same watch-set
-        walk the engine modes arm) for a re-scan through the shared
-        pipeline - the per-folder TTL dedupes, the breaker protects,
-        the time-sliced scanner keeps the UI alive. The audience
-        rules are stricter than the engine events' - deliberately:
-        the ENGINE already did its disk read when it delivers an
-        event (applying it to a hidden tree is cheaper than healing
-        the drop later), while this poll is ABOUT to spend UI-thread
-        disk reads, so a backgrounded app or a hidden panel skips the
-        round entirely (the app-focus round re-reads on return, the
-        panel-show round on show)."""
-        if not _dw.uses_plugin_poll(self):
-            # the mode changed under the timer: stop it (the
-            # reconcile of the new mode armed its own watcher)
-            self._dirwatch_poll_disarm()
-            return
-        if self._autorefresh_state_blocked():
-            return
-        if not self._ar_app_active:
-            return
-        if not self._panel_is_visible():
-            return
-        for p in _dw.desired_folders(self):
-            self._autorefresh_queue(p)
 
     def _dirwatch_pump_deferred(self):
         """Queue the watcher events which arrived while a drag, a
@@ -5420,15 +5327,13 @@ class Command:
             self._autorefresh_queue(p, watcher=True)
 
     def _dirwatch_stop_all(self):
-        """Stop every watch and timer of the folder watcher (the
-        'disabled' mode, app exit): the engine-side watches are
-        released by DIRWATCH_STOP, the plugin's own poll timer and
-        the reconcile debounce are stopped, the deferred events are
-        dropped (a dead trigger needs no healing), and the manager
-        is dropped - a later reconcile (if the watcher comes back
-        on) builds everything fresh."""
+        """Stop every watch of the folder watcher (the 'disabled'
+        mode, app exit): the engine-side watches are released by
+        DIRWATCH_STOP, the reconcile debounce is stopped, the
+        deferred events are dropped (a dead trigger needs no
+        healing), and the manager is dropped - a later reconcile (if
+        the watcher comes back on) builds everything fresh."""
         timer_proc(TIMER_STOP, self._dirwatch_fire, 0)
-        self._dirwatch_poll_disarm()
         self._dirwatch_deferred = None
         if self._dirwatch is not None:
             self._dirwatch.stop_all()
@@ -5436,19 +5341,19 @@ class Command:
 
     def _dirwatch_suspend_poll(self):
         """App deactivation (on_app_deactivate): stop the watches the
-        engine serves BY POLLING - and the 'poll' mode's own timer
-        (the same cost shape: a poll runs whether or not anything
-        changed, one directory listing per watched folder per
-        interval) - a backgrounded app has nobody looking at the
-        tree. The watches served by ReadDirectoryChangesW stay
-        armed: the kernel queues their events, the idle cost is a
-        wakeup per REAL change. Events of the inactive gap are
-        dropped by _dirwatch_event on purpose; the tree does not
-        need them - the app-focus round which follows on_app_activate
-        re-reads the visible levels from disk (the truth), and its
-        head reconcile re-arms these very watches with a fresh silent
-        snapshot. Never raises."""
-        self._dirwatch_poll_disarm()
+        engine serves BY POLLING (a poll is a cost which runs
+        whether or not anything changed, one directory listing per
+        watched folder per interval in the engine's watcher thread) -
+        a backgrounded app has nobody looking at the tree, whatever
+        watcher mode armed them ('poll' watches, non-Windows
+        watches, degraded fallback records). The watches served by
+        ReadDirectoryChangesW stay armed: the kernel queues their
+        events, the idle cost is a wakeup per REAL change. Events of
+        the inactive gap are dropped by _dirwatch_event on purpose;
+        the tree does not need them - the app-focus round which
+        follows on_app_activate re-reads the visible levels from
+        disk (the truth), and its head reconcile re-arms these very
+        watches with a fresh silent snapshot. Never raises."""
         if self._dirwatch is None:
             return
         try:
@@ -5470,12 +5375,12 @@ class Command:
         changed after the last reconcile - only folders with a LIVE
         watch react); DIRWEVENT_ERROR is handled FIRST, before every
         other guard - it is not a disk change but the engine DROPPING
-        the watch (a no-fallback watcher degraded - the 'native'
+        the watch (a native-only watch degraded - the 'native'
         mode's normal path for a folder which lost
-        ReadDirectoryChangesW; impossible for the fallback modes),
-        and it must run whatever the audience: a dead watch must not
-        sit in the bookkeeping (reconcile skips the keys it believes
-        armed). Then: a drag/filter/apply owns the tree - the event
+        ReadDirectoryChangesW; impossible for the fallback and poll
+        kinds), and it must run whatever the audience: a dead watch
+        must not sit in the bookkeeping (reconcile skips the keys it
+        believes armed). Then: a drag/filter/apply owns the tree - the event
         is DEFERRED, not dropped (see _dirwatch_pump_deferred); the
         app must be ACTIVE - a background app's events are dropped
         on purpose, the app-activate content round makes the tree
@@ -9384,15 +9289,20 @@ class Command:
         The READ is stat-validated, not timed: a scan start needs the
         masks (they decide which rows exist - a diff against a
         snapshot computed with different masks would be wrong), but a
-        '.gitignore' changes ~never, so re-reading it on every scan
-        start - which the watcher's 'poll' mode does on every tick,
-        the old 1-second cache always expired by then - was pure
-        waste. Now each root's file is STAT-ed (one metadata syscall,
-        at most once a second - the burst short-circuit) and READ +
-        PARSED only when its (mtime_ns, size) changed on disk, the
-        project's roots changed, or it was never read. The APPLY
-        still runs on every scan - against the cached masks, which is
-        pure in-memory string work per entry."""
+        '.gitignore' changes ~never, so reading it more than once
+        per change would be pure waste. The plugin has NO periodic
+        asker anymore: since the watcher's 'poll' mode runs in the
+        engine (only real changes arrive as events), a scan - and
+        with it this snapshot - starts only when a folder actually
+        REFRESHES (a watcher event, an interaction trigger, a focus
+        round, a tree build). Each root's file is STAT-ed (one
+        metadata syscall, at most once a second - the burst
+        short-circuit which keeps one refresh round of many folders
+        to one stat per root) and READ + PARSED only when its
+        (mtime_ns, size) changed on disk, the project's roots
+        changed, or it was never read. The APPLY still runs on every
+        scan - against the cached masks, which is pure in-memory
+        string work per entry."""
         if not self.options.get('gitignore', False):
             return []
         roots = tuple(str(n) for n in self.project.get('nodes', []) or [])
@@ -11656,16 +11566,15 @@ class Command:
         Two things happen: the audience flag falls (the event
         handler drops the events of a background app - its tree
         slices would steal CPU from the user's foreground work),
-        and everything which runs by POLLING is suspended
-        (_dirwatch_suspend_poll): the engine's poll-faced watches -
-        a poll is a cost which runs whether or not anything changed
-        (one directory listing per watched folder per interval) - and
-        the 'poll' watcher mode's own timer (the same cost shape);
-        nobody looks at the tree of a backgrounded app. The watches
-        served by ReadDirectoryChangesW stay armed - the kernel
-        queues their events, the idle cost is near zero - and
-        on_app_activate re-reads the visible levels and re-arms the
-        rest."""
+        and the watches the engine serves BY POLLING are suspended
+        (_dirwatch_suspend_poll): a poll is a cost which runs
+        whether or not anything changed (one directory listing per
+        watched folder per interval in the engine's watcher thread),
+        and nobody looks at the tree of a backgrounded app -
+        whatever watcher mode armed them. The watches served by
+        ReadDirectoryChangesW stay armed - the kernel queues their
+        events, the idle cost is near zero - and on_app_activate
+        re-reads the visible levels and re-arms the rest."""
         self._ar_app_active = False
         self._dirwatch_suspend_poll()
 
