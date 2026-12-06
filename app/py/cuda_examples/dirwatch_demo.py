@@ -3,7 +3,8 @@
 Commands in this module:
   - "dirwatch demo: watch folder"   asks for a folder, starts watching it
   - "dirwatch demo: watch subtree"  like above, but recursive, content-changes only
-  - "dirwatch demo: watch file"     asks for a file, watches only that file
+  - "dirwatch demo: watch file"     asks for a file, watches it (its parent folder
+                                     is watched, events filtered to that filename)
   - "dirwatch demo: stop watching"  stops the current watch
 
 Windows uses ReadDirectoryChangesW; folders which reject that API (e.g. some
@@ -19,23 +20,23 @@ TAG = 'dirwatch_demo'
 _callback = None  # keep a reference so the callable is not garbage-collected
 
 _names_actions = {
-    DIRWATCH_EVENT_ADDED: 'ADDED',
-    DIRWATCH_EVENT_REMOVED: 'REMOVED',
-    DIRWATCH_EVENT_MODIFIED: 'MODIFIED',
-    DIRWATCH_EVENT_RENAMED: 'RENAMED',
-    DIRWATCH_EVENT_ERROR: 'ERROR',
+    DIRWEVENT_ADDED: 'ADDED',
+    DIRWEVENT_REMOVED: 'REMOVED',
+    DIRWEVENT_MODIFIED: 'MODIFIED',
+    DIRWEVENT_RENAMED: 'RENAMED',
+    DIRWEVENT_ERROR: 'ERROR',
     }
 _names_states = {
-    DIRWATCH_STATE_OFF: 'off',
-    DIRWATCH_STATE_POLL_ONLY: 'polling only',
-    DIRWATCH_STATE_NATIVE: 'native API',
-    DIRWATCH_STATE_NATIVE_FALLBACK: 'native API + polling fallback',
+    DIRWSTATE_OFF: 'off',
+    DIRWSTATE_POLL_ONLY: 'polling only',
+    DIRWSTATE_NATIVE: 'native API',
+    DIRWSTATE_NATIVE_FALLBACK: 'native API + polling fallback',
     }
 
 
 def _on_event(tag, path, filename, action, native, is_dir):
     src = 'ReadDirectoryChangesW' if native else 'polling'
-    if action == DIRWATCH_EVENT_ERROR:
+    if action == DIRWEVENT_ERROR:
         msg_status('[{}] watch was dropped: native API failed and fallback is off'.format(tag))
         return
     kind = 'folder' if is_dir else 'file'
@@ -63,23 +64,23 @@ class Command:
         if not folder:
             return
         # defaults: non-recursive, poll fallback on, app poll interval
-        _start(folder=folder, tag=TAG)
+        _start(path=folder, tag=TAG)
 
     def watch_subtree(self):
         folder = dlg_dir('')
         if not folder:
             return
         # recursive, only saved-content changes, poll every 500 ms if needed
-        _start(folder=folder, tag=TAG, recursive=True,
-               filter=DIRWATCH_NOTIFY_LAST_WRITE, interval=500)
+        _start(path=folder, tag=TAG, recursive=True,
+               filter=DIRWFILTER_LAST_WRITE, interval=500)
 
     def watch_file(self):
         fname = dlg_file('', '', '', '')
         if not fname:
             return
-        folder = os.path.dirname(fname)
-        # watch the parent folder, but report only this filename
-        _start(folder=folder, tag=TAG, filename=os.path.basename(fname))
+        # path can name a file: its parent folder is watched,
+        # events are filtered to that filename
+        _start(path=fname, tag=TAG)
 
     def stop_watching(self):
         global _callback
