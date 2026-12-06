@@ -1,16 +1,14 @@
 """Lazy auto-refresh of the project tree (issues #6721/#6328):
 
-Folders are re-scanned at the MOMENTS the user interacts with the tree,
-never in the background: no watcher threads, no per-plugin monitors
-(what the #6721 discussion converged on). The principle is the old
-"lazy consistency" idea - refresh what the user is looking at, when you
-look at it - taken all the way: the lazy refreshes are the ONLY
-mechanism here, not a fallback beside a watcher (CudaText's core
-watcher is a separate story, #6328).
+Folders are re-scanned at the MOMENTS the user interacts with the
+tree, or when CudaText's dirwatch API reports a real disk change
+(the engine watcher, see projman_dirwatch). No per-plugin watcher
+threads, no per-plugin timers (what the #6721 discussion converged
+on): the plugin's own periodic poll is GONE - the engine's own
+background poll serves exactly that role wherever a native watch
+cannot run, off the UI thread and in Pascal.
 One re-scan is ONE os.scandir of ONE folder plus an in-memory list
-compare - #6328's point: a readdir+compare is cheap; a native watcher
-only matters for changes which happen while nobody touches the tree,
-and that case stays for the core's watcher (issue #6328).
+compare - #6328's point: a readdir+compare is cheap.
 
 TRIGGERS (each one guarded - see _autorefresh_blocked):
 
@@ -28,9 +26,9 @@ TRIGGERS (each one guarded - see _autorefresh_blocked):
   that file's PARENT folder). The selection must really have MOVED
   since the previous request (a key event which kept the same node is
   not a navigation).
-- FOCUS RETURN (on_app_activate - the app-activation event): the
-  user came back from the file manager/terminal/browser, the tree is
-  stalest now. Two halves, at most once per
+- FOCUS RETURN (on_app_activate - the app-activation event) and the
+  panel's re-show (do_show): the user came back to the app / opened
+  the panel, the tree is stalest now. Two halves, at most once per
   AUTOREFRESH_FOCUS_MIN_SEC seconds (the repeated app-focus spam of
   the user alt-tabbing is then free):
   * the EXISTENCE pass over every root node (focus_roots_existence):
@@ -41,6 +39,16 @@ TRIGGERS (each one guarded - see _autorefresh_blocked):
     deeper), at most AUTOREFRESH_FOCUS_MAX_DIRS of them. A FOLDED
     level is never content-scanned: it shows no rows, the expand
     re-reads it the moment the user opens it.
+  The same round is the WATCHER's healing net: the events of a
+  background app are dropped on purpose (nobody sees the tree), and
+  re-reading the visible levels from disk on return produces their
+  RESULT directly - the tree needs to be CORRECT, not to have seen
+  every event.
+- WATCHER EVENTS (projman_dirwatch, the engine's dirwatch API):
+  the event-driven trigger - the folder whose disk changed is queued
+  like any interaction would queue it. Independent of the
+  'autorefresh' option: either trigger alone drives the same scan
+  pipeline below.
 
 WHAT is re-scanned: only the folder itself - never its parents, never
 its siblings, never anything recursive; expanded SUB-folders are not
@@ -156,27 +164,6 @@ BREAKER_BASE_SEC = 30
 #: ...capped at this (half an hour), so a permanently sick folder is
 #: re-probed at most once per window instead of being dropped forever
 BREAKER_MAX_SEC = 1800
-#: the poll-round budget: with at least this many folders sitting in
-#: the breaker's penalty box the environment (not the tree) is the
-#: problem, and the optional polling round skips itself entirely -
-#: the interaction triggers keep working for the healthy folders
-BREAKER_MAX_LIVE = 5
-
-#: the optional lightweight POLLING mode (the 'polling' option, on
-#: a plain repeating timer): every 'polling_seconds' (60 by default,
-#: never below 5) it runs EXACTLY the two cheap halves of the focus
-#: round - the existence pass over every root node (one
-#: os.path.exists per root) and a one-level scandir of the root
-#: folders of the UNFOLDED nodes (see polling_round_folders) - and
-#: only when there is an audience: the app ACTIVE (on_app_deactivate
-#: clears the flag, the poll of a background app is pure disk noise)
-#: and the panel VISIBLE (a hidden panel shows no rows worth
-#: refreshing). It is lightweight by construction: no watchers, no
-#: background threads, no recursive walks - a few stats of what the
-#: tree already shows, every minute. Disabled ('polling': False) the
-#: zero-cost interaction-driven model stays exactly as it is.
-POLLING_DEFAULT_SEC = 60
-POLLING_MIN_SEC = 5
 
 #: keys which MOVE the tree selection and can therefore land on a
 #: folder (letters belong to the type-ahead, they never move it);
@@ -348,39 +335,6 @@ def focus_round_folders(cmd):
     focus round DOES do for root nodes is the CHEAP existence pass
     (focus_roots_existence): one os.path.exists per root, no scandir,
     flipping the red dead-icon on/off - see there."""
-    res = []
-    if not cmd.tree:
-        return res
-    limit = AUTOREFRESH_FOCUS_MAX_DIRS
-
-    def walk(node):
-        for it in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, node) or []:
-            if len(res) >= limit:
-                return
-            d = it.get('data', '')
-            if not d or not it.get('sub_items'):
-                continue
-            prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS, it['id'])
-            if prop and not prop.get('folded', True):
-                res.append(d)
-                walk(it['id'])
-
-    items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
-    if items:
-        walk(items[0]['id'])
-    return res
-
-
-def polling_round_folders(cmd):
-    """The POLLING round's scan list: the ROOT FOLDERS of the
-    tree's UNFOLDED nodes - one level each, no recursion. This is
-    deliberately a SUBSET of the focus round's list (which walks
-    the whole visible tree, at most AUTOREFRESH_FOCUS_MAX_DIRS of
-    it): the poll only re-reads the top level of what is unfolded,
-    which catches new/gone/renamed children of every open folder
-    cheaply; deeper levels keep being refreshed by the interaction
-    triggers (expand, click, keys, focus) as always. Every entry is
-    the 'data' path of an unfolded node with children."""
     res = []
     if not cmd.tree:
         return res

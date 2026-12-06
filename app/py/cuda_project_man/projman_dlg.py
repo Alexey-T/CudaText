@@ -692,9 +692,9 @@ def dialog_config(op):
     hint(_('UI font size: the buttons and the tree/list of the panel and the Favorites window.'))
     hint(_('Edit font size: every field where you type - the filter fields and the edit rows of these dialogs.'))
 
-    #--------- folder auto-refresh: BOTH refresh options in ONE group
-    # (they are the two halves of one feature - WHEN the tree re-scans
-    # folders: while the user works with the tree, and/or on a timer).
+    #--------- folder auto-refresh: the refresh options in ONE group
+    # (they are the answers to one question - WHEN the tree re-scans
+    # folders: on interactions, on real disk-change events, or both).
     # The autorefresh check moved here from the 'Project tree' section
     # (that section is about WHAT is shown - ignore masks; this one is
     # about WHEN it refreshes). Hints are SHORT SINGLE LINES: a hint
@@ -709,30 +709,29 @@ def dialog_config(op):
     hint(_('Re-reads a folder from disk exactly when you interact with the tree:'))
     hint(_('on click, on expand, on keyboard navigation, on app focus.'))
     hint(_('One quick scan per action, no cost while the tree is untouched.'))
-    check('polling', _('Timer auto-refresh (periodic scan)'),
-          op.get('polling', True))
-    row_edit(_('Period, &seconds:'), 'polling_seconds',
-             str(op.get('polling_seconds', 60)), edit_w=90)
-    hint(_("The timer round is lightweight: it checks the root nodes'"))
-    hint(_('existence and reads one level of the root folders of expanded'))
-    hint(_('nodes only - no background scans, no recursive walks.'))
-    hint(_('Minimum period is 5 seconds.'))
-    hint(_('With the timer off, the first option still refreshes the tree'))
-    hint(_('on every click, key, expand and app focus.'))
 
     check('watcher', _('Folder &watcher (event-driven)'),
           op.get('watcher', True))
     hint(_('The app watches the open folders of the tree and refreshes'))
     hint(_('the visible levels the moment the disk changes: natively'))
-    hint(_("on Windows (ReadDirectoryChangesW, instant), by the app's"))
-    hint(_('own background poll on other systems.'))
-    hint(_('Needs a CudaText build with the dirwatch API (new builds).'))
-    hint(_('Without it (older CudaText, or off) the timer round above'))
-    hint(_('is the fallback. At most 512 folders are watched, the'))
-    hint(_('shallowest first; a folder whose watch cannot be armed'))
-    hint(_('keeps the timer round and the interaction triggers, and is'))
-    hint(_('retried. Changes made while the app is inactive are caught'))
-    hint(_('by the app-focus round.'))
+    hint(_('on Windows (ReadDirectoryChangesW, instant), by the app\'s'))
+    hint(_('own background poll on other systems and on folders which'))
+    hint(_('reject the native API (some network shares).'))
+    hint(_('Independent of the option above: either one alone refreshes'))
+    hint(_('the tree. While CudaText sits in the background, the polled'))
+    hint(_('watches are stopped and the visible levels are re-read on'))
+    hint(_('your return; at most 512 folders are watched, the shallowest'))
+    hint(_('first; a folder whose watch cannot be armed keeps the'))
+    hint(_('interaction triggers and is retried.'))
+
+    row_edit(_('Poll &interval, milliseconds:'), 'watcher_interval',
+             str(op.get('watcher_interval', 60000)), edit_w=90)
+    hint(_('Used only where watching runs by polling (non-Windows systems,'))
+    hint(_('folders which rejected the native API): every interval, one'))
+    hint(_('background folder listing per watched folder - small values'))
+    hint(_('are expensive there. Native watching ignores the interval.'))
+    hint(_('0 = the app option "ui_notif_time" (a few seconds); values'))
+    hint(_('below 50 are raised to 50. Default: 60000 (one minute).'))
 
     #--------- buttons (bottom-right) and the final height
 
@@ -819,19 +818,16 @@ def dialog_config(op):
         op['no_hidden'] = _val_bool(state.get('no_hidden'))
         op['autorefresh'] = _val_bool(state.get('autorefresh'))
 
-        # the optional lightweight polling: on/off plus its interval;
-        # anything below POLLING_MIN_SEC clamps to POLLING_MIN_SEC
-        # (5 s - the note under the field says the same)
-        op['polling'] = _val_bool(state.get('polling'))
-        n_sec = _val_int(state.get('polling_seconds'))
-        if n_sec >= 0:
-            op['polling_seconds'] = max(5, n_sec)
-
         # the engine folder watcher (the dirwatch API: native on
-        # Windows, the engine's own poll elsewhere): the reconcile in
-        # _polling_apply_options arms/disarms the watches right after
-        # the options land
+        # Windows, the engine's own poll elsewhere) and its poll
+        # interval: the reconcile in config() arms/disarms/re-arms
+        # the watches right after the options land
         op['watcher'] = _val_bool(state.get('watcher'))
+        n_ms = _val_int(state.get('watcher_interval'))
+        if n_ms >= 0:
+            # 0 is legal ("the app's ui_notif_time"); negatives and
+            # garbage keep the current value
+            op['watcher_interval'] = n_ms
 
         # the "Recent projects" editor keeps one project per line -
         # plain '\n' lines now (no TAB/chr(3) escaping anymore)
