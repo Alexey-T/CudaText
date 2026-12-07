@@ -1814,6 +1814,9 @@ begin
     MsgLogConsole('ERROR: wrong value of option "ui_notif_mode": '+UiOps.NotificationMode);
     UiOps.NotificationMode:= 'auto';
   end;
+  //re-apply live (also on first load): the watcher migrates watches
+  //which use the default mode, so an option change needs no restart
+  DirWatchSetMode(UiOps.NotificationMode);
 
   UiOps.ConfirmLinksClicks:= cfg.GetValue('ui_links_confirm', UiOps.ConfirmLinksClicks);
   UiOps.ScrollbarsNew:= cfg.GetValue('scrollbar_themed', UiOps.ScrollbarsNew); //option name w/out 'ui_' because it was in EditorOps before and better don't change

@@ -217,7 +217,9 @@
   //  "native": only ReadDirectoryChangesW, no polling fallback
   //  "poll": only periodic time-stamp polling (like old app versions,
   //          most compatible)
-  //Other OSes always use polling. Changing requires app restart.
+  //Other OSes always use polling. Option change applies live (after the
+  //"reload config" command or options-dialog apply): watches which use
+  //the default mode are migrated, no restart needed.
   //Polling fallback interval is taken from option "ui_notif_time".
   "ui_notif_mode": "auto",
 

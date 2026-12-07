@@ -22,6 +22,8 @@ plugins which don't choose one in dirwatch_proc():
   'auto'   - native API + poll fallback (default)
   'native' - native API only, no poll fallback
   'poll'   - no native API at all, time-stamp polling only
+The option can be changed at runtime (DirWatchSetMode): watches started
+with DIRWMODE_DEFAULT are migrated to the new mode on the fly.
 
 Two kinds of watchers:
 - app itself (editor frames): registers filenames via DirWatchSyncAppFiles();
@@ -78,9 +80,10 @@ type
   TDirWatchPluginEvent = procedure(const ACallback, AUserTag: string;
     const AInfo: TDirWatchInfo) of object;
 
-{ Global mode: 'auto'/'native'/'poll'. Must be called before any watching
-  starts (the app sets it when loading options). Changing it later affects
-  only newly watched folders. }
+{ Global mode: 'auto'/'native'/'poll'. The app sets it when loading
+  options and on every option reload; it can be called at any time:
+  watches which were started with DIRWMODE_DEFAULT are migrated to the
+  new kind on the fly, watches with an explicit mode are not touched. }
 procedure DirWatchSetMode(const AValue: string);
 
 { Poll interval in msec for app-watched files and app folders in poll
@@ -120,7 +123,8 @@ procedure DirWatchSetPluginCallback(ACallback: TDirWatchPluginEvent);
 
 { Replaces the whole set of app-watched filenames with the given list.
   Called by TAppNotifThread once per pass. Does nothing (except clearing
-  the set) when DirWatchActiveForApp is false. }
+  the set) when DirWatchActiveForApp is false; AFiles=nil is allowed and
+  unregisters everything. }
 procedure DirWatchSyncAppFiles(AFiles: TStrings);
 
 { True when the filename is currently watched by this unit (native mode or
@@ -291,9 +295,11 @@ type
     fmDead    //native failed and no watcher wants (native-)fallback: dropped
     );
 
-  //per-watch mode, resolved (wkDefault is never stored, it is resolved
-  //to one of the other three when the watch is added)
+  //per-watch mode. wkDefault is only a marker stored in
+  //TDirWatchRequest.WatchKind ("watch was started with DIRWMODE_DEFAULT,
+  //follows the app option"); folder objects always hold a resolved kind
   TDirWatchKind = (
+    wkDefault,         //marker: follows ui_notif_mode (requests only)
     wkNativeFallback, //native API, degrade to polling when it fails
     wkNative,         //native API only, ERROR event when it fails
     wkPoll            //polling only, native API never tried
@@ -1271,11 +1277,23 @@ end;
 
 { Public API }
 
+procedure MigrateDefaultWatches(ANewKind: TDirWatchKind); forward;
+
 procedure DirWatchSetMode(const AValue: string);
 //AValue is the app option ui_notif_mode: 'auto'/'native'/'poll'.
 //It is only the DEFAULT for watches which pass DIRWMODE_DEFAULT; a
 //plugin can always override it per watch, whatever the option says.
+//Can be called at any time: watches which depend on the option are
+//migrated to the new kind, the rest keep their explicit mode.
+{$ifdef windows}
+var
+  NOldKind: TDirWatchKind;
+{$endif}
 begin
+  {$ifdef windows}
+  if GMode=AValue then exit;
+  NOldKind:= GDefaultKind;
+  {$endif}
   GMode:= AValue;
   {$ifdef windows}
   GPollOnly:= (GMode='poll');
@@ -1285,6 +1303,17 @@ begin
     GDefaultKind:= wkPoll
   else
     GDefaultKind:= wkNativeFallback; //'auto' and wrong values
+
+  if (NOldKind<>GDefaultKind) and (GThread<>nil) then
+  begin
+    GLock.Enter;
+    try
+      if not GStopping then
+        MigrateDefaultWatches(GDefaultKind);
+    finally
+      GLock.Leave;
+    end;
+  end;
   {$else}
   GPollOnly:= true;
   GDefaultKind:= wkPoll; //no native API on this OS
@@ -1369,6 +1398,7 @@ var
   function KindToStr(K: TDirWatchKind): string;
   begin
     case K of
+      wkDefault: Result:= 'default';
       wkNativeFallback: Result:= 'native+fallback';
       wkNative: Result:= 'native';
       else Result:= 'poll';
@@ -1541,6 +1571,59 @@ begin
   {$endif}
 end;
 
+procedure MigrateDefaultWatches(ANewKind: TDirWatchKind);
+//called by DirWatchSetMode when the resolved default kind changed:
+//moves every watch which depends on the option (watches started with
+//DIRWMODE_DEFAULT) from folder objects of the old kind to folder objects
+//of ANewKind. Folder objects are keyed by kind (FolderKeyOf), so emptied
+//old objects are retired/freed, new ones are created. Watches with an
+//explicit mode (NATIVE_FALLBACK/NATIVE/POLL) are not touched - the
+//option only gives the default. A request remembers it was started as
+//DEFAULT in WatchKind=wkDefault, so the check is exact for all mode
+//transitions. App-watched files are NOT touched: they always live on
+//wkNativeFallback folders (fixed kind, poll fallback by design) and are
+//re-registered by the periodic DirWatchSyncAppFiles pass, which also
+//unregisters them in 'poll' mode (DirWatchActiveForApp=false).
+//Caller holds GLock.
+var
+  i, j: integer;
+  Folder, NewFolder: TDirWatchFolder;
+  Request: TDirWatchRequest;
+begin
+  for i:= GFolders.Count-1 downto 0 do
+  begin
+    Folder:= TDirWatchFolder(GFolders[i]);
+    if Folder.Kind=ANewKind then Continue; //already the new kind
+
+    for j:= Folder.Requests.Count-1 downto 0 do
+    begin
+      Request:= TDirWatchRequest(Folder.Requests[j]);
+      if Request.WatchKind<>wkDefault then Continue; //explicit mode
+      //move the request to a folder object of the new kind
+      NewFolder:= EnsureFolder(Folder.Path, Folder.Recursive,
+        Folder.NotifyFilter, ANewKind);
+      if NewFolder=nil then
+      begin
+        //folder limit hit: drop the watch with an ERROR event
+        AddDirectEventLocked(GThread.FEvents, Request.Callback,
+          Request.UserTag, Folder.Path, DIRWEVENT_ERROR);
+        Folder.Requests.Delete(j);
+        Request.Free;
+        Continue;
+      end;
+      Folder.Requests.Delete(j);
+      NewFolder.Requests.Add(Request);
+      NewFolder.NextPollTick:= 0; //poll now (snapshot capture)
+    end;
+
+    //folder with app files or explicit watches stays alive
+    RemoveFolderIfUnused(Folder);
+  end;
+  //note: moved requests keep their filters/interval; a moved folder's
+  //first poll pass captures the snapshot silently (SnapshotInited=false),
+  //so the migration itself fires no events
+end;
+
 procedure DirWatchSyncAppFiles(AFiles: TStrings);
 var
   i, j: integer;
@@ -1557,7 +1640,8 @@ begin
 
     //register files only when native watching is active for the app;
     //otherwise the old TAppNotifThread polling covers everything
-    if DirWatchActiveForApp then
+    //(AFiles=nil is allowed too: it just unregisters everything)
+    if DirWatchActiveForApp and (AFiles<>nil) then
       for i:= 0 to AFiles.Count-1 do
       begin
         SFileName:= RemoveStreamSuffix(AFiles[i]);
@@ -1629,8 +1713,9 @@ begin
 end;
 
 function KindFromMode(AMode: integer): TDirWatchKind;
-//resolves the DIRWMODE_* param to a watch kind; DIRWMODE_DEFAULT uses
-//the app option ui_notif_mode (GDefaultKind)
+//resolves the DIRWMODE_* param to a watch kind; DIRWMODE_DEFAULT is
+//reported as the wkDefault marker (the request follows the app option
+//ui_notif_mode; callers resolve it for folder objects via ResolveKind)
 begin
   case AMode of
     DIRWMODE_NATIVE_FALLBACK:
@@ -1640,8 +1725,17 @@ begin
     DIRWMODE_POLL:
       Result:= wkPoll;
     else
-      Result:= GDefaultKind;
+      Result:= wkDefault;
   end;
+end;
+
+function ResolveKind(AKind: TDirWatchKind): TDirWatchKind;
+//resolves the wkDefault marker to the current default kind
+begin
+  if AKind=wkDefault then
+    Result:= GDefaultKind
+  else
+    Result:= AKind;
 end;
 
 function DirWatchAddFolder(const APath, ACallback, AUserTag: string;
@@ -1662,12 +1756,13 @@ begin
   if SCallback='' then exit(false);
   if APath='' then exit(false);
 
-  Kind:= KindFromMode(AWatchMode);
+  Kind:= KindFromMode(AWatchMode); //may be the wkDefault marker
   {$ifndef windows}
   //native API does not exist on this OS: NATIVE / NATIVE_FALLBACK
   //cannot be honored. DEFAULT falls back to poll here (GDefaultKind is
   //wkPoll on non-Windows). NATIVE is a hard error (the caller asked for
   //something impossible); NATIVE_FALLBACK degrades to poll.
+  Kind:= ResolveKind(Kind);
   if Kind=wkNative then exit(false);
   if Kind=wkNativeFallback then Kind:= wkPoll;
   {$endif}
@@ -1675,6 +1770,18 @@ begin
   GLock.Enter;
   try
     if GStopping then exit(false);
+
+    //resolve the marker under the lock (GDefaultKind may change by
+    //DirWatchSetMode from the main thread); request keeps the marker so
+    //later mode changes migrate it, folder object gets the resolved kind
+    if Kind=wkDefault then
+    begin
+      {$ifndef windows}
+      Kind:= wkPoll; //GDefaultKind is always wkPoll here
+      {$else}
+      Kind:= GDefaultKind;
+      {$endif}
+    end;
 
     //callback already watches something? move it to the new params
     for i:= GFolders.Count-1 downto 0 do
@@ -1722,7 +1829,12 @@ begin
     Request.FilenameFilter:= SFileFilter;
     Request.Recursive:= ARecursive;
     Request.NotifyFilter:= ANotifyFilter;
-    Request.WatchKind:= Kind;
+    //request stores the ORIGINAL wish (wkDefault marker when the plugin
+    //passed DIRWMODE_DEFAULT): mode changes must migrate this watch
+    if KindFromMode(AWatchMode)=wkDefault then
+      Request.WatchKind:= wkDefault
+    else
+      Request.WatchKind:= Kind;
     Request.IntervalMs:= AIntervalMs;
     Folder.Requests.Add(Request);
     Folder.NextPollTick:= 0; //poll now (snapshot capture), then by interval

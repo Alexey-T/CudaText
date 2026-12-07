@@ -234,11 +234,16 @@ begin
       begin
         UiOps.NotificationEnabled:= not UiOps.NotificationEnabled;
         if UiOps.NotificationEnabled then
+        begin
+          //option ui_notif_mode may have changed while notifications
+          //were off: re-apply it (live, no restart needed)
+          DirWatchSetMode(UiOps.NotificationMode);
           if AppNotifThread=nil then
           begin
             AppNotifThread:= TAppNotifThread.Create(false);
             AppNotifThread.Priority:= tpLower;
           end;
+        end;
       end;
 
     cmd_SwitchTab_HotkeyNext:
