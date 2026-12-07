@@ -190,6 +190,10 @@ begin
       begin
         bTreeCached:= true;
 
+        //CodeTreeFilterInput change here is to fix bug #6749
+        CodeTreeFilterInput.Text:= UTF8Decode(F.CodetreeFilter);
+        CodeTreeFilterInput.OnChange(nil);
+
         DoPyEvent_AppState(APPSTATE_CODETREE_BEFORE_FILL);
         AppTreeviewCopy(CachedTreeview, CodeTree.Tree);
         CodeTree.Tree.SortType:= F.CodetreeSortType;
