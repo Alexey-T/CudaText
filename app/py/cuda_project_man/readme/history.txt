@@ -1,4 +1,33 @@
 2026.12.07 (@badrelmers)
++ CHANGED: record matching in DIRWATCH_GET_LIST answers is by the
+  watch's own unique TAG now ('projman:<id>:<n>', one per watch,
+  kept across re-STARTs of the same watch) instead of the record
+  path + notify filter + 'watches' kind label. The engine echoes
+  the tags of a record's plugin watches in its 'tags' field, so
+  the match is exact even when another watcher (another plugin,
+  the app's opened-file watching) sits on the very same record
+  with the very same mask and mode, and the tag travels with the
+  request through every re-START and live ui_notif_mode
+  migration. The tag prefix carries the watcher instance's id, so
+  a plugin reload (which leaks the old watches) cannot collide
+  the new instance's tags with the old ones.
++ API: the engine's GET_LIST folder records carry a 'files' field
+  now - the names of the single-file subjects watched on the
+  folder object (the filename filters of single-file plugin
+  watches plus the app-watched filenames), comma-separated. The
+  key is absent when the whole folder content is watched, so a
+  record with 'files' watches ONLY the named files - the
+  single-file watch of a file root / favorite file is visible as
+  such in "Show watches" instead of looking like a whole-folder
+  watch (the app-files-only records - the folders of opened
+  tabs - list their file names too). Also: 'watches' reports
+  'none' for app-files-only records (was the misleading
+  'native+fallback'), and the demo plugin's [OURS] marker in
+  "Show watches" works again (the tag check was comparing
+  'dirwatch_demo' for equality against 'dirwatch_demo:file'-style
+  tags and never matched).
+
+2026.12.07 (@badrelmers)
 + ADDED: every node the tree shows is now watched. File roots
   ("Add file...") and favorite files get their own SINGLE-FILE
   watches - the engine's DIRWATCH_START accepts a file path (it

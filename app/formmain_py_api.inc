@@ -10000,6 +10000,9 @@ function PyHelper_DirWatchGetList: PPyObject;
     {'kind': 'folder', 'path': 'c:\dir\', 'mode': 'native', 'watches':
      'default,native+fallback', 'tags': 'mytag1,mytag2', 'n': 2,
      'appfiles': 1, 'rec': 0, 'filter': 95},
+    {'kind': 'folder', 'path': 'c:\dir2\', 'mode': 'native', 'watches':
+     'poll', 'tags': 'zzzzzzz', 'n': 1, 'appfiles': 0, 'rec': 0,
+     'filter': 95, 'files': 'notes.txt'},
     {'kind': 'file', 'path': 'c:\dir\f.txt', 'watched': 1, 'by': 'engine'},
     {'kind': 'file', 'path': 'c:\dir\g.txt', 'watched': 1, 'by': 'app-poll'},
     ...
@@ -10007,14 +10010,22 @@ function PyHelper_DirWatchGetList: PPyObject;
   'mode': how the folder object detects changes now: 'native'
   (ReadDirectoryChangesW), 'poll' (time-stamp polling), 'dead' (native API
   rejected it, no watcher allows fallback, object is unused).
-  'watches': modes of the plugin watches on the folder, comma-separated:
-  'default', 'native', 'native+fallback', 'poll'; 'none' when no plugin
-  watch uses the folder (app files only).
-  'tags': UserTag values of the plugin watches, comma-separated, same
-  order as 'watches' (empty tags skipped). Lets a plugin find its own
-  records when several watches share one folder.
+  'watches': kinds of the plugin watches on the folder, comma-separated,
+  deduped: 'default', 'native', 'native+fallback', 'poll'; 'none' when no
+  plugin watch uses the folder (app files only).
+  'tags': UserTag of each plugin watch on the folder, comma-separated, one
+  entry per watch in watch order (empty tags skipped). Lets a plugin find
+  its own records exactly when several watches share one folder object.
   'n': number of plugin watches on the folder.
   'appfiles': number of app-watched files (opened tabs) in the folder.
+  'files': names of the single-file subjects watched on the folder object:
+  the filename filters of the plugin watches (a single-file START watches
+  the parent folder and filters events by the filename) plus the app-watched
+  filenames, comma-separated, deduped. Key is ABSENT when some plugin watch
+  has no filename filter, i.e. the whole folder content is watched - so a
+  record with 'files' watches ONLY the named files, a record without it
+  watches everything. Chars ';', '=', ',' inside a name are replaced with
+  spaces, so exotic names are shown mangled.
   'kind'='file' lines: app-watched filenames (opened tabs), 'watched' is
   1 when the file is watched. 'by' tells who watches it: 'engine' (this
   watcher: native API or its poll fallback) or 'app-poll' (the app's old

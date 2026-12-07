@@ -1391,22 +1391,19 @@ thread does every poll, and only real changes arrive as events).
   bookkeeping drop + STOP (the STOP is what releases the
   wrapper's callback pin), and the next reconcile retries the
   subject. A GET_LIST answer is matched by our own RECORD
-  (`FolderWatcher._own_records`), never by path alone: the
-  engine keys its records by (path, recursive, filter, kind) and
-  each record's 'watches' field names the REQUEST markers of the
-  watches sitting on it, so another watcher of the same folder
+  (`FolderWatcher._own_records`), never by path alone: every
+  watch of ours is STARTed with its own unique TAG
+  ('projman:<id>:<n>', kept across re-STARTs of the same watch),
+  and the engine echoes the tags of a record's plugin watches in
+  its 'tags' field - so the record carrying our tag is exactly
+  OUR watch's record, and another watcher of the same folder
   (e.g. the app's own opened-file watching with its own mask, or
-  another plugin's poll watch of the same path) is a DIFFERENT
-  record and must not decide our watch's fate. The match key is
-  the watch's RECORD path - the watched folder itself, or the
-  single file's PARENT folder (the engine's record of a
-  single-file watch sits on the parent) - confirmed by the kind
-  label, which is known a priori for every mode now: the dir_watch4
-  engine keeps the wkDefault marker in the request, so a 'default'
-  watch carries the 'default' label on every platform and through
-  every live mode migration (the record's `mode` field, not the
-  label, says which face serves it right now) - the old
-  kind-LEARNING and the only-one-record ambiguity rule are gone.
+  another plugin's poll watch of the same path) either is a
+  DIFFERENT record or SHARES ours with a tag of its own - neither
+  can be mistaken for ours, whatever mask, mode or recursion it
+  uses, and the tag travels with the request through every re-
+  START and every live mode migration (the record's `mode`
+  field says which face serves it right now).
   The one-time
   status announcement suffix (`mode_suffix()`: ', native' /
   ', polled') is answered from the LAST reconcile's own records
@@ -1445,14 +1442,14 @@ THE 'watcher_mode' OPTION (the options-dialog dropdown):
   fly (MigrateDefaultWatches in proc_dirwatch.pas) - no restart,
   no plugin action. The plugin does NOT read the option file at
   all (an earlier revision did, and mislabeled the records after
-  a live edit): `kind_str_of(DIRWMODE_DEFAULT)` answers 'default'
-  - the REQUEST marker, stable through every migration - and the
-  record's `mode` field (read per reconcile from GET_LIST) says
-  which face serves the watch right now. The reconcile's
+  a live edit): the watch's own TAG in the GET_LIST answer is the
+  identification (see `_own_records`), and the record's `mode`
+  field (read per reconcile from GET_LIST) says which face serves
+  the watch right now. The reconcile's
   staleness check deliberately ignores the app option (the engine
   migrates the watches itself; a re-START would be pure churn).
-  The kind label feeds `_own_records` (record matching) and
-  `mode_suffix` (the status tail).
+  `mode_suffix` (the ', native' / ', polled' status tail) is
+  answered from the `_native_keys` cache, never by GET_STATE.
 - 'native' - START with DIRWMODE_NATIVE: ReadDirectoryChangesW or
   nothing. On non-Windows the START itself returns False (the API
   contract), so NOTHING is watched; a Windows folder which cannot

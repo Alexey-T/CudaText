@@ -1585,11 +1585,20 @@ def dirwatch_proc(id, callback, path='', tag='', recursive=False,
     id=DIRWATCH_GET_LIST returns a list of dicts (snapshot, for
     troubleshooting): one per watched folder object
     {'kind': 'folder', 'path': ..., 'mode': 'native'|'poll'|'dead',
-    'watches': modes of plugin watches, e.g. 'native+fallback,poll',
+    'watches': kinds of plugin watches, e.g. 'native+fallback,poll',
+    or 'none' when no plugin watch uses the folder (app files only),
+    'tags': tag of each plugin watch, comma-sep, one per watch in watch
+    order (empty tags skipped) - lets a plugin find its own records
+    exactly when several watches share one folder,
     'n': plugin-watch count, 'appfiles': app-watched file count,
-    'rec': 0/1, 'filter': mask} and one per app-watched file (opened tabs)
-    {'kind': 'file', 'path': ..., 'watched': 0/1}. The 'callback' param is
-    ignored for it.
+    'rec': 0/1, 'filter': mask,
+    'files': names of the single-file subjects watched on the folder
+    (plugin filename filters of single-file watches + app-watched
+    filenames), comma-sep, deduped - key is ABSENT when the whole
+    folder content is watched, so a record with 'files' watches ONLY
+    the named files} and one per app-watched file (opened tabs)
+    {'kind': 'file', 'path': ..., 'watched': 0/1}. The 'callback' param
+    is ignored for it.
     """
     started = False
     if callable(callback):

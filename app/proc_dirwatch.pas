@@ -104,15 +104,27 @@ function DirWatchState: integer;
     kind    'folder' or 'file'
     mode    how the folder is watched: 'native', 'poll', 'dead' (native API
             rejected it and no watcher allows fallback)
-    watches modes of the plugin watches, comma-sep ('default',
+    watches kinds of the plugin watches, comma-sep, deduped ('default',
             'native+fallback', 'native', 'poll'); 'none' when no plugin
             watch uses the folder (app files only)
-    tags    UserTag values of the plugin watches, comma-sep, same order as
-            'watches'; empty tags skipped (folder only)
+    tags    UserTag of each plugin watch, comma-sep, one entry per watch
+            in request order (empty tags are skipped, so the list can be
+            shorter than 'n'); chars ';', '=', ',' inside a tag are
+            replaced with spaces (they would break the line format and
+            the list separator)
     n       number of plugin watches on the folder (folder only)
     appfiles number of app-watched files in the folder (folder only)
     rec     1 when recursive (folder only)
     filter  notify-filter mask, decimal (folder only)
+    files   names of the single-file subjects watched on the folder
+            object: the filename filters of the plugin watches plus the
+            names of the app-watched files, comma-sep, deduped. The key
+            is MISSING when some plugin watch has no filename filter,
+            i.e. when the whole folder content is watched - so a record
+            with 'files' watches ONLY the named files, and a record
+            without it watches everything. Chars ';', '=', ',' inside a
+            name are replaced with spaces, so exotic names are shown
+            mangled (folder only)
     watched 1 when the watcher covers the file (file only)
     path    folder path (with trailing delimiter) for kind='folder',
             full filename for kind='file'; always the LAST field, so paths
@@ -861,6 +873,7 @@ var
   NOffset: DWORD;
   bIsDir: boolean;
 begin
+  W:= ''; //init managed local: it reaches SetLength before assignment
   if ABytes=0 then
   begin
     //ERROR_NOTIFY_ENUM_DIR: buffer overflowed, events were lost.
@@ -1199,6 +1212,13 @@ var
   bOkVal: boolean;
   {$endif}
 begin
+  {$ifdef windows}
+  //GetQueuedCompletionStatus takes them by var: init to silence the
+  //'does not seem to be initialized' hints
+  NBytes:= 0;
+  PKey:= 0;
+  POver:= nil;
+  {$endif}
   while not Terminated do
   begin
     if GStopEvent.WaitFor(0)=wrSignaled then break;
@@ -1391,6 +1411,7 @@ end;
 procedure DirWatchGetList(AList: TStrings);
 var
   i: integer;
+  S, SLine: string;
   Folder: TDirWatchFolder;
   FileItem: TDirWatchedFileItem;
 
@@ -1414,7 +1435,7 @@ var
   end;
 
   function FolderKindsToStr(AFolder: TDirWatchFolder): string;
-  //modes of the plugin watches on this folder object, comma-sep, deduped;
+  //kinds of the plugin watches on this folder object, comma-sep, deduped;
   //'none' when no plugin watch uses it (app files only) - 'mode' and
   //'appfiles' already tell how such folders are watched
   var
@@ -1425,7 +1446,10 @@ var
     for j:= 0 to AFolder.Requests.Count-1 do
     begin
       S:= KindToStr(TDirWatchRequest(AFolder.Requests[j]).WatchKind);
-      if Pos(S, Result)=0 then
+      //dedupe by whole token: a bare Pos() would find 'native' inside
+      //'native+fallback' (not reachable today, the folder kind is part
+      //of the record key, but the exact check costs nothing)
+      if (Result='') or (Pos(','+S+',', ','+Result+',')=0) then
       begin
         if Result<>'' then
           Result:= Result+',';
@@ -1438,9 +1462,10 @@ var
 
   function FolderTagsToStr(AFolder: TDirWatchFolder): string;
   //UserTag values of the plugin watches on this folder object, comma-sep,
-  //same order as 'watches'; empty tags are skipped; ';' and '=' are
-  //replaced (they would break the key=value;line format), ',' separates
-  //tags so it is replaced too
+  //one entry per watch in request order (empty tags are skipped, so the
+  //list can be shorter than 'n' - 'watches' is deduped and cannot be
+  //aligned with it); ';' and '=' are replaced (they would break the
+  //key=value;line format), ',' separates tags so it is replaced too
   var
     j, k: integer;
     S: string;
@@ -1459,6 +1484,52 @@ var
     end;
   end;
 
+  function FolderFilesToStr(AFolder: TDirWatchFolder): string;
+  //names of the single-file subjects watched on this folder object: the
+  //filename filters of the plugin watches plus the app-watched filenames.
+  //Returns '' when some plugin watch has NO filename filter - the whole
+  //folder content is watched then, and the caller omits the 'files' key,
+  //so the key's presence alone answers "whole folder or only some files"
+  var
+    j: integer;
+    SToken: string;
+
+    procedure AddToken(const AName: string);
+    var
+      //for-loop counters must be local to the routine owning the loop:
+      //an outer-routine variable is an 'Illegal counter variable' error
+      k: integer;
+    begin
+      if AName='' then exit;
+      //';', '=' and ',' would break the 'key=value;' line and the list
+      //separator - replaced with spaces (the name is mangled then, but
+      //'files' is debug info; the kind='file' lines carry app-file names
+      //exactly)
+      SToken:= AName;
+      for k:= Length(SToken) downto 1 do
+        if SToken[k] in [';', '=', ','] then
+          SToken[k]:= ' ';
+      //dedupe by whole token: a bare Pos() would find 'a.txt' inside
+      //'a.txt.bak'
+      if (Result='') or (Pos(','+SToken+',', ','+Result+',')=0) then
+      begin
+        if Result<>'' then
+          Result:= Result+',';
+        Result:= Result+SToken;
+      end;
+    end;
+
+  begin
+    Result:= '';
+    for j:= 0 to AFolder.Requests.Count-1 do
+      if TDirWatchRequest(AFolder.Requests[j]).FilenameFilter='' then
+        exit(''); //whole-content watch: no file list
+    for j:= 0 to AFolder.Requests.Count-1 do
+      AddToken(TDirWatchRequest(AFolder.Requests[j]).FilenameFilter);
+    for j:= 0 to AFolder.AppFiles.Count-1 do
+      AddToken(TDirWatchedFileItem(AFolder.AppFiles[j]).NameOnly);
+  end;
+
 begin
   if AList=nil then exit;
   AList.Clear;
@@ -1468,17 +1539,21 @@ begin
     for i:= 0 to GFolders.Count-1 do
     begin
       Folder:= TDirWatchFolder(GFolders[i]);
-      AList.Add(
-        'kind=folder'+
+      S:= FolderFilesToStr(Folder);
+      SLine:= 'kind=folder'+
         ';mode='+ModeToStr(Folder.Mode)+
         ';watches='+FolderKindsToStr(Folder)+
         ';tags='+FolderTagsToStr(Folder)+
         ';n='+IntToStr(Folder.Requests.Count)+
         ';appfiles='+IntToStr(Folder.AppFiles.Count)+
         ';rec='+IntToStr(Ord(Folder.Recursive))+
-        ';filter='+IntToStr(Folder.NotifyFilter)+
-        ';path='+Folder.Path //must be last: paths can contain ';'
-        );
+        ';filter='+IntToStr(Folder.NotifyFilter);
+      //whole-content folders carry no 'files' key: its presence means
+      //"only these names are watched"
+      if S<>'' then
+        SLine+= ';files='+S;
+      SLine+= ';path='+Folder.Path; //must be last: paths can contain ';'
+      AList.Add(SLine);
     end;
 
     for i:= 0 to GFiles.Count-1 do

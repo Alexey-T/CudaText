@@ -128,13 +128,20 @@ class Command:
                 # 'tags' holds the tag of every plugin watch on the folder:
                 # a record with our tag is OUR watch, even when other
                 # plugins watch the same folder (same path+filter, other
-                # records) - matching by path alone cannot tell them apart
-                ours = TAG in [t.strip() for t in it.get('tags', '').split(',')]
-                msg_status('  folder "{}": mode={}, watches={}, tags={}, plugin watches={}, app files={}, recursive={}, filter={}{}'.format(
+                # records) - matching by path alone cannot tell them apart.
+                # Our tags are TAG and TAG:<subject> ('dirwatch_demo:file' etc)
+                tags = [t.strip() for t in it.get('tags', '').split(',')]
+                ours = any(t == TAG or t.startswith(TAG + ':') for t in tags)
+                # 'files': single-file subjects (filename filters of
+                # single-file watches + app-watched filenames); absent =
+                # the whole folder content is watched
+                files = it.get('files', '')
+                msg_status('  folder "{}": mode={}, watches={}, tags={}, plugin watches={}, app files={}, recursive={}, filter={}{}{}'.format(
                     it['path'], it['mode'], it.get('watches', ''),
                     it.get('tags', '') or '(none)',
                     it['n'], it['appfiles'],
                     bool(it['rec']), it['filter'],
+                    ', files=[{}]'.format(files) if files else '',
                     ' [OURS]' if ours else ''))
             else:
                 # 'by': 'engine' = dirwatch engine (native API / its poll

@@ -43,11 +43,13 @@ WHICH mode the watches are STARTed with - five values:
   STARTed with DIRWMODE_DEFAULT and keep following the option
   forever. The plugin does NOT read the option file at all (an
   earlier revision did, and mislabeled the records after a live
-  edit): a DEFAULT watch's engine record is identified by its
-  'default' label in GET_LIST (the request remembers what it was
-  started with - see kind_str_of), and the FACE which currently
-  serves it (native / poll) is read per record from the same
-  answer.
+  edit): every watch is STARTed with its own unique TAG, and the
+  engine's GET_LIST answer echoes it in the record's 'tags' field -
+  the record carrying our tag is OUR record, exactly, whatever the
+  option resolved to at START time and whatever live migration
+  moved the request since (the tag travels with the request), and
+  the FACE which currently serves it (native / poll) is read per
+  record from the same answer.
 - 'native' - DIRWMODE_NATIVE, native or nothing: on non-Windows
   START itself returns False (the API contract), so NOTHING is
   watched - the mode never silently polls behind your back; a
@@ -398,36 +400,6 @@ def engine_mode(cmd):
     return DIRWMODE_DEFAULT
 
 
-def kind_str_of(dirmode):
-    """The engine-side KIND label of a watch STARTed with `dirmode`,
-    in GET_LIST's 'watches' spelling: 'default' (DIRWMODE_DEFAULT),
-    'native', 'native+fallback' or 'poll'. The label is the
-    REQUEST's own marker - the engine keys a watch by its callback
-    and the request remembers what it was started with, so a
-    DEFAULT watch carries 'default' on EVERY platform and through
-    every live mode migration (the app can re-apply ui_notif_mode
-    at runtime; the engine then moves the request to a folder
-    record of the new kind - the label stays 'default', the
-    record's `mode` field says which face serves it right now).
-    The three explicit modes map directly, and on non-Windows the
-    engine degrades NATIVE_FALLBACK requests to poll (NATIVE's
-    START fails outright there). The label feeds exactly two
-    consumers: _own_records (matching OUR records in a GET_LIST
-    answer - only the record whose kind is OURS describes OUR
-    watch) and mode_suffix (the ', native' / ', polled' status
-    tail)."""
-    if dirmode == DIRWMODE_NATIVE:
-        return 'native'
-    if dirmode == DIRWMODE_NATIVE_FALLBACK:
-        # non-Windows: the engine degrades the request to poll
-        return 'poll' if os.name != 'nt' else 'native+fallback'
-    if dirmode == DIRWMODE_POLL:
-        return 'poll'
-    # DIRWMODE_DEFAULT: the request's own marker, on every platform
-    # and through every live mode migration
-    return 'default'
-
-
 def available(cmd):
     """True when the folder watcher may run for this Command: the
     'watcher_mode' option is anything but 'disabled'. That is the
@@ -563,7 +535,7 @@ def desired_folders(cmd, limit=WATCH_MAX_FOLDERS):
 
 class FolderWatcher:
     """The watch set of ONE Command: {watch_key: (path, callback,
-    filter, interval, dirmode, rec_key, is_file)} plus the reconcile
+    filter, interval, dirmode, is_file, tag)} plus the reconcile
     diff. The callbacks are per-watch closures cached for as long as
     the watch lives - the engine keys a watch by its callback string
     and the cudatext.py wrapper keys that by str(callable), so the
@@ -573,17 +545,20 @@ class FolderWatcher:
     mode re-STARTs the SAME closure (the API moves an
     already-watching callback to the new params, and the engine
     keys its folder records by (path, recursive, filter, kind), so
-    the old record dies with the old watch). The tuple's `rec_key`
-    is the GET_LIST key of the watch's engine record - the watched
-    folder's path for a level watch, the file's PARENT folder for a
-    single-file watch (the engine watches the parent and filters
-    the events by the filename); `is_file` routes the event
+    the old record dies with the old watch). The tuple's `tag` is
+    the watch's unique engine tag ('projman:<id>:<n>', see
+    _next_tag), passed at every START and echoed by GET_LIST in the
+    record's 'tags' field - the EXACT key _own_records matches a
+    watch by (another watcher of the same folder - the app's
+    opened-file watching, another plugin, even another watch of
+    OURS - is another request with another tag, and no record ever
+    holds the same tag twice); `is_file` routes the event
     semantics (a level rescan vs the file's own existence flip)."""
 
     def __init__(self, cmd):
         self.cmd = cmd
         #: {watch_key(path): (path, callback, filter, interval,
-        #: dirmode, rec_key, is_file)} - see the class docstring
+        #: dirmode, is_file, tag)} - see the class docstring
         self._watches = {}
         #: the watch keys whose engine records run ReadDirectoryChangesW
         #: RIGHT NOW - the reconcile's answer to "which folders need no
@@ -591,6 +566,25 @@ class FolderWatcher:
         #: Refreshed at every reconcile from DIRWATCH_GET_LIST: the
         #: records matched by _own_records with mode 'native'.
         self._native_keys = set()
+        #: prefix of the engine tags of this watcher's watches. The hex
+        #: id makes it unique per instance: an instance with armed
+        #: watches stays alive (the cudatext.py wrapper's callback pins
+        #: hold it), so even a plugin RELOAD, which leaks the old
+        #: watches, cannot collide the new instance's tags with the
+        #: old ones. The per-watch counter (_next_tag) then makes every
+        #: watch's tag unique within the instance.
+        self._tag_prefix = 'projman:{:x}:'.format(id(self))
+        self._tag_seq = 0
+
+    def _next_tag(self):
+        """A fresh unique engine tag for ONE new watch (see
+        _tag_prefix). Only ':', hex digits and the counter are used:
+        the engine's GET_LIST replaces ';', '=' and ',' inside tags
+        with spaces, so a tag must avoid them to stay exactly
+        matchable, and it stays short enough to be echoed once per
+        record line."""
+        self._tag_seq += 1
+        return self._tag_prefix + str(self._tag_seq)
 
     def watched_keys(self):
         return set(self._watches)
@@ -605,7 +599,7 @@ class FolderWatcher:
         about the file's own existence - Command._dirwatch_event
         routes them to the icon flip, not to a level rescan."""
         v = self._watches.get(watch_key(path))
-        return bool(v and v[6])
+        return bool(v and v[5])
 
     def is_native(self, path):
         """True when `path` is watched AND its engine record runs
@@ -697,49 +691,37 @@ class FolderWatcher:
 
     def _own_records(self, lst):
         """{watch key: record dict} - the engine records which carry
-        OUR watches, from ONE DIRWATCH_GET_LIST answer. A record is
-        matched by the watch's RECORD key (the tuple's `rec_key`:
-        the watched folder's path for a level watch, the file's
-        PARENT folder for a single-file watch - the engine keys its
-        folder records by (path, recursive, filter, kind) and a
-        single-file watch sits on the parent's record), plus the
-        notify filter, and CONFIRMED by the watch's kind label in
-        the record's 'watches' list: the engine's requests remember
-        what they were STARTed with, so a DEFAULT watch carries
-        'default' on every platform and through every live mode
-        migration, and the label is exact and known a priori
-        (kind_str_of) - no learning, and no ambiguity: another
-        watcher of the same folder with a different mask or a
-        different mode (e.g. the app's own opened-file watching
-        with its cAppNotifyFilter mask, or another plugin's
-        DIRWMODE_POLL watch of the same path) is a DIFFERENT record
-        and never decides OUR watch's fate. A watch whose label no
+        OUR watches, from ONE DIRWATCH_GET_LIST answer. A watch is
+        matched by its TAG: every watch of ours is STARTed with a
+        unique tag, the engine echoes the tags of a folder record's
+        plugin watches in its 'tags' field (comma-sep, one per
+        watch), and the request carries its tag through everything -
+        a re-START on changed params, a live ui_notif_mode migration
+        which moves it to another record. So the record whose tags
+        contain our tag is exactly OUR watch's record, whatever
+        else sits on the same path: another watcher of the same
+        folder with the same mask and mode (the app's opened-file
+        watching, another plugin) SHARES the record but contributes
+        its own tag, a watcher with another mask, mode or recursion
+        is another record entirely - neither can be mistaken for
+        ours, and no label learning is needed. A watch whose tag no
         record carries (the engine dropped it since our last
-        reconcile) is simply not matched - the safe direction: no
+        reconcile, or the answer came from an engine without tag
+        support) is simply not matched - the safe direction: no
         suspend, no native skip."""
-        # index the folder records by (watch key, filter) first
-        by_key = {}
+        # index the folder records by tag first (tags are unique per
+        # watch, so at most one record can hold a given tag)
+        by_tag = {}
         for it in lst or []:
             if not isinstance(it, dict) or it.get('kind') != 'folder':
                 continue
-            if it.get('rec'):
-                continue
-            try:
-                flt = int(it.get('filter', 0) or 0)
-            except (TypeError, ValueError):
-                continue
-            by_key.setdefault(
-                (watch_key(it.get('path', '')), flt), []).append(it)
-        res = {}
-        for key, v in self._watches.items():
-            label = kind_str_of(v[4])
-            for it in by_key.get((v[5], v[2])) or []:
-                kinds = [s.strip() for s in
-                         str(it.get('watches', '') or '').split(',')]
-                if label in kinds:
-                    res[key] = it
-                    break
-        return res
+            for t in str(it.get('tags', '') or '').split(','):
+                t = t.strip()
+                if t and t not in by_tag:
+                    by_tag[t] = it
+        return {key: by_tag[v[6]]
+                for key, v in self._watches.items()
+                if v[6] in by_tag}
 
     def suspend_poll_watches(self):
         """App deactivation (Command._dirwatch_suspend_poll): stop
@@ -828,6 +810,11 @@ class FolderWatcher:
                     and v[4] == dirmode:
                 continue
             cb = v[1] if v is not None else self._make_callback(p)
+            # the watch's engine tag: a re-START of a live watch KEEPS
+            # its tag (the engine frees the old request and creates a
+            # new one carrying the tag we pass), a new watch gets a
+            # fresh unique one - _own_records matches by it exactly
+            tag = v[6] if v is not None else self._next_tag()
             try:
                 # recursive=False: only the level on screen (a
                 # single-file watch: the engine watches the file's
@@ -839,7 +826,7 @@ class FolderWatcher:
                 # passed through. interval: the poll faces' cadence,
                 # see poll_interval.
                 ok = bool(dirwatch_proc(
-                    DIRWATCH_START, cb, p, '',
+                    DIRWATCH_START, cb, p, tag,
                     recursive=False, mode=dirmode,
                     interval=interval, filter=flt))
             except Exception as ex:
@@ -847,12 +834,7 @@ class FolderWatcher:
                           .format(p, ex))
                 ok = False
             if ok:
-                # the record key: the watched folder itself, or the
-                # single file's parent folder (the engine's record
-                # of a file watch sits on the parent)
-                rec = watch_key(p) if not is_file \
-                    else watch_key(os.path.dirname(p))
-                cur[key] = (p, cb, flt, interval, dirmode, rec, is_file)
+                cur[key] = (p, cb, flt, interval, dirmode, is_file, tag)
             elif v is not None:
                 # a re-START which fails has already MOVED (dropped)
                 # the old watch in the engine - forget it, the next
@@ -868,11 +850,9 @@ class FolderWatcher:
         """Recompute the reconcile's engine-side answers from ONE
         DIRWATCH_GET_LIST call: _native_keys (the native-skip cache
         of the interaction triggers) - the records matched by
-        _own_records with mode 'native' run ReadDirectoryChangesW
-        right now (the kind label needs no learning anymore: a
-        DEFAULT request carries 'default' through every live mode
-        migration, and the record's `mode` field is the face which
-        serves it at this moment).
+        _own_records (by our watches' own tags) with mode 'native'
+        run ReadDirectoryChangesW right now; the record's `mode`
+        field is the face which serves the watch at this moment.
 
         Never raises; the cache simply stays empty when the engine
         cannot be asked (the interaction triggers then keep running
