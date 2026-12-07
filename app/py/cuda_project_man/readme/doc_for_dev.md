@@ -1386,19 +1386,26 @@ thread does every poll, and only real changes arrive as events).
   bookkeeping drop + STOP (the STOP is what releases the
   wrapper's callback pin), and the next reconcile retries the
   folder. A GET_LIST answer is matched by our own RECORD
-  (`FolderWatcher._own_record_key`), never by path alone: the
+  (`FolderWatcher._own_records`), never by path alone: the
   engine keys its records by (path, recursive, filter, kind) and
   each record's 'watches' field names the kinds of the watches
   sitting on it, so another watcher of the same folder (e.g. the
   app's own opened-file watching with its own mask, or another
   plugin's poll watch of the same path) is a DIFFERENT record and
-  must not decide our watch's fate. The one-time status
-  announcement suffix (`mode_suffix()`: ', native' / ', polled')
-  is answered from the LAST reconcile's own records (the
-  `_native_keys` cache) - never by GET_STATE, which summarizes
-  the WHOLE engine (other plugins' and the app's records
-  included) and says nothing about which record is ours; the
-  watches are armed whatever any state says.
+  must not decide our watch's fate. The watch's kind label - the
+  match's confirmation - is known a priori for the three explicit
+  modes and LEARNED from the engine's own GET_LIST answer for
+  'default' (see `kind_str_of`); a not-yet-learned 'default'
+  watch accepts only the single record matching its path+mask
+  (two records there are two watchers; without engine-side
+  request tags the plugin cannot tell which is its own, so it
+  takes the safe direction and touches neither). The one-time
+  status announcement suffix (`mode_suffix()`: ', native' /
+  ', polled') is answered from the LAST reconcile's own records
+  (the `_native_keys` cache) - never by GET_STATE, which
+  summarizes the WHOLE engine (other plugins' and the app's
+  records included) and says nothing about which record is ours;
+  the watches are armed whatever any state says.
   Reconcile hooks: `action_refresh` (full rebuild, immediate),
   `tree_on_unfold` / `tree_on_fold` (debounced 300 ms -
   programmatic TREE_ITEM_FOLD/UNFOLD also fire these events, the
@@ -1417,15 +1424,22 @@ thread does every poll, and only real changes arrive as events).
 THE 'watcher_mode' OPTION (the options-dialog dropdown):
 
 - 'default' - START with DIRWMODE_DEFAULT and let the ENGINE
-  resolve the app's own "ui_notif_mode" option (its old name was
-  "file_watch") at START time: 'auto' (the app's default) is
-  native with poll fallback, 'native' is native-only, 'poll' is
-  polling; on non-Windows it always resolves to polling. The
-  plugin reads the app option only to LABEL its records
-  (`app_ui_notif_mode()` -> `kind_str_of()`) - the arming always
-  passes DIRWMODE_DEFAULT, and the reconcile's staleness check
-  (the cached kind label went stale) re-STARTs the watches when
-  the app option changes, so the tree follows the knob live.
+  resolve the app's own "ui_notif_mode" option (user.json):
+  'auto' (the app's default) is native with poll fallback,
+  'native' is native-only, 'poll' is polling; on non-Windows it
+  always resolves to polling. The engine reads that option ONCE,
+  at the app's startup (DirWatchSetMode runs at FormShow) - a
+  mid-session edit of user.json re-resolves nothing until the
+  next app start, the app's own watching included. The plugin
+  does NOT read the option at all (an earlier revision re-read it
+  per reconcile and mislabeled the records after a live edit):
+  `kind_str_of(DIRWMODE_DEFAULT)` answers None, the watch STARTs
+  unlabeled, and `_refresh_from_engine` LEARNS the kind from the
+  engine's own GET_LIST record (the only truthful source). The
+  reconcile's staleness check deliberately ignores the app
+  option (a re-START would resolve to the same startup value).
+  The kind label feeds `_own_records` (record matching) and
+  `mode_suffix` (the status tail).
 - 'native' - START with DIRWMODE_NATIVE: ReadDirectoryChangesW or
   nothing. On non-Windows the START itself returns False (the API
   contract), so NOTHING is watched; a Windows folder which cannot
@@ -1451,7 +1465,7 @@ THE NATIVE SKIP of the interaction triggers
 (`_autorefresh_native_covered`): a folder whose watch runs
 ReadDirectoryChangesW RIGHT NOW (the reconcile's cache,
 `FolderWatcher._native_keys` / `is_native()`: the GET_LIST records
-matched as our own with mode 'native' - see `_own_record_key`)
+matched as our own with mode 'native' - see `_own_records`)
 needs no lazy click/key-nav re-scans - every change of the
 level already arrived as an instant event. Two-sided by design: a
 folder whose watch is missing, poll-faced or breaker-locked KEEPS
@@ -1486,7 +1500,7 @@ nobody looking at the tree. Which of OUR watches poll is answered
 per record by DIRWATCH_GET_LIST - never by GET_STATE, which
 summarizes the WHOLE engine (other plugins' and the app's records
 included) and says nothing about which record is ours: the
-records matched by `_own_record_key` with mode 'poll' (or 'dead',
+records matched by `_own_records` with mode 'poll' (or 'dead',
 defensively) are stopped (`suspend_poll_watches()`). The watches
 served by ReadDirectoryChangesW stay armed - the kernel queues
 their events, the idle cost is near zero. The events of the
@@ -1496,7 +1510,15 @@ CORRECT - the app-focus round re-reads the visible levels from
 disk (the truth), and its head reconcile re-arms the suspended
 watches with a fresh silent snapshot (a stopped watch is simply
 absent from the FolderWatcher bookkeeping, the reconcile diff
-STARTs it again).
+STARTs it again). That fresh snapshot is taken AFTER the gap's
+changes, so the gap can never produce events - which is why a
+suspend which stopped something sets `_dirwatch_gap`, and the
+next `_autorefresh_on_focus` runs its content round UNTHROTTLED
+once (the normal AUTOREFRESH_FOCUS_MIN_SEC throttle exists for
+alt-tab spam, not for a gap nobody watched); the flag is cleared
+when that round really runs, and by `_autorefresh_reset` /
+`_dirwatch_stop_all` (a full refresh re-reads the truth, a dead
+watcher has no gap).
 
 The option gates: `_autorefresh_blocked(watcher)` routes the
 'watcher_mode' option (anything but 'disabled' - `_dw.available()`)

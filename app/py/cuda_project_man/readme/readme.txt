@@ -529,11 +529,12 @@ tree re-reads a folder from disk:
   modes (the dirwatch mode API: every mode is served by the
   ENGINE, the plugin runs no watcher code of its own):
   * "Default (CudaText \"ui_notif_mode\")" - follow the app's own
-    option "ui_notif_mode" (its old name was "file_watch"):
-    'auto' (the app's default) arms the watches with the poll
-    fallback, 'native' arms them native-only, 'poll' arms them
-    polling. The app watches its opened files the same way, and
-    the tree follows that choice live.
+    option "ui_notif_mode" (user.json): 'auto' (the app's default)
+    arms the watches with the poll fallback, 'native' arms them
+    native-only, 'poll' arms them polling. The app watches its
+    opened files the same way. Note that the app reads the option
+    at its START - an edit made while it runs (the app's own
+    watching included) lands on the next app start.
   * "Native only" - ReadDirectoryChangesW or nothing: a folder
     which cannot run the native API (some network shares) is not
     watched at all - it keeps the refresh-on-interaction and is
@@ -622,7 +623,11 @@ Details worth knowing:
   is lost: the tree does not need the events, it needs to be
   CORRECT, and the app-focus round re-reads the visible levels
   from disk on your return, then re-arms the stopped watches with
-  a fresh silent snapshot.
+  a fresh silent snapshot. Because that fresh snapshot is taken
+  AFTER the gap's changes (they produce no events at all), the
+  first focus round after such a suspend runs UNTHROTTLED - the
+  normal 2 s focus throttle exists for alt-tab spam, not for a
+  gap nobody watched.
 - A HIDDEN PANEL still receives events, unlike the inactive app:
   the engine already did the disk read, and applying the change
   to the hidden tree is cheaper than healing a stale one when the
@@ -650,14 +655,17 @@ Details worth knowing:
   the interaction triggers and is retried by every tree change.
 - The watcher MODES are the engine's own watch modes (the dirwatch
   mode API): "Default" STARTs the watches with DIRWMODE_DEFAULT
-  and the ENGINE resolves the app option "ui_notif_mode" (the old
-  "file_watch") at START time - 'auto' is native with fallback,
-  'native' is native-only, 'poll' is polling (on non-Windows the
+  and the ENGINE resolves the app option "ui_notif_mode" - the
+  one it read at the app's start ('auto' is native with fallback,
+  'native' is native-only, 'poll' is polling; on non-Windows the
   engine always resolves to polling); "Native only", "Native with
   poll fallback" and "Poll only" pass their DIRWMODE_* constant
-  directly, and the engine serves each mode itself. A changed app
-  option (or a switched mode) re-STARTs the watches on the next
-  tree change - the tree follows the knob live.
+  directly, and the engine serves each mode itself. Which kind the
+  engine actually gave a "Default" watch is read back from the
+  engine's own GET_LIST answer (the plugin does not guess from
+  the option file - after a mid-session edit that would describe
+  a different resolution than the one serving the watch). A
+  switched MODE re-STARTs the watches on the next tree change.
 - A NATIVELY WATCHED folder needs no lazy re-scans: every change
   of the level already arrived as an instant event, so the click
   and keyboard-navigation triggers skip it ("the native skip").
@@ -959,8 +967,9 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                         systems and wherever native is not wanted -
                         and the plugin refreshes the visible levels
                         the moment the disk changes. "Default"
-                        follows the app option "ui_notif_mode" (the
-                        old "file_watch"); "Native only" does not
+                        follows the app option "ui_notif_mode" -
+                        the value the app read at its start;
+                        "Native only" does not
                         watch folders which reject the native API -
                         and on non-Windows (where the API rejects
                         the watch START itself) watches nothing at
@@ -1012,12 +1021,13 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                           every rule is reduced to a base-name mask
                           (comments, negations and sub-path rules
                           are skipped; a trailing '/' marks a
-                          folders-only rule). Each root's file is
-                          read once and re-read only when it really
-                          changes on disk (checked by its time
-                          stamp and size, at most once a second) -
-                          never on every background re-scan.
-                          Default: off.
+                          folders-only rule). The files are asked
+                          for exactly when a refresh really happens
+                          (a scan start, a filter search, a refill)
+                          - one stat per root per round - and a
+                          file is re-read and re-parsed only when
+                          it really changed on disk (its time stamp
+                          and size). Default: off.
 
   Recent projects:        Editable list of recently opened projects -
                           one project per line.

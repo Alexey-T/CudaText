@@ -1,14 +1,58 @@
 2026.12.07 (@badrelmers)
++ FIXED: a suspend gap could show a stale tree - the deactivation
+  suspend stops the poll-faced watches, and the re-armed watches
+  take a FRESH silent engine snapshot (taken AFTER the gap's
+  changes, so no event can ever report them), which made the
+  app-focus content round their only healer - a round the normal
+  2 s focus throttle could skip after a quick alt-tab back. A
+  suspend which actually stopped something now sets a flag, and
+  the next focus round runs UNTHROTTLED once (the throttle stays
+  for plain alt-tab spam). This is mode-independent - it heals
+  the same way in Default, Native-with-fallback and Poll-only
+  configurations.
++ CHANGED: the plugin no longer reads the app option
+  "ui_notif_mode" itself. The engine resolves DIRWMODE_DEFAULT
+  from the value it read at ITS start (DirWatchSetMode runs at
+  FormShow; a mid-session edit of user.json re-resolves nothing
+  until the next app start), so a plugin-side read of the option
+  file described a different resolution than the one actually
+  serving the watch after any live edit (the records were then
+  mislabeled: the deactivation suspend and the native skip could
+  not find them). The kind of a "Default" watch is now READ BACK
+  from the engine's own GET_LIST record after every arming - the
+  only truthful source; a not-yet-answered watch is matched by
+  path+mask and only when that record is unique (two records on
+  one path+mask are two watchers, and without engine-side request
+  tags they cannot be told apart - the watch is then safely left
+  alone).
++ CHANGED: the '.gitignore' snapshot has no time-based component
+  at all anymore: it is asked for exactly when a refresh really
+  happens (a scan start, a filter search, a refill), each ask
+  stats each root's file once (the per-node loops hoist the ask,
+  so one refresh round costs one stat per root), and a file is
+  re-read + re-parsed only when its (mtime, size) changed. The
+  earlier 1-second stamp could serve one round the previous
+  round's masks.
++ CHANGED: the long hints of the "Auto-refresh of folders"
+  section in the options dialog are PARAGRAPHS now - word-wrapped
+  to the full window width by measuring the real themed label
+  font (a temporary AutoSize probe label, the same trick the
+  dialog engine itself uses to measure control heights), each
+  watcher mode its own "- " item. The old hand-wrapped hint
+  lines wasted the right half of the window, and a hand-edited
+  long line pushed the scrollbox into a horizontal scrollbar.
+
+2026.12.07 (@badrelmers)
 + ADDED: the folder watcher's MODE dropdown ("Folder watcher", in
   the "Auto-refresh of folders" section) - five modes, every one
   of them an ENGINE mode through the dirwatch mode API (the
   plugin passes the mode to DIRWATCH_START and runs no watcher
   code of its own): "Default" follows CudaText's own option
-  "ui_notif_mode" (its old name was "file_watch"; 'auto' arms
-  native with the poll fallback, 'native' arms native-only,
-  'poll' arms polling - the engine resolves it at START time, so
-  a changed app option re-arms the watches on the next tree
-  change); "Native only" is ReadDirectoryChangesW or nothing -
+  "ui_notif_mode" ('auto' arms native with the poll fallback,
+  'native' arms native-only, 'poll' arms polling - the engine
+  resolves it once, at the app's start, so an edit made while
+  the app runs lands on the next start); "Native only" is
+  ReadDirectoryChangesW or nothing -
   a folder which rejects it is not watched at all (it keeps the
   refresh-on-interaction, every tree change retries it), and on
   non-Windows the API rejects the START itself: nothing is
@@ -42,8 +86,7 @@
   periodic asker anymore (every watcher mode is served by the
   engine, only real changes arrive as events), so the snapshot
   is requested by the scan paths alone. Each root's file is
-  stat-checked (at most once a second - one refresh round of
-  many folders costs one stat per root) and READ + parsed only
+  stat-checked once per refresh round and READ + parsed only
   when its (mtime, size) changed on disk. The masks are still
   applied on every scan - against the cached parse, pure
   in-memory work (they decide which rows exist; a diff must use

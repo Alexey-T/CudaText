@@ -1520,15 +1520,16 @@ class Command:
     #: options snapshot of the running/last scan (for the lazy
     #: single-level fallback refill of folders the index does not know)
     _filter_opts = None
-    #: (roots, stamp, snapshot, per-root) cache of the '.gitignore'
-    #: masks of the 'gitignore' option (see _gitignore_snapshot):
-    #: 'roots' is the project's root tuple - any project change
-    #: re-validates at once; the monotonic 'stamp' short-circuits the
-    #: whole validation for one second (the scans of one round ask in
-    #: a burst); 'per-root' is {root: (stat key, files masks, dirs
+    #: (roots, snapshot, per-root) cache of the '.gitignore' masks
+    #: of the 'gitignore' option (see _gitignore_snapshot): 'roots'
+    #: is the project's root tuple - any project change re-validates
+    #: at once; 'per-root' is {root: (stat key, files masks, dirs
     #: masks)} - a root's '.gitignore' is READ AND PARSED again only
-    #: when its (mtime, size) changed on disk, never on a timer
-    _gitignore_cache = (None, 0.0, [], {})
+    #: when its (mtime, size) changed on disk. There is NO time
+    #: component at all: the snapshot is asked for exactly when a
+    #: refresh really happens (a scan start, a filter search, a
+    #: refill), and each ask stats each root's file once
+    _gitignore_cache = (None, [], {})
     #: the live set of the scan whose (finished or cancelled) result is
     #: in _filter_index: the uniform live filter of _filter_rows_for
     #: keeps needing it after the worker object is dropped
@@ -1571,6 +1572,17 @@ class Command:
     #: never dropped - the set is pumped (queued with watcher=True)
     #: the moment the tree is stable again, see _dirwatch_pump_deferred
     _dirwatch_deferred = None
+    #: True when the last app deactivation SUSPENDED poll watches (an
+    #: unwatched gap opened: the re-arm takes a FRESH silent engine
+    #: snapshot, so the gap's changes produce no events ever - the
+    #: ONLY healer is the app-focus content round). The next
+    #: _autorefresh_on_focus runs that round UNTHROTTLED once (the
+    #: normal AUTOREFRESH_FOCUS_MIN_SEC throttle exists for alt-tab
+    #: spam, not for a gap nobody watched) and clears the flag;
+    #: _autorefresh_reset / _dirwatch_stop_all clear it too (a full
+    #: refresh re-reads every visible level, a dead watcher has no
+    #: gap to heal)
+    _dirwatch_gap = False
     #: type-ahead buffer and the time of its last keystroke
     _ta_buf = ''
     _ta_time = 0.0
@@ -4499,6 +4511,11 @@ class Command:
                           image_index=self._icon_bad_red_index())
                 raise # good to see the error
 
+        # one '.gitignore' ask per refill, not one per node: the
+        # per-node is_filename_ignored below takes the pre-fetched
+        # snapshot (each ask stats every root's file - see
+        # _gitignore_snapshot)
+        gi_snap = self._gitignore_snapshot()
         for path in nodes:
             # DirEntry or Path?
             if isinstance(path, Path):
@@ -4516,7 +4533,7 @@ class Command:
                 pass
             elif self.options.get("no_hidden", True) and is_hidden(spath):
                 continue
-            elif self.is_filename_ignored(spath, is_dir):
+            elif self.is_filename_ignored(spath, is_dir, gi_snap):
                 continue
             elif self.is_opened_project_file(spath):
                 continue
@@ -4687,8 +4704,12 @@ class Command:
         whenever that ran, so the 2 s window must not swallow the
         tail of a burst (a scan which ran mid-burst leaves the
         events after it stale) - but the breaker still guards a
-        sick folder: its events are dropped while the backoff window
-        is open, the poll/user re-queues it afterwards."""
+        sick folder: its events are dropped while the backoff
+        window is open (the engine's poll will not re-report the
+        same change - its snapshot already moved past it; the
+        healing is the app-focus round, which never skips a
+        folder, and an explicit click/F5, which bypasses the
+        breaker)."""
         if not path:
             return
         if self._ar_snapshots is None:
@@ -4961,8 +4982,10 @@ class Command:
         Takes the queue in a stable order (sorted by path) so repeated
         rounds visit the folders deterministically. Folders whose
         breaker window opened while they sat in the queue are DROPPED
-        here, not deferred: the poll/user re-queues them after the
-        window, and a sick folder must not eat the queue's turn.
+        here, not deferred: a sick folder must not eat the queue's
+        turn, and the healing is the app-focus round / an explicit
+        click (the engine's poll will not re-report a change it
+        already reported - its snapshot moved past it).
         This is also the third pump point of the watcher's DEFERRED
         events (the applier's own refill blocked them while the scan
         ran - the tree is stable again here; the deferred pump may
@@ -5169,9 +5192,14 @@ class Command:
         events), never for a hidden panel - a hidden tree is kept
         fresh by the watcher's events, which ARE applied to it (see
         _dirwatch_event), and the panel-show path runs this very
-        round. Throttled to one round per AUTOREFRESH_FOCUS_MIN_SEC:
-        the alt-tab spam stays free, and the per-folder TTL covers
-        the rest."""
+        round. Throttled to one round per AUTOREFRESH_FOCUS_MIN_SEC
+        (the alt-tab spam stays free, the per-folder TTL covers the
+        rest) - EXCEPT right after a deactivation which SUSPENDED
+        poll watches (the _dirwatch_gap flag): the re-armed watches
+        take a fresh silent snapshot AFTER the gap's changes, so no
+        event can ever report them and this round is their only
+        healer - it runs UNTHROTTLED once (see
+        _dirwatch_suspend_poll)."""
         # the watcher's resume + safety-net reconcile first: re-arms
         # the watches suspended on deactivation (fresh silent
         # snapshots in the engine) and matches whatever tree shape
@@ -5184,16 +5212,23 @@ class Command:
             # both refresh options are off: nothing to heal
             return
         now = time.monotonic()
-        if now - self._ar_focus_stamp < _ar.AUTOREFRESH_FOCUS_MIN_SEC:
+        if not self._dirwatch_gap \
+                and now - self._ar_focus_stamp < _ar.AUTOREFRESH_FOCUS_MIN_SEC:
             return
         if not self._panel_is_visible():
             # a hidden panel shows no rows; its tree stays fresh
             # through the watcher's events (applied to the hidden
             # tree) - the halves below would be scans nobody sees.
             # The throttle is NOT consumed: the panel-show round must
-            # not wait behind a hidden skipped one
+            # not wait behind a hidden skipped one. The SUSPEND GAP
+            # flag also survives: its healing round belongs to the
+            # first round which really runs (the panel's show runs
+            # this very round)
             return
         self._ar_focus_stamp = now
+        # the gap's healing round is running: whatever it re-reads
+        # covers the changes of the unwatched gap
+        self._dirwatch_gap = False
         # (a) the existence pass: cheap, no worker, no queue
         _ar.focus_roots_existence(
             self,
@@ -5221,6 +5256,10 @@ class Command:
         self._ar_breaker = None
         self._ar_scan = None
         self._dirwatch_deferred = None
+        # a full refresh re-reads every visible level from disk: the
+        # suspend gap's changes are covered by its own result, no
+        # forced heal round is needed anymore
+        self._dirwatch_gap = False
         timer_proc(TIMER_STOP, self._autorefresh_tick, 0)
         timer_proc(TIMER_STOP, self._autorefresh_keynav_fire, 0)
 
@@ -5331,10 +5370,13 @@ class Command:
         mode, app exit): the engine-side watches are released by
         DIRWATCH_STOP, the reconcile debounce is stopped, the
         deferred events are dropped (a dead trigger needs no
-        healing), and the manager is dropped - a later reconcile (if
-        the watcher comes back on) builds everything fresh."""
+        healing), the suspend-gap flag is cleared (a dead watcher
+        has no gap to heal), and the manager is dropped - a later
+        reconcile (if the watcher comes back on) builds everything
+        fresh."""
         timer_proc(TIMER_STOP, self._dirwatch_fire, 0)
         self._dirwatch_deferred = None
+        self._dirwatch_gap = False
         if self._dirwatch is not None:
             self._dirwatch.stop_all()
             self._dirwatch = None
@@ -5353,11 +5395,14 @@ class Command:
         the tree does not need them - the app-focus round which
         follows on_app_activate re-reads the visible levels from
         disk (the truth), and its head reconcile re-arms these very
-        watches with a fresh silent snapshot. Never raises."""
+        watches with a fresh silent snapshot (the gap's changes
+        produce no events at all - which is why a suspend which
+        stopped something sets the _dirwatch_gap flag, and the next
+        focus round runs UNTHROTTLED). Never raises."""
         if self._dirwatch is None:
             return
         try:
-            self._dirwatch.suspend_poll_watches()
+            stopped = self._dirwatch.suspend_poll_watches()
         except Exception as ex:
             # intentional silence, one console line: the deactivation
             # path must never break on an engine hiccup - the worst
@@ -5365,6 +5410,14 @@ class Command:
             # is inactive (the pre-suspend behavior)
             log_error('Project Manager: cannot suspend the polled '
                       'folder watches: {}'.format(ex))
+            return
+        if stopped:
+            # an unwatched gap opened: the re-armed watches will take
+            # their fresh snapshot AFTER the gap's changes, so no
+            # event can ever report them - the next focus round's
+            # content half is the only healer and must not be
+            # throttled away (see _autorefresh_on_focus)
+            self._dirwatch_gap = True
 
     def _dirwatch_event(self, path, filename, action, native):
         """One event of ONE watched folder, delivered by the core in
@@ -5862,6 +5915,9 @@ class Command:
         nodes = map(Path, self.project.get("nodes", []))
         if sort_order != '':
             nodes = sorted(nodes, key=Command.node_ordering_direntry)
+        # one '.gitignore' ask for the whole roots walk (see the fill
+        # side and _gitignore_snapshot)
+        gi_snap = self._gitignore_snapshot()
         for path in nodes:
             spath = str(path)
             sname = path.name
@@ -5870,7 +5926,7 @@ class Command:
                 sname = spath
             elif self.options.get("no_hidden", True) and is_hidden(spath):
                 continue
-            elif self.is_filename_ignored(spath, is_dir):
+            elif self.is_filename_ignored(spath, is_dir, gi_snap):
                 continue
             elif self.is_opened_project_file(spath):
                 continue
@@ -9286,30 +9342,26 @@ class Command:
         'no_dirs' options do (base-name fnmatch, see
         parse_gitignore_lines).
 
-        The READ is stat-validated, not timed: a scan start needs the
-        masks (they decide which rows exist - a diff against a
-        snapshot computed with different masks would be wrong), but a
-        '.gitignore' changes ~never, so reading it more than once
-        per change would be pure waste. The plugin has NO periodic
-        asker anymore: since the watcher's 'poll' mode runs in the
-        engine (only real changes arrive as events), a scan - and
-        with it this snapshot - starts only when a folder actually
-        REFRESHES (a watcher event, an interaction trigger, a focus
-        round, a tree build). Each root's file is STAT-ed (one
-        metadata syscall, at most once a second - the burst
-        short-circuit which keeps one refresh round of many folders
-        to one stat per root) and READ + PARSED only when its
-        (mtime_ns, size) changed on disk, the project's roots
-        changed, or it was never read. The APPLY still runs on every
-        scan - against the cached masks, which is pure in-memory
-        string work per entry."""
+        The READ is asked for exactly WHEN A REFRESH HAPPENS, and
+        nowhere else: a scan start (the masks decide which rows
+        exist - a diff against a snapshot computed with different
+        masks would be wrong), a filter search, the lazy fallback
+        refill. The plugin has NO periodic asker and NO time-based
+        short-circuit at all (an earlier revision kept a 1-second
+        stamp, which both invited reading it as a timer and could
+        serve one refresh round the previous round's masks); every
+        ask stats each root's '.gitignore' once (one metadata
+        syscall - the callers hoist the ask out of their per-node
+        loops, so one refresh round costs one stat per root) and
+        READS + PARSES the file only when its (mtime_ns, size)
+        changed on disk, the project's roots changed, or it was
+        never read. The APPLY still runs on every scan - against
+        the cached parse, which is pure in-memory string work per
+        entry."""
         if not self.options.get('gitignore', False):
             return []
         roots = tuple(str(n) for n in self.project.get('nodes', []) or [])
-        ckey, stamp, snapshot, per_root = self._gitignore_cache
-        now = time.monotonic()
-        if ckey == roots and now - stamp < 1.0:
-            return snapshot
+        ckey, snapshot, per_root = self._gitignore_cache
         if ckey != roots:
             # a different project (or the first ask): the per-root
             # parse cache belongs to other folders - start clean
@@ -9343,10 +9395,10 @@ class Command:
                 per_root[root] = (skey, fm, dm)
             if fm or dm:
                 snapshot.append((root, fm, dm))
-        self._gitignore_cache = (roots, now, snapshot, per_root)
+        self._gitignore_cache = (roots, snapshot, per_root)
         return snapshot
 
-    def is_filename_ignored(self, fn, is_dir):
+    def is_filename_ignored(self, fn, is_dir, gi=None):
         if is_dir:
             msk = self.options.get("no_dirs", "")
         else:
@@ -9355,9 +9407,13 @@ class Command:
             return True
         # the 'gitignore' option: the '.gitignore' masks of every root
         # node owning fn (level-1 folder nodes only - a nested
-        # folder's '.gitignore' is never read)
+        # folder's '.gitignore' is never read). `gi` is the caller's
+        # pre-fetched _gitignore_snapshot() - the per-node loops pass
+        # it so one refresh round asks (and stats) once, not per node
         if self.options.get('gitignore', False):
-            fm, dm = gitignore_masks_for(fn, self._gitignore_snapshot())
+            if gi is None:
+                gi = self._gitignore_snapshot()
+            fm, dm = gitignore_masks_for(fn, gi)
             msk = dm if is_dir else fm
             if msk and is_mask_listed(os.path.basename(fn), msk):
                 return True
@@ -10715,14 +10771,18 @@ class Command:
             elif os.path.isfile(root):
                 files.append(root)
 
+        # one '.gitignore' ask for the whole walk - the per-entry
+        # is_filename_ignored below takes the pre-fetched snapshot
+        # (see _gitignore_snapshot)
+        gi_snap = self._gitignore_snapshot()
         while dirs:
             try:
                 next_dir = dirs.pop(0)
                 for found in os.scandir(next_dir):
                     # Ignoring symlinks prevents infinite loops with cyclic directory layouts
-                    if found.is_dir() and not found.is_symlink() and not self.is_filename_ignored(found.path, True):
+                    if found.is_dir() and not found.is_symlink() and not self.is_filename_ignored(found.path, True, gi_snap):
                         dirs.append(found.path)
-                    elif found.is_file() and not self.is_filename_ignored(found.path, False):
+                    elif found.is_file() and not self.is_filename_ignored(found.path, False, gi_snap):
                         files.append(found.path)
             # intentional silence: permission problem on that folder -
             # not much a scan can do about it
@@ -11554,8 +11614,12 @@ class Command:
         dropped on purpose (a background app must not burn CPU on
         tree diffs nobody sees) and nothing was lost: the tree
         never needed the events, only their RESULT, and this round
-        produces the result directly. Alt-tab spam stays free
-        (throttled), the per-folder TTL covers the rest."""
+        produces the result directly. When the gap went truly
+        UNWATCHED (the deactivation suspended poll watches - their
+        fresh snapshot swallows the gap's changes silently), the
+        round runs UNTHROTTLED once (_dirwatch_gap). Alt-tab spam
+        stays free (throttled), the per-folder TTL covers the
+        rest."""
         self._ar_app_active = True
         self._autorefresh_on_focus()
 

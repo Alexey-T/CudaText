@@ -32,15 +32,19 @@ THE 'watcher_mode' OPTION (a dropdown in the options dialog) says
 WHICH mode the watches are STARTed with - five values:
 
 - 'default' - DIRWMODE_DEFAULT: the ENGINE resolves the app's own
-  option "ui_notif_mode" (user.json; the old name was "file_watch")
-  at START time - 'auto' (the app's default) arms native with poll
+  option "ui_notif_mode" (user.json: 'auto' arms native with poll
   fallback, 'native' arms native-only, 'poll' arms polling; on
   non-Windows it always resolves to polling, exactly how the app
-  itself watches its opened documents there. The plugin reads the
-  option only to LABEL its records (kind_str_of) - the arming always
-  passes DIRWMODE_DEFAULT and follows the engine live: a changed
-  option means a changed kind label, and the reconcile's staleness
-  check re-STARTs the watches with it.
+  itself watches its opened documents there). The engine reads
+  that option ONCE, at the app's startup (DirWatchSetMode runs at
+  FormShow) - a mid-session edit of user.json re-resolves nothing,
+  the app's own watching included, until the next app start. So
+  the plugin does NOT read the option at all (an earlier revision
+  re-read it per reconcile and mislabeled the records after a
+  live edit): the arming passes DIRWMODE_DEFAULT, and the kind the
+  engine gave the watch is READ BACK from the engine's own
+  GET_LIST answer after every arming (kind_str_of explains why
+  only the engine can answer).
 - 'native' - DIRWMODE_NATIVE, native or nothing: on non-Windows
   START itself returns False (the API contract), so NOTHING is
   watched - the mode never silently polls behind your back; a
@@ -108,11 +112,14 @@ ONE cached closure per folder is created once and stopped by the very
 same object), new folders are STARTed, and a watch whose notify
 filter, poll interval or watch mode went stale (the sort mode
 changed - see notify_filter; the 'watcher_interval' option was
-edited; the watcher MODE switched, or the app's "ui_notif_mode"
-resolved a different kind for DIRWMODE_DEFAULT) is re-STARTed with
-the SAME closure: the API moves an already-watching callback to the
-new params, the old folder record dies with its last request, and
-the new (path, recursive, filter, kind) key arms the new one. A
+edited; the watcher MODE switched) is re-STARTed with the SAME
+closure: the API moves an already-watching callback to the new
+params, the old folder record dies with its last request, and
+the new (path, recursive, filter, kind) key arms the new one
+(the app's "ui_notif_mode" is NOT a staleness input: the engine
+resolves DIRWMODE_DEFAULT once at the app's start, so a re-START
+on an option edit would resolve to the very same startup value -
+pure churn). A
 folder which vanished between the walk and the START, a full engine
 budget, or a native-only START on a folder whose record is dead
 (it rejected the native API) simply fails the START - the folder
@@ -145,16 +152,23 @@ per folder per interval) which would run whether or not anything
 changed. The watches served by ReadDirectoryChangesW stay ARMED -
 the kernel queues their events and the idle cost is a wakeup per
 real change, near zero on a quiet disk - and their events, like the
-poll events of the gap, are dropped by the app-active guard. Nothing
-is lost: the tree does not need the EVENTS, it needs to be CORRECT,
-and the app-focus round which follows on_app_activate re-reads the
-visible levels from disk (the truth), then the reconcile at its head
-re-arms the suspended watches with a fresh silent snapshot. Which of
-OUR watches run by polling is answered per record by
-DIRWATCH_GET_LIST (never by GET_STATE - that one summarizes the
-whole engine, other plugins' and the app's records included): the
-records matched by _own_record_key with mode 'poll' (or 'dead',
-defensively) are stopped.
+poll events of the gap, are dropped by the app-active guard.
+Nothing is lost: the tree does not need the EVENTS, it needs to be
+CORRECT. Two things make the return correct in EVERY mode. First,
+the reconcile at the head of the app-focus round re-arms the
+suspended watches - with a FRESH SILENT SNAPSHOT in the engine, so
+the changes of the gap produce no events at all (the snapshot is
+taken after them). Second, the focus round's CONTENT half
+re-reads the visible levels from disk (the truth) - and because a
+suspend means exactly "the engine can no longer report this gap",
+Command._autorefresh_on_focus runs that round UNTHROTTLED once
+after every suspend which stopped something (the normal 2 s
+focus throttle exists for alt-tab spam, not for a gap nobody
+watched). Which of OUR watches run by polling is answered per
+record by DIRWATCH_GET_LIST (never by GET_STATE - that one
+summarizes the whole engine, other plugins' and the app's records
+included): the records matched by _own_records with mode 'poll'
+(or 'dead', defensively) are stopped.
 
 WHAT the events do - Command._dirwatch_event on the Command side
 filters them and queues the folder with watcher=True: the per-folder
@@ -348,45 +362,32 @@ def engine_mode(cmd):
     return DIRWMODE_DEFAULT
 
 
-def app_ui_notif_mode():
-    """The app's own option "ui_notif_mode" (user.json; the old name
-    was "file_watch"): 'auto' (the default) / 'native' / 'poll' -
-    what the ENGINE resolves DIRWMODE_DEFAULT watches to on Windows
-    (on non-Windows the engine is poll-only whatever the option
-    says, mirroring the app's own watching there). Read through
-    cudax_lib.get_opt - the tolerant parser - with
-    CONFIG_LEV_USER_ONLY, mirroring how the core reads the option
-    (user.json only); any failure answers 'auto'. Used ONLY to label
-    the plugin's records (kind_str_of) - never to gate anything: the
-    arming always passes DIRWMODE_DEFAULT and the engine owns the
-    resolution."""
-    try:
-        from cudax_lib import get_opt, CONFIG_LEV_USER_ONLY
-        v = str(get_opt('ui_notif_mode', 'auto', CONFIG_LEV_USER_ONLY)
-                or 'auto').lower()
-    except Exception:
-        # intentional silence: a missing/old cudax_lib or a damaged
-        # settings dir must not break the reconcile - 'auto' is the
-        # app's own default
-        return 'auto'
-    return v if v in ('auto', 'native', 'poll') else 'auto'
-
-
 def kind_str_of(dirmode):
-    """The engine-side KIND a START with `dirmode` resolves to, in
-    GET_LIST's 'watches' spelling: 'native' (wkNative),
-    'native+fallback' (wkNativeFallback) or 'poll' (wkPoll). This
-    mirrors the engine's own resolution (KindFromMode +
-    DirWatchSetMode): on non-Windows everything degrades to 'poll'
-    (and wkNative STARTs fail outright, so the question never
-    arises for them); DIRWMODE_DEFAULT on Windows follows the app's
-    ui_notif_mode. The plugin needs the label for exactly two
-    things: matching ITS records in a DIRWATCH_GET_LIST answer (the
-    engine keys records by (path, recursive, filter, kind), and
-    'watches' names the kinds of the plugin watches on each record -
-    only the record whose kind is OURS describes OUR watch), and the
-    staleness check of the reconcile (a changed app option means a
-    changed kind, so the watches re-START and follow it live)."""
+    """The engine-side KIND label of a watch STARTed with `dirmode`,
+    in GET_LIST's 'watches' spelling: 'native' (wkNative),
+    'native+fallback' (wkNativeFallback) or 'poll' (wkPoll) - or
+    None when the plugin cannot know it. The three explicit modes
+    know their kind a priori (the engine maps the constant
+    directly, and on non-Windows it degrades everything but NATIVE
+    - whose START fails outright - to poll). DIRWMODE_DEFAULT is
+    the exception: the ENGINE resolves it from the app's
+    "ui_notif_mode" option, which it read ONCE at the app's startup
+    (DirWatchSetMode runs at FormShow - a mid-session edit of
+    user.json re-resolves nothing until the next app start, the
+    app's own watching included), so a plugin-side read of the
+    option file would describe a DIFFERENT resolution than the one
+    actually serving the watch. The plugin therefore starts the
+    watch without a label and READS the kind back from the engine
+    itself: FolderWatcher._refresh_from_engine matches the watch's
+    record in the DIRWATCH_GET_LIST answer (path + non-recursive +
+    notify filter) and adopts the record's 'watches' label - the
+    engine keys its records by (path, recursive, filter, kind), and
+    every request sitting on one record shares that record's kind,
+    so a matching record's label IS the watch's kind. The label
+    feeds exactly two consumers: _own_records (matching OUR records
+    in a GET_LIST answer - only the record whose kind is OURS
+    describes OUR watch) and mode_suffix (the ', native' / ',
+    polled' status tail)."""
     if os.name != 'nt':
         # non-Windows: the engine degrades NATIVE_FALLBACK and
         # DEFAULT to poll; NATIVE never arms (START returns False)
@@ -397,12 +398,9 @@ def kind_str_of(dirmode):
         return 'native+fallback'
     if dirmode == DIRWMODE_POLL:
         return 'poll'
-    v = app_ui_notif_mode()
-    if v == 'native':
-        return 'native'
-    if v == 'poll':
-        return 'poll'
-    return 'native+fallback'
+    # DIRWMODE_DEFAULT: only the engine knows - None until its
+    # GET_LIST answer teaches us (_refresh_from_engine)
+    return None
 
 
 def available(cmd):
@@ -498,18 +496,23 @@ class FolderWatcher:
     re-STARTs the SAME closure (the API moves an already-watching
     callback to the new params, and the engine keys its folder
     records by (path, recursive, filter, kind), so the old record
-    dies with the old watch)."""
+    dies with the old watch). The tuple's `kind` is NOT a
+    staleness input - it is the label of the record the ENGINE
+    actually armed: known a priori for the three explicit modes,
+    LEARNED from the engine's own GET_LIST answer for
+    DIRWMODE_DEFAULT (kind_str_of; None until learned)."""
 
     def __init__(self, cmd):
         self.cmd = cmd
         #: {watch_key(path): (path, callback, filter, interval,
-        #: dirmode, kind)}
+        #: dirmode, kind)} - kind is the LEARNED engine label (None
+        #: for a fresh DIRWMODE_DEFAULT watch, see kind_str_of)
         self._watches = {}
         #: the watch keys whose engine records run ReadDirectoryChangesW
         #: RIGHT NOW - the reconcile's answer to "which folders need no
         #: interaction triggers" (Command._autorefresh_native_covered).
         #: Refreshed at every reconcile from DIRWATCH_GET_LIST: the
-        #: records matched by _own_record_key with mode 'native'.
+        #: records matched by _own_records with mode 'native'.
         self._native_keys = set()
 
     def watched_keys(self):
@@ -603,40 +606,59 @@ class FolderWatcher:
             return ', polled'
         return ''
 
-    def _own_record_key(self, it):
-        """The watch key of OUR record described by ONE
-        DIRWATCH_GET_LIST folder dict, or None when the dict is not
-        one of ours. The engine keys its folder records by (path,
-        recursive, filter, kind) and the record's 'watches' field
-        names the KINDS of the plugin watches sitting on it, so a
-        record is ours when the path matches a watch, the record is
-        non-recursive, the notify filter equals the watch's, and our
-        kind label (the tuple's `kind`, the engine-side resolution
-        of the mode we STARTed with) is among the record's 'watches'
-        - another watcher of the same folder with a different mask
-        or a different mode (e.g. the app's own opened-file watching
-        with its cAppNotifyFilter mask, or another plugin's
-        DIRWMODE_POLL watch of the same path) is a DIFFERENT record
-        and must not decide OUR watch's fate."""
-        if not isinstance(it, dict) or it.get('kind') != 'folder':
-            return None
-        if it.get('rec'):
-            return None
-        key = watch_key(it.get('path', ''))
-        v = self._watches.get(key)
-        if v is None:
-            return None
-        try:
-            flt = int(it.get('filter', 0) or 0)
-        except (TypeError, ValueError):
-            return None
-        if flt != v[2]:
-            return None
-        kinds = [s.strip() for s in
-                 str(it.get('watches', '') or '').split(',')]
-        if v[5] not in kinds:
-            return None
-        return key
+    def _own_records(self, lst):
+        """{watch key: record dict} - the engine records which carry
+        OUR watches, from ONE DIRWATCH_GET_LIST answer. The engine
+        keys its folder records by (path, recursive, filter, kind)
+        and every request sitting on one record shares that
+        record's kind, so a record is matched by the path, the
+        non-recursive flag and the notify filter of the watch, and
+        then CONFIRMED by the watch's kind label (the tuple's
+        `kind`): known a priori for the three explicit modes,
+        LEARNED from the engine itself for DIRWMODE_DEFAULT
+        (kind_str_of explains why the option file must not be
+        asked). Another watcher of the same folder with a different
+        mask or a different mode (e.g. the app's own opened-file
+        watching with its cAppNotifyFilter mask, or another
+        plugin's DIRWMODE_POLL watch of the same path) is a
+        DIFFERENT record and must not decide OUR watch's fate. A
+        watch whose kind is still None (a fresh 'default' watch,
+        not yet answered by the engine) accepts the record only
+        when it is the ONLY one matching its path+mask - two
+        records there are two WATCHERS, and without engine-side
+        request tags the plugin cannot tell which is its own (the
+        safe direction: the watch is then neither suspended nor
+        native-skipped, the interaction triggers keep covering its
+        folders)."""
+        # index the folder records by (watch key, filter) first
+        by_key = {}
+        for it in lst or []:
+            if not isinstance(it, dict) or it.get('kind') != 'folder':
+                continue
+            if it.get('rec'):
+                continue
+            try:
+                flt = int(it.get('filter', 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            by_key.setdefault(
+                (watch_key(it.get('path', '')), flt), []).append(it)
+        res = {}
+        for key, v in self._watches.items():
+            cands = by_key.get((key, v[2])) or []
+            if v[5] is not None:
+                for it in cands:
+                    kinds = [s.strip() for s in
+                             str(it.get('watches', '') or '').split(',')]
+                    if v[5] in kinds:
+                        res[key] = it
+                        break
+            elif len(cands) == 1:
+                # a fresh 'default' watch: the only record on its
+                # path+mask carries it, and the record's label IS
+                # its kind
+                res[key] = cands[0]
+        return res
 
     def suspend_poll_watches(self):
         """App deactivation (Command._dirwatch_suspend_poll): stop
@@ -650,13 +672,16 @@ class FolderWatcher:
         is lost (see the module docstring). Native watches stay:
         their idle cost is a kernel-queued wakeup per REAL change,
         near zero on a quiet disk. Returns the number of watches
-        stopped.
+        stopped - 0 also means "nothing to suspend", which the
+        caller uses to decide whether an unwatched gap opened at
+        all (Command._autorefresh_on_focus then runs its content
+        round UNTHROTTLED once on the return).
 
         Which of our watches poll is answered per record by
         DIRWATCH_GET_LIST (never by GET_STATE - that state
         summarizes the WHOLE engine, other plugins' and the app's
         records included, and says nothing about which record is
-        ours): the records matched by _own_record_key with mode
+        ours): the records matched by _own_records with mode
         'poll' (or 'dead' - a record no watcher may use, defensive)
         are stopped. GET_LIST's callback param is ignored by the
         engine, '' keeps it a non-callable (no wrapper pin games)."""
@@ -669,13 +694,11 @@ class FolderWatcher:
                       'list on deactivation: {}'.format(ex))
             return 0
         stopped = 0
-        for it in lst:
+        for key, it in self._own_records(lst).items():
             if str(it.get('mode', '')) not in ('poll', 'dead'):
                 continue
-            key = self._own_record_key(it)
-            if key is not None:
-                self._stop(key)
-                stopped += 1
+            self._stop(key)
+            stopped += 1
         return stopped
 
     def reconcile(self):
@@ -685,12 +708,13 @@ class FolderWatcher:
         interval or watch mode went stale - a mode switch
         (default/native/native_fallback/poll) re-arms every watch
         with the new engine mode, exactly like a sort flip re-arms
-        with the new filter, and a changed app "ui_notif_mode"
-        (a new kind for DIRWMODE_DEFAULT watches) does the same.
-        Returns (armed, wanted): the number of watches the engine
-        accepted, and the number of folders the tree wanted watched
-        - the caller's one-time announcements are decided from the
-        pair.
+        with the new filter. (The app's "ui_notif_mode" is
+        deliberately NOT a staleness input: the engine resolves
+        DIRWMODE_DEFAULT once, at the app's start, so a re-START
+        would resolve to the very same startup value.) Returns
+        (armed, wanted): the number of watches the engine accepted,
+        and the number of folders the tree wanted watched - the
+        caller's one-time announcements are decided from the pair.
 
         A START which fails - the folder vanished, the engine's
         folder budget full, a native-only START on non-Windows (the
@@ -721,14 +745,21 @@ class FolderWatcher:
         for key, p in want.items():
             v = cur.get(key)
             if v is not None and v[2] == flt and v[3] == interval \
-                    and v[4] == dirmode and v[5] == kind:
+                    and v[4] == dirmode:
                 continue
+            if kind is None and v is not None and v[4] == dirmode \
+                    and v[5] is not None:
+                # a filter/interval re-START of the SAME mode: the
+                # learned kind stays valid (the engine resolves the
+                # same DEFAULT the same way)
+                kind = v[5]
             cb = v[1] if v is not None else self._make_callback(p)
             try:
                 # recursive=False: only the level on screen; the
                 # engine itself filters folded levels away. mode:
                 # the OPTION's answer (engine_mode) - DEFAULT lets
-                # the engine resolve the app's ui_notif_mode, the
+                # the engine resolve the app's ui_notif_mode (the
+                # answer it fixed at the app's start), the
                 # explicit modes are passed through. interval: the
                 # poll faces' cadence, see poll_interval.
                 ok = bool(dirwatch_proc(
@@ -749,17 +780,25 @@ class FolderWatcher:
                 self._native_keys.discard(key)
             # a failed START is not cached: the next reconcile
             # retries the folder (a cheap call, no disk I/O)
-        self._refresh_native_keys()
+        self._refresh_from_engine()
         return len(cur), len(want)
 
-    def _refresh_native_keys(self):
-        """Recompute _native_keys (the native-skip cache of the
-        interaction triggers) from the engine's own per-record
-        answer, DIRWATCH_GET_LIST: a record matched by
-        _own_record_key with mode 'native' runs ReadDirectoryChangesW
-        right now. Never raises; the cache simply stays empty when
-        the engine cannot be asked (the interaction triggers then
-        keep running everywhere - the safe direction)."""
+    def _refresh_from_engine(self):
+        """Recompute the engine-side answers of the reconcile from
+        ONE DIRWATCH_GET_LIST call:
+
+        - _native_keys (the native-skip cache of the interaction
+          triggers): the matched records with mode 'native' run
+          ReadDirectoryChangesW right now;
+        - the LEARNED kind of every 'default' watch (tuple slot 5,
+          None until now): the matched record's 'watches' label -
+          the only truthful answer, because the engine resolved
+          DIRWMODE_DEFAULT from the app option it read at ITS
+          startup (kind_str_of).
+
+        Never raises; the caches simply stay empty when the engine
+        cannot be asked (the interaction triggers then keep running
+        everywhere - the safe direction)."""
         self._native_keys = set()
         if not self._watches:
             # nothing to classify - and no probe either
@@ -770,9 +809,14 @@ class FolderWatcher:
             lst = dirwatch_proc(DIRWATCH_GET_LIST, '') or []
         except Exception:
             return
-        for it in lst:
-            if str(it.get('mode', '')) != 'native':
-                continue
-            key = self._own_record_key(it)
-            if key is not None:
+        for key, it in self._own_records(lst).items():
+            v = self._watches.get(key)
+            if v is not None and v[5] is None:
+                # learn the kind of a 'default' watch from the
+                # engine's own record: every request on one record
+                # shares the record's kind, so the label IS ours
+                label = str(it.get('watches', '') or '').strip()
+                if label in ('native', 'native+fallback', 'poll'):
+                    self._watches[key] = v[:5] + (label,)
+            if str(it.get('mode', '')) == 'native':
                 self._native_keys.add(key)
