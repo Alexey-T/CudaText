@@ -4640,27 +4640,40 @@ class Command:
 
     def _autorefresh_folder_of_item(self, item):
         """Folder path to re-scan for the tree node `item`: the node
-        itself when it is a folder; the node's PARENT when it is a file
-        (a file's rows live in its parent's level); '' when the node
-        must not be re-scanned (path-less nodes: the project root, the
-        'Favorites' section header - data='' would scandir('.') like
-        the same guard in action_refresh_int; Favorites-section nodes
-        - the favorites are their own view, refresh is not their verb;
-        a dead handle)."""
+        itself when it is a folder (a favorite folder included - its
+        rows are on screen exactly like a root's); the node's PARENT
+        LEVEL when it is a file under a folder NODE (a file's rows
+        live in its parent's level); '' when the node must not be
+        re-scanned by the level pipeline (path-less nodes: the
+        project root, the 'Favorites' section header - data=''
+        would scandir('.') like the same guard in action_refresh_int;
+        a STANDALONE file - a file root or a favorite file, whose
+        parent is not a tree node and whose own refresh verb is the
+        cheap existence flip, see _autorefresh_file_flip_item; a
+        dead handle)."""
         if item is None:
             return ''
         prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, item)
         if not prop or not prop.get('data'):
             return ''
         path = str(prop['data'])
-        if self._in_favorites_section(item):
-            return ''
         if prop.get('icon', -1) == self.ICON_DIR:
             return path if os.path.isdir(path) else ''
         # a file node (and a dead node: its parent level still shows
-        # the rows which must go) - the parent folder owns its rows
+        # the rows which must go) - the parent LEVEL owns its rows,
+        # and the TREE parent decides which level that is, not the
+        # disk: a file root's disk parent is not a tree node, and
+        # scanning it would update nothing
         d = os.path.dirname(path)
-        return d if d and os.path.isdir(d) else ''
+        if not d or not os.path.isdir(d):
+            return ''
+        parent = prop.get('parent')
+        if parent:
+            pprop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, parent)
+            if pprop and pprop.get('data') \
+                    and path_equals(str(pprop['data']), d):
+                return d
+        return ''
 
     def _autorefresh_native_covered(self, path):
         """True when the folder `path` needs NO interaction trigger:
@@ -5046,9 +5059,14 @@ class Command:
             return
         self._ar_last_sel = sel
         folder = self._autorefresh_folder_of_item(sel)
-        if self._autorefresh_native_covered(folder):
-            return
-        self._autorefresh_queue(folder)
+        if folder:
+            if self._autorefresh_native_covered(folder):
+                return
+            self._autorefresh_queue(folder)
+        else:
+            # a standalone file node (a file root, a favorite file):
+            # the cheap existence flip is its refresh verb
+            self._autorefresh_file_flip_item(sel)
 
     def _autorefresh_on_click(self, item):
         """The click trigger (the agreed #6721 behavior): the clicked
@@ -5067,9 +5085,14 @@ class Command:
         if self._tree_suppress_click:
             return
         folder = self._autorefresh_folder_of_item(item)
-        if self._autorefresh_native_covered(folder):
-            return
-        self._autorefresh_queue(folder, fresh=True)
+        if folder:
+            if self._autorefresh_native_covered(folder):
+                return
+            self._autorefresh_queue(folder, fresh=True)
+        else:
+            # a standalone file node (a file root, a favorite file):
+            # the cheap existence flip is its refresh verb
+            self._autorefresh_file_flip_item(item)
 
     def _autorefresh_on_unfold(self, item):
         """The expand trigger: tree_on_unfold already re-reads the level
@@ -5138,8 +5161,11 @@ class Command:
 
     def _autorefresh_mark_root_alive(self, h):
         """The existence pass's un-mark: a dead-marked root's path came
-        back on disk - the normal folder icon replaces the red one,
-        and the node gets its EXPANDER ARROW back: _node_mark_dead
+        back on disk - the normal icon replaces the red one (a FOLDER
+        root's folder icon, a FILE root's file icon - the old code
+        hardcoded the folder icon, and a revived file root kept
+        looking like a folder), and a revived FOLDER node gets its
+        EXPANDER ARROW back: _node_mark_dead
         deleted every child row of the dead node, and a childless
         node shows no [+]/arrow - the restored folder looked
         unexpandable until a full refresh. The placeholder child
@@ -5149,16 +5175,73 @@ class Command:
         path = str(self.get_location_by_index(h) or '')
         if not self.tree or h is None or not path:
             return
+        is_dir = os.path.isdir(path)
         tree_proc(self.tree, TREE_ITEM_SET_ICON, h,
                   image_index=self._node_icon(path,
                                                os.path.basename(path),
-                                               True))
-        if not os.path.isdir(path):
+                                               is_dir))
+        if not is_dir:
             return
         kids = tree_proc(self.tree, TREE_ITEM_ENUM_EX, h) or []
         if not kids:
             # the empty placeholder child which carries the arrow
             tree_proc(self.tree, TREE_ITEM_ADD, h, -1, '', -1)
+
+    def _file_nodes_mark(self, path, alive):
+        """Flip the dead/alive state of EVERY tree node whose data is
+        `path` - the subject of a single-file watch or of a standalone
+        file node's click (a file root, a favorite file; the same path
+        can sit in the tree twice, both copies flip). `alive` restores
+        the FILE icon of a dead-marked node (never a folder icon: the
+        subject is a file); not-alive marks the shared red '!' (a
+        root node is never auto-removed - see _node_mark_dead)."""
+        if not self.tree or not path:
+            return
+        red = self._icon_bad_red_index()
+        handles = []
+
+        def cb(fn, h):
+            if fn and path_equals(str(fn), path):
+                handles.append(h)
+            return True
+
+        self.enum_all(cb)
+        for h in handles:
+            if alive:
+                prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, h)
+                if prop and prop.get('icon', -1) in (self.ICON_BAD, red):
+                    tree_proc(self.tree, TREE_ITEM_SET_ICON, h,
+                              image_index=self._node_icon(
+                                  path, os.path.basename(path), False))
+            else:
+                self._node_mark_dead(h)
+
+    def _autorefresh_file_flip_item(self, item):
+        """The interaction trigger of a STANDALONE file node - a file
+        root ("Add file..."), a favorite file: the nodes whose parent
+        is not a tree level. There is no folder level to re-scan (the
+        level pipeline owns every other node), so the verb is the
+        CHEAP existence flip of the file's own row - one
+        os.path.exists, the red '!' icon on/off, no scandir at all.
+        Not for folder nodes (their verb is the level scan) and not
+        for dead FOLDER nodes (the focus round's existence pass owns
+        their revival)."""
+        if item is None or not self.tree:
+            return
+        try:
+            prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, item)
+        except Exception:
+            return
+        if not prop or not prop.get('data'):
+            return
+        if prop.get('icon', -1) == self.ICON_DIR:
+            return
+        path = str(prop['data'])
+        if os.path.isdir(path):
+            # a dead/revived FOLDER node: not a file subject (the
+            # existence pass owns its revival)
+            return
+        self._file_nodes_mark(path, os.path.exists(path))
 
     def _autorefresh_on_focus(self):
         """The focus trigger (on_app_activate, and the panel's
@@ -5311,7 +5394,7 @@ class Command:
             # serves at least one of our watches) or ', polled'
             # (the engine's background poll serves them all)
             msg_status(_('Project Manager: folder watcher active'
-                         ' (%d folders%s)')
+                         ' (%d watches%s)')
                        % (armed, self._dirwatch.mode_suffix()))
         elif not armed and wanted \
                 and _dw.mode_of(self) == 'native':
@@ -5449,7 +5532,11 @@ class Command:
         elsewhere (the watches are armed with a matching notify
         filter, this is the defense in depth).
         ADDED/REMOVED/RENAMED (and an atomic save's triple) all mean
-        just 'rescan the level' - the diff apply sorts it out."""
+        just 'rescan the level' - the diff apply sorts it out. A
+        SINGLE-FILE watch (a file root, a favorite file) is the
+        exception: its events are about the file's own existence and
+        flip the node's red '!' icon instead - see the file branch
+        below."""
         dw = self._dirwatch
         if dw is None or not dw.is_watching(path):
             return
@@ -5458,6 +5545,31 @@ class Command:
             # releases the cudatext.py wrapper's callback pin, and
             # the next reconcile retries the folder fresh
             dw.forget(path)
+            return
+        if dw.is_file_watch(path):
+            # a single-FILE watch (a file root, a favorite file): the
+            # event is about the FILE ITSELF - there is no level to
+            # rescan (the file's parent is not a tree node), the
+            # answer is the cheap icon flip. An icon flip moves no
+            # rows, so the mid-gesture deferral of the level events
+            # does not apply here (the focus round's existence pass
+            # heals whatever the inactive-app drop below skips).
+            # REMOVED: the file is gone - the red '!' (a root node is
+            # never auto-removed). ADDED, and the case-only RENAMED
+            # of the poll face: the file is there - un-mark a
+            # dead-marked node. MODIFIED: a content save, nothing a
+            # file row shows - dropped (the mtime/size sorts reorder
+            # folder LEVELS, this subject has none). A rename to a
+            # DIFFERENT name arrives as REMOVED only: the engine's
+            # filename filter no longer matches the new name, which
+            # is exactly right - the watched file is gone, a file
+            # under the new name is a different subject.
+            if not self._ar_app_active:
+                return
+            if action == _dw.DIRWEVENT_REMOVED:
+                self._file_nodes_mark(str(path), False)
+            elif action in (_dw.DIRWEVENT_ADDED, _dw.DIRWEVENT_RENAMED):
+                self._file_nodes_mark(str(path), True)
             return
         if self._autorefresh_state_blocked():
             # a drag/filter/apply owns the tree: rows must not move

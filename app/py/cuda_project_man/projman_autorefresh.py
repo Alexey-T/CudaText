@@ -326,7 +326,10 @@ def focus_round_folders(cmd):
     order, at most AUTOREFRESH_FOCUS_MAX_DIRS entries. This is
     exactly what the user can see of the tree: what is visible is
     worth one scandir, what is folded away is not (the expand
-    re-reads it anyway the moment the user opens it).
+    re-reads it anyway the moment the user opens it). A path-less
+    container (the Favorites section header) is walked INTO when
+    unfolded - an expanded favorite folder's rows are on screen
+    exactly like a root's - but contributes no scan of its own.
 
     Deliberately NOT here: any root node's own folder just for being
     a root. A COLLAPSED root shows nothing of its content - scanning
@@ -345,7 +348,17 @@ def focus_round_folders(cmd):
             if len(res) >= limit:
                 return
             d = it.get('data', '')
-            if not d or not it.get('sub_items'):
+            if not d:
+                # a path-less container (the Favorites header): its
+                # unfolded levels are on screen too - walk into it,
+                # scan nothing for the container itself
+                if it.get('sub_items'):
+                    prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS,
+                                     it['id'])
+                    if prop and not prop.get('folded', True):
+                        walk(it['id'])
+                continue
+            if not it.get('sub_items'):
                 continue
             prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS, it['id'])
             if prop and not prop.get('folded', True):
@@ -367,7 +380,11 @@ def focus_roots_existence(cmd, mark_bad, mark_ok):
     answers 'deleted the tracked folder in the file manager, came
     back' even when the root is COLLAPSED: the red icon needs no
     content, and the content itself is refreshed by the expand when
-    the user opens it.
+    the user opens it. The Favorites section's own CHILDREN are
+    checked too (one extra os.path.exists each): a favorite file or
+    folder is as much a tracked node as a root, and nothing else
+    flips its icon (the section is not part of any watched level
+    above it).
 
     mark_bad / mark_ok are callables the caller passes (they touch
     the tree API and the icon helpers of the Command class - this
@@ -379,17 +396,27 @@ def focus_roots_existence(cmd, mark_bad, mark_ok):
     items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
     if not items:
         return 0
+    rows = []
     for it in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, items[0]['id']) or []:
         d = str(it.get('data', '') or '')
         if not d or d == '.':
+            # a path-less row: the Favorites section header when it
+            # carries children - its children are checked like roots
+            if not d and it.get('sub_items'):
+                for sub in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX,
+                                     it['id']) or []:
+                    sd = str(sub.get('data', '') or '')
+                    if sd and sd != '.':
+                        rows.append(sub)
             continue
-        # the favorites-section header and its children are copies of
-        # nodes which exist (almost always) in the project level too;
+        rows.append(it)
+    for it in rows:
+        d = str(it.get('data', '') or '')
+        if not d:
+            continue
         # the icon key differs by caller: the engine's ENUM_EX dict
         # says 'img', GET_PROPS says 'icon' - read either
         ico = it.get('img', it.get('icon', -1))
-        if ico == cmd.ICON_FAV:
-            continue
         exists = os.path.exists(d)
         marked = ico in (cmd.ICON_BAD, cmd._icon_bad_red_index())
         if not exists and not marked:

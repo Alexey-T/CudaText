@@ -1,4 +1,39 @@
 2026.12.07 (@badrelmers)
++ ADDED: every node the tree shows is now watched. File roots
+  ("Add file...") and favorite files get their own SINGLE-FILE
+  watches - the engine's DIRWATCH_START accepts a file path (it
+  watches the file's parent folder and delivers only that
+  filename's events), and those events flip the node's red '!'
+  icon instead of queueing a level rescan. The Favorites section
+  is walked like the project level: an unfolded favorite folder
+  is a watched level like any other, a favorite file gets its
+  single-file watch, and the focus round's existence pass covers
+  the favorites' children too (a deleted favorite file/folder
+  gets its red icon at last). A file under a watched folder
+  level still needs no watch of its own - the level watch
+  already reports its add/remove/rename.
++ FIXED: clicking a file root scanned a folder that is not a tree
+  node (its disk parent) - a wasted scandir which updated
+  nothing; the click/keynav trigger now follows the TREE parent,
+  and a standalone file node's verb is the cheap existence flip
+  of its own row. A dead FILE root revived by the focus
+  existence pass got the FOLDER icon (is_dir was hardcoded) -
+  it now gets its file icon back. Favorite folders now answer
+  the click/keynav triggers like any folder (their levels are on
+  screen), and the focus round's content half walks into the
+  unfolded Favorites section.
++ CHANGED: adapted to the dir_watch4 live-migration engine.
+  GET_LIST's per-record 'watches' field now names the REQUEST
+  markers ('default' for a DIRWMODE_DEFAULT watch) instead of
+  the resolved kind, so the record matching is EXACT (the old
+  kind-learning and the only-one-record ambiguity rule are gone)
+  and works through every runtime ui_notif_mode migration - the
+  deactivation suspend and the native skip follow a live mode
+  switch correctly. DIRWEVENT_ERROR can now also arrive when a
+  migration hits the engine's folder budget (any watch kind) -
+  the existing forget-and-retry handling covers it.
+
+2026.12.07 (@badrelmers)
 + FIXED: a suspend gap could show a stale tree - the deactivation
   suspend stops the poll-faced watches, and the re-armed watches
   take a FRESH silent engine snapshot (taken AFTER the gap's

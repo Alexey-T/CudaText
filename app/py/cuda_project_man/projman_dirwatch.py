@@ -35,16 +35,19 @@ WHICH mode the watches are STARTed with - five values:
   option "ui_notif_mode" (user.json: 'auto' arms native with poll
   fallback, 'native' arms native-only, 'poll' arms polling; on
   non-Windows it always resolves to polling, exactly how the app
-  itself watches its opened documents there). The engine reads
-  that option ONCE, at the app's startup (DirWatchSetMode runs at
-  FormShow) - a mid-session edit of user.json re-resolves nothing,
-  the app's own watching included, until the next app start. So
-  the plugin does NOT read the option at all (an earlier revision
-  re-read it per reconcile and mislabeled the records after a
-  live edit): the arming passes DIRWMODE_DEFAULT, and the kind the
-  engine gave the watch is READ BACK from the engine's own
-  GET_LIST answer after every arming (kind_str_of explains why
-  only the engine can answer).
+  itself watches its opened documents there). The option applies
+  LIVE: the app re-applies it on every config reload and options
+  Apply, and the engine then MIGRATES every DEFAULT watch to the
+  new mode on the fly (MigrateDefaultWatches in proc_dirwatch.pas)
+  - no restart, and no plugin action either: the watches are
+  STARTed with DIRWMODE_DEFAULT and keep following the option
+  forever. The plugin does NOT read the option file at all (an
+  earlier revision did, and mislabeled the records after a live
+  edit): a DEFAULT watch's engine record is identified by its
+  'default' label in GET_LIST (the request remembers what it was
+  started with - see kind_str_of), and the FACE which currently
+  serves it (native / poll) is read per record from the same
+  answer.
 - 'native' - DIRWMODE_NATIVE, native or nothing: on non-Windows
   START itself returns False (the API contract), so NOTHING is
   watched - the mode never silently polls behind your back; a
@@ -64,23 +67,46 @@ WHICH mode the watches are STARTed with - five values:
 - 'disabled' - no watcher at all; the lazy interaction triggers
   (the 'autorefresh' option) are the whole story.
 
-WHAT is watched - exactly the folder levels ON SCREEN: a folder node
-which is UNFOLDED, and every ancestor of it unfolded too, has its
-children rows visible, so its path goes into the watch set. A folded
-folder shows no rows - the expand re-reads the level the moment the
-user opens it, a watch would be pure cost. The set is walked BREADTH
-FIRST (roots before their children) and capped at WATCH_MAX_FOLDERS
-(the engine keeps a global budget of 1024 watched folder records
-shared with the app's own watching of opened documents - the plugin's
-cap of 512 leaves the app and other plugins their half); what does
-not fit keeps the interaction triggers. Path-less rows (the project
-anchor, the Favorites section header) are skipped WITHOUT descending
-into them - the Favorites section's rows are never watched, their
-own unfolds refresh them. The same path can still sit TWICE among
-the walked rows (issue #6681: the same folder tracked as a root and
-nested inside another) - the walk dedupes by path, ONE watch covers
-the level, and the apply updates the real node (the favorites copies
-of the project level are refreshed by their unfolds).
+WHAT is watched - every node the tree SHOWS, each with the cheapest
+watch that covers it:
+
+- an UNFOLDED folder node (with the whole ancestor chain unfolded
+  too) has its children rows visible, so its path goes into the
+  watch set as a FOLDER watch - the engine's non-recursive level
+  watch reports every add/remove/rename of the level. A folded
+  folder shows no rows - the expand re-reads the level the moment
+  the user opens it, a watch would be pure cost.
+- a FILE node needs no watch of its own while its parent LEVEL is
+  watched: the parent's level watch already reports the file's
+  add/remove/rename (the file's rows live in the parent's level).
+  A file whose parent is NOT a watched level - a FILE ROOT
+  ("Add file...", level 1) or a favorite file (the Favorites
+  section header is path-less, the favorites' parents are not
+  tree nodes) - gets its OWN single-file watch: DIRWATCH_START's
+  path may name a file, the engine then watches the file's PARENT
+  folder and delivers only the events of that one filename. Its
+  events are about the FILE ITSELF, not about a level to rescan
+  (see Command._dirwatch_event).
+- the Favorites section is walked like the project level: an
+  unfolded favorite folder gets its level watch (its rows are on
+  screen exactly like a root's), a favorite file gets its
+  single-file watch, a folded favorite folder gets nothing. The
+  section header itself is path-less and never watched.
+
+The set is walked BREADTH FIRST - the project section first (roots
+before their children), then the Favorites section with the leftover
+budget - and capped at WATCH_MAX_FOLDERS (the engine keeps a global
+budget of 1024 watched folder records shared with the app's own
+watching of opened documents - the plugin's cap of 512 leaves the
+app and other plugins their half); what does not fit keeps the
+interaction triggers. The same path can still sit TWICE among the
+walked rows (issue #6681: the same folder tracked as a root, nested
+inside another, or as a favorite next to the tracked node) - the
+walk dedupes by path, ONE watch covers the level, and the apply
+updates the real node. A DEAD node (its path is gone on disk) is
+never watched and not retried by the walk: the focus round's
+existence pass owns its revival, and the engine's START requires
+an existing path anyway.
 
 Empty-but-unfolded folders ARE watched: the first file landing in an
 expanded-but-empty folder is exactly the change a tree wants to
@@ -117,9 +143,8 @@ closure: the API moves an already-watching callback to the new
 params, the old folder record dies with its last request, and
 the new (path, recursive, filter, kind) key arms the new one
 (the app's "ui_notif_mode" is NOT a staleness input: the engine
-resolves DIRWMODE_DEFAULT once at the app's start, so a re-START
-on an option edit would resolve to the very same startup value -
-pure churn). A
+migrates the DEFAULT watches itself when that option changes at
+runtime, a plugin-side re-START would be pure churn). A
 folder which vanished between the walk and the START, a full engine
 budget, or a native-only START on a folder whose record is dead
 (it rejected the native API) simply fails the START - the folder
@@ -193,7 +218,15 @@ elsewhere (MOD_SORTS); the engine's poll cannot detect renames at all
 (they arrive as REMOVED+ADDED) and its native face reports a rename
 as REMOVED+RENAMED - the plugin does not care, every event it keeps
 means just "rescan that level", and the diff apply sorts the
-semantics out.
+semantics out. The single-FILE watches are the exception: their
+events are about the file's OWN existence, not a level - REMOVED
+marks the node(s) with the red '!' icon (a root node is never
+auto-removed), ADDED (and the case-only RENAMED of the poll face)
+un-marks a dead-marked node, MODIFIED is dropped (a content save
+cannot move a file root's row). A rename to a DIFFERENT name
+arrives as REMOVED only (the engine's filename filter stops
+matching the new name), which is exactly right: the watched file
+is gone, a file under the new name is a different subject.
 
 THE NATIVE SKIP of the interaction triggers - a folder whose watch
 runs ReadDirectoryChangesW RIGHT NOW (FolderWatcher.is_native, the
@@ -208,16 +241,19 @@ sick folder's breaker). The focus round is never skipped - it is the
 healing net of the events dropped while the app was inactive or a
 gesture owned the tree.
 
-DIRWEVENT_ERROR arrives exactly when the engine DROPS a native-only
-watcher (WatchKind wkNative - the 'native' mode, or 'default' with
-the app's ui_notif_mode='native'): never for the fallback or poll
-kinds (they degrade to polling instead), but a NORMAL event in the
-'native' mode - a folder which degraded after arming (a
-notify-buffer overflow, a share gone offline) is dropped by the
-engine and its watch is forgotten here (the STOP also releases the
-cudatext.py wrapper's callback pin), so the folder falls back to the
+DIRWEVENT_ERROR arrives exactly when the engine DROPS a watch: a
+native-only watcher which degraded after arming (WatchKind wkNative
+- the 'native' mode, or 'default' with the app's ui_notif_mode
+'native'; a notify-buffer overflow, a share gone offline), or a
+watch dropped by a LIVE MODE MIGRATION which hit the engine's
+folder budget (a DEFAULT watch of ANY kind can get it there) -
+never otherwise for the fallback and poll kinds (they degrade to
+polling instead). It is a NORMAL event in the 'native' mode: the
+watch is forgotten here (the STOP also releases the cudatext.py
+wrapper's callback pin), so the folder falls back to the
 interaction triggers and the next reconcile retries it fresh (the
-share may accept ReadDirectoryChangesW again).
+share may accept ReadDirectoryChangesW again, and a retried
+migration normally fits - the dropped record was retired).
 """
 
 import os
@@ -243,13 +279,13 @@ from cudatext import (dirwatch_proc,
 
 from .utils import log_error
 
-#: the plugin's own cap on watched folders. The engine keeps ONE
-#: global budget of 1024 watched folder records (cMaxFolders in
-#: proc_dirwatch.pas) for the whole app, shared with the app's own
-#: watching of opened documents' folders and with other plugins.
-#: 512 leaves the rest their half and covers any realistic project
-#: tree; what does not fit is not lost, it just keeps the
-#: interaction triggers.
+#: the plugin's own cap on watches (folder levels + single
+#: files). The engine keeps ONE global budget of 1024 watched
+#: folder records (cMaxFolders in proc_dirwatch.pas) for the whole
+#: app, shared with the app's own watching of opened documents'
+#: folders and with other plugins. 512 leaves the rest their half
+#: and covers any realistic project tree; what does not fit is not
+#: lost, it just keeps the interaction triggers.
 WATCH_MAX_FOLDERS = 512
 
 #: the one-shot debounce of the reconcile after fold/unfold bursts:
@@ -364,43 +400,32 @@ def engine_mode(cmd):
 
 def kind_str_of(dirmode):
     """The engine-side KIND label of a watch STARTed with `dirmode`,
-    in GET_LIST's 'watches' spelling: 'native' (wkNative),
-    'native+fallback' (wkNativeFallback) or 'poll' (wkPoll) - or
-    None when the plugin cannot know it. The three explicit modes
-    know their kind a priori (the engine maps the constant
-    directly, and on non-Windows it degrades everything but NATIVE
-    - whose START fails outright - to poll). DIRWMODE_DEFAULT is
-    the exception: the ENGINE resolves it from the app's
-    "ui_notif_mode" option, which it read ONCE at the app's startup
-    (DirWatchSetMode runs at FormShow - a mid-session edit of
-    user.json re-resolves nothing until the next app start, the
-    app's own watching included), so a plugin-side read of the
-    option file would describe a DIFFERENT resolution than the one
-    actually serving the watch. The plugin therefore starts the
-    watch without a label and READS the kind back from the engine
-    itself: FolderWatcher._refresh_from_engine matches the watch's
-    record in the DIRWATCH_GET_LIST answer (path + non-recursive +
-    notify filter) and adopts the record's 'watches' label - the
-    engine keys its records by (path, recursive, filter, kind), and
-    every request sitting on one record shares that record's kind,
-    so a matching record's label IS the watch's kind. The label
-    feeds exactly two consumers: _own_records (matching OUR records
-    in a GET_LIST answer - only the record whose kind is OURS
-    describes OUR watch) and mode_suffix (the ', native' / ',
-    polled' status tail)."""
-    if os.name != 'nt':
-        # non-Windows: the engine degrades NATIVE_FALLBACK and
-        # DEFAULT to poll; NATIVE never arms (START returns False)
-        return 'poll'
+    in GET_LIST's 'watches' spelling: 'default' (DIRWMODE_DEFAULT),
+    'native', 'native+fallback' or 'poll'. The label is the
+    REQUEST's own marker - the engine keys a watch by its callback
+    and the request remembers what it was started with, so a
+    DEFAULT watch carries 'default' on EVERY platform and through
+    every live mode migration (the app can re-apply ui_notif_mode
+    at runtime; the engine then moves the request to a folder
+    record of the new kind - the label stays 'default', the
+    record's `mode` field says which face serves it right now).
+    The three explicit modes map directly, and on non-Windows the
+    engine degrades NATIVE_FALLBACK requests to poll (NATIVE's
+    START fails outright there). The label feeds exactly two
+    consumers: _own_records (matching OUR records in a GET_LIST
+    answer - only the record whose kind is OURS describes OUR
+    watch) and mode_suffix (the ', native' / ', polled' status
+    tail)."""
     if dirmode == DIRWMODE_NATIVE:
         return 'native'
     if dirmode == DIRWMODE_NATIVE_FALLBACK:
-        return 'native+fallback'
+        # non-Windows: the engine degrades the request to poll
+        return 'poll' if os.name != 'nt' else 'native+fallback'
     if dirmode == DIRWMODE_POLL:
         return 'poll'
-    # DIRWMODE_DEFAULT: only the engine knows - None until its
-    # GET_LIST answer teaches us (_refresh_from_engine)
-    return None
+    # DIRWMODE_DEFAULT: the request's own marker, on every platform
+    # and through every live mode migration
+    return 'default'
 
 
 def available(cmd):
@@ -415,98 +440,150 @@ def available(cmd):
 
 
 def desired_folders(cmd, limit=WATCH_MAX_FOLDERS):
-    """The folder paths worth watching, in BREADTH-FIRST order
-    (roots before their children - under the cap the shallower, more
-    central levels win): every UNFOLDED folder node of the current
-    tree, deduplicated by path (the same folder tracked twice - as a
-    root and nested inside another - must not spend a second watch).
-    The Favorites section is never walked at all: its header is a
-    path-less row, and the walk does not descend into skipped rows -
-    a favorite's rows are refreshed by their own unfolds. A node with
-    sub_items but folded shows no rows (its expand re-reads the
-    level) - skipped; a folder node WITHOUT sub_items (an
-    expanded-but-empty folder) is KEPT when its icon says
-    ICON_DIR - the first file landing in such a folder is exactly
-    the change the watcher exists for."""
+    """The paths worth watching, in BREADTH-FIRST order (the project
+    section first - roots before their children, so under the cap
+    the shallower, more central levels win - then the Favorites
+    section with the leftover budget), as (path, is_file) pairs:
+
+    - every UNFOLDED folder node of the current tree - a level
+      watch (is_file=False), deduplicated by path (the same folder
+      tracked twice - as a root, nested inside another, or as a
+      favorite next to the tracked node - must not spend a second
+      watch);
+    - every FILE node whose parent level is NOT watched (a file
+      root "Add file...", a favorite file - the Favorites header
+      is path-less, so no level watch sits above them) - a
+      single-file watch (is_file=True): the engine watches the
+      file's PARENT folder and delivers only that filename's
+      events. A file under a watched folder level needs no watch
+      of its own: the level watch already reports its
+      add/remove/rename.
+
+    A node with sub_items but folded shows no rows (its expand
+    re-reads the level) - skipped, and not descended into. A folder
+    node WITHOUT sub_items (an expanded-but-empty folder) is KEPT
+    when its icon says ICON_DIR - the first file landing in such a
+    folder is exactly the change the watcher exists for. A node
+    without sub_items and without the folder icon is a file (kept
+    as above) or a DEAD node (its path is gone on disk - never
+    watched and not retried: the focus round's existence pass owns
+    the revival, and the engine's START requires an existing path
+    anyway)."""
     res = []
     seen = set()
+
+    def want(p, is_file):
+        if len(res) >= limit:
+            return False
+        k = watch_key(p)
+        if k in seen:
+            return False
+        seen.add(k)
+        res.append((str(p), is_file))
+        return True
+
+    def bfs(start, covered):
+        """Walk the given handles breadth-first; `covered` says
+        whether the children of these handles sit under a WATCHED
+        folder level (a file there needs no single-file watch of
+        its own). Returns the path-less SECTION handles found (the
+        Favorites header): their children are nodes like any other
+        and are walked by the caller with the leftover budget."""
+        sections = []
+        level = [(h, covered) for h in start]
+        while level and len(res) < limit:
+            nxt = []
+            for h, cov in level:
+                try:
+                    items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, h) or []
+                except Exception:
+                    items = []
+                for it in items:
+                    d = it.get('data', '')
+                    if d == '.':
+                        # a path-less marker row: never a watch subject
+                        continue
+                    if not d:
+                        # the project anchor never gets here (the walk
+                        # starts below it); a path-less row WITH
+                        # children is a SECTION header (Favorites) -
+                        # remembered for the second pass, not watched
+                        if it.get('sub_items') and it['id'] not in sections:
+                            sections.append(it['id'])
+                        continue
+                    if not it.get('sub_items') \
+                            and (icon_dir is None
+                                 or it.get('img', -1) != icon_dir):
+                        # no children rows, not a folder icon: a FILE
+                        # node (single-file watch only when no watched
+                        # level covers it) or a DEAD node (never)
+                        if not cov and os.path.isfile(d):
+                            want(d, True)
+                        continue
+                    try:
+                        prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS,
+                                         it['id'])
+                    except Exception:
+                        prop = None
+                    if not prop or prop.get('folded', True):
+                        # a folded folder shows no rows - and neither
+                        # do its descendants while it stays folded
+                        continue
+                    # an unfolded folder (with rows, or empty - its
+                    # icon said ICON_DIR): ONE watch covers the level,
+                    # every child of it is covered
+                    want(d, False)
+                    nxt.append((it['id'], True))
+            level = nxt
+        return sections
+
     if not cmd.tree:
         return res
+    icon_dir = getattr(cmd, 'ICON_DIR', None)
     try:
         top = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
         if not top:
             return res
         # the tree's single anchor node (the project caption) is
         # items[0]; its children are the Favorites section header
-        # and the root nodes
-        level = [top[0]['id']]
+        # and the root nodes - UNCOVERED (no watched level sits
+        # above a root: a file root gets its own single-file watch)
+        sections = bfs([top[0]['id']], False)
+        # the Favorites section (whatever path-less section headers
+        # the walk found), with the leftover budget - its children
+        # are uncovered exactly like roots
+        if sections and len(res) < limit:
+            bfs(sections, False)
     except Exception:
         # intentional silence: an unreadable tree state must not
         # break the callers - an empty set just means "no watches"
-        return res
-    icon_dir = getattr(cmd, 'ICON_DIR', None)
-    while level and len(res) < limit:
-        next_level = []
-        for h in level:
-            try:
-                items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, h) or []
-            except Exception:
-                items = []
-            for it in items:
-                d = it.get('data', '')
-                if not d or d == '.':
-                    # path-less rows: the project anchor, the
-                    # Favorites section header
-                    continue
-                if not it.get('sub_items'):
-                    # no children rows: a file node, or an
-                    # expanded-but-empty folder (kept by its icon)
-                    if icon_dir is None or it.get('img', -1) != icon_dir:
-                        continue
-                try:
-                    prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS,
-                                     it['id'])
-                except Exception:
-                    prop = None
-                if not prop or prop.get('folded', True):
-                    # a folded folder shows no rows - and neither do
-                    # its descendants while it stays folded
-                    continue
-                p = str(d)
-                k = watch_key(p)
-                if k not in seen:
-                    seen.add(k)
-                    res.append(p)
-                    if len(res) >= limit:
-                        break
-                next_level.append(it['id'])
-        level = next_level
+        return []
     return res
 
 
 class FolderWatcher:
     """The watch set of ONE Command: {watch_key: (path, callback,
-    filter, interval, dirmode, kind)} plus the reconcile diff. The
-    callbacks are per-folder closures cached for as long as the watch
-    lives - the engine keys a watch by its callback string and the
-    cudatext.py wrapper keys that by str(callable), so the very same
-    object must START and STOP the watch (a fresh closure for the same
-    folder would be a NEW key and leak the old watch until the app
-    exits); a changed notify filter, interval or watch mode
-    re-STARTs the SAME closure (the API moves an already-watching
-    callback to the new params, and the engine keys its folder
-    records by (path, recursive, filter, kind), so the old record
-    dies with the old watch). The tuple's `kind` is NOT a
-    staleness input - it is the label of the record the ENGINE
-    actually armed: known a priori for the three explicit modes,
-    LEARNED from the engine's own GET_LIST answer for
-    DIRWMODE_DEFAULT (kind_str_of; None until learned)."""
+    filter, interval, dirmode, rec_key, is_file)} plus the reconcile
+    diff. The callbacks are per-watch closures cached for as long as
+    the watch lives - the engine keys a watch by its callback string
+    and the cudatext.py wrapper keys that by str(callable), so the
+    very same object must START and STOP the watch (a fresh closure
+    for the same path would be a NEW key and leak the old watch
+    until the app exits); a changed notify filter, interval or watch
+    mode re-STARTs the SAME closure (the API moves an
+    already-watching callback to the new params, and the engine
+    keys its folder records by (path, recursive, filter, kind), so
+    the old record dies with the old watch). The tuple's `rec_key`
+    is the GET_LIST key of the watch's engine record - the watched
+    folder's path for a level watch, the file's PARENT folder for a
+    single-file watch (the engine watches the parent and filters
+    the events by the filename); `is_file` routes the event
+    semantics (a level rescan vs the file's own existence flip)."""
 
     def __init__(self, cmd):
         self.cmd = cmd
         #: {watch_key(path): (path, callback, filter, interval,
-        #: dirmode, kind)} - kind is the LEARNED engine label (None
-        #: for a fresh DIRWMODE_DEFAULT watch, see kind_str_of)
+        #: dirmode, rec_key, is_file)} - see the class docstring
         self._watches = {}
         #: the watch keys whose engine records run ReadDirectoryChangesW
         #: RIGHT NOW - the reconcile's answer to "which folders need no
@@ -520,6 +597,15 @@ class FolderWatcher:
 
     def is_watching(self, path):
         return watch_key(path) in self._watches
+
+    def is_file_watch(self, path):
+        """True when `path` is watched as a SINGLE FILE (a file root,
+        a favorite file): the engine watches the file's PARENT folder
+        and delivers only that filename's events, and the events are
+        about the file's own existence - Command._dirwatch_event
+        routes them to the icon flip, not to a level rescan."""
+        v = self._watches.get(watch_key(path))
+        return bool(v and v[6])
 
     def is_native(self, path):
         """True when `path` is watched AND its engine record runs
@@ -540,15 +626,17 @@ class FolderWatcher:
         return len(self._watches)
 
     def _make_callback(self, path):
-        """One stable closure for ONE folder: dispatches every event
-        of that folder to Command._dirwatch_event with the folder
-        path captured at START time (the engine's event carries its
-        own normalized path form - the captured one is the tree's
-        form, the form every other trigger uses). The signature is
-        the dirwatch API contract (tag, path, filename, action,
-        native, is_dir); is_dir is not forwarded - every kept event
-        means just 'rescan that level', the diff apply reads the
-        truth from disk, so the row kinds need no pre-classifying."""
+        """One stable closure for ONE watch subject (a folder level
+        or a single file): dispatches every event to
+        Command._dirwatch_event with the subject's path captured at
+        START time (the engine's event carries its own normalized
+        path form - the captured one is the tree's form, the form
+        every other trigger uses). The signature is the dirwatch API
+        contract (tag, path, filename, action, native, is_dir);
+        is_dir is not forwarded - a level event means just 'rescan
+        that level' (the diff apply reads the truth from disk) and a
+        single-file event means 'the file itself changed' (the
+        handler stats the file)."""
         cmd = self.cmd
 
         def _on_dirwatch_event(tag, dw_path, filename, action,
@@ -577,17 +665,18 @@ class FolderWatcher:
 
     def forget(self, path):
         """Drop ONE watch from the bookkeeping and STOP its callback.
-        The answer to DIRWEVENT_ERROR - an event the engine sends only
-        when it DROPS a native-only watcher (WatchKind wkNative: the
-        'native' mode, or 'default' with the app's ui_notif_mode
-        'native'), i.e. a normal occurrence there (a folder degraded
-        after arming) and an impossible one for the fallback and poll
-        kinds: the bookkeeping must not keep a dead watch (reconcile
-        skips keys it believes armed, the folder would silently lose
-        its watcher), and the cudatext.py wrapper releases the
-        callback pin only when it sees the STOP. The engine returns
-        False for a watch it already dropped - that is not an error,
-        the pin is released either way."""
+        The answer to DIRWEVENT_ERROR - an event the engine sends
+        exactly when it DROPS a watch (a native-only watcher which
+        degraded after arming - WatchKind wkNative, the 'native'
+        mode or 'default' with the app's ui_notif_mode 'native'; or
+        a watch dropped by a live mode migration which hit the
+        engine's folder budget): the bookkeeping must not keep a
+        dead watch (reconcile skips keys it believes armed, the
+        subject would silently lose its watcher), and the
+        cudatext.py wrapper releases the callback pin only when it
+        sees the STOP. The engine returns False for a watch it
+        already dropped - that is not an error, the pin is released
+        either way."""
         key = watch_key(path)
         if key in self._watches:
             self._stop(key)
@@ -608,28 +697,26 @@ class FolderWatcher:
 
     def _own_records(self, lst):
         """{watch key: record dict} - the engine records which carry
-        OUR watches, from ONE DIRWATCH_GET_LIST answer. The engine
-        keys its folder records by (path, recursive, filter, kind)
-        and every request sitting on one record shares that
-        record's kind, so a record is matched by the path, the
-        non-recursive flag and the notify filter of the watch, and
-        then CONFIRMED by the watch's kind label (the tuple's
-        `kind`): known a priori for the three explicit modes,
-        LEARNED from the engine itself for DIRWMODE_DEFAULT
-        (kind_str_of explains why the option file must not be
-        asked). Another watcher of the same folder with a different
-        mask or a different mode (e.g. the app's own opened-file
-        watching with its cAppNotifyFilter mask, or another
-        plugin's DIRWMODE_POLL watch of the same path) is a
-        DIFFERENT record and must not decide OUR watch's fate. A
-        watch whose kind is still None (a fresh 'default' watch,
-        not yet answered by the engine) accepts the record only
-        when it is the ONLY one matching its path+mask - two
-        records there are two WATCHERS, and without engine-side
-        request tags the plugin cannot tell which is its own (the
-        safe direction: the watch is then neither suspended nor
-        native-skipped, the interaction triggers keep covering its
-        folders)."""
+        OUR watches, from ONE DIRWATCH_GET_LIST answer. A record is
+        matched by the watch's RECORD key (the tuple's `rec_key`:
+        the watched folder's path for a level watch, the file's
+        PARENT folder for a single-file watch - the engine keys its
+        folder records by (path, recursive, filter, kind) and a
+        single-file watch sits on the parent's record), plus the
+        notify filter, and CONFIRMED by the watch's kind label in
+        the record's 'watches' list: the engine's requests remember
+        what they were STARTed with, so a DEFAULT watch carries
+        'default' on every platform and through every live mode
+        migration, and the label is exact and known a priori
+        (kind_str_of) - no learning, and no ambiguity: another
+        watcher of the same folder with a different mask or a
+        different mode (e.g. the app's own opened-file watching
+        with its cAppNotifyFilter mask, or another plugin's
+        DIRWMODE_POLL watch of the same path) is a DIFFERENT record
+        and never decides OUR watch's fate. A watch whose label no
+        record carries (the engine dropped it since our last
+        reconcile) is simply not matched - the safe direction: no
+        suspend, no native skip."""
         # index the folder records by (watch key, filter) first
         by_key = {}
         for it in lst or []:
@@ -645,19 +732,13 @@ class FolderWatcher:
                 (watch_key(it.get('path', '')), flt), []).append(it)
         res = {}
         for key, v in self._watches.items():
-            cands = by_key.get((key, v[2])) or []
-            if v[5] is not None:
-                for it in cands:
-                    kinds = [s.strip() for s in
-                             str(it.get('watches', '') or '').split(',')]
-                    if v[5] in kinds:
-                        res[key] = it
-                        break
-            elif len(cands) == 1:
-                # a fresh 'default' watch: the only record on its
-                # path+mask carries it, and the record's label IS
-                # its kind
-                res[key] = cands[0]
+            label = kind_str_of(v[4])
+            for it in by_key.get((v[5], v[2])) or []:
+                kinds = [s.strip() for s in
+                         str(it.get('watches', '') or '').split(',')]
+                if label in kinds:
+                    res[key] = it
+                    break
         return res
 
     def suspend_poll_watches(self):
@@ -709,9 +790,9 @@ class FolderWatcher:
         (default/native/native_fallback/poll) re-arms every watch
         with the new engine mode, exactly like a sort flip re-arms
         with the new filter. (The app's "ui_notif_mode" is
-        deliberately NOT a staleness input: the engine resolves
-        DIRWMODE_DEFAULT once, at the app's start, so a re-START
-        would resolve to the very same startup value.) Returns
+        deliberately NOT a staleness input: the engine MIGRATES the
+        DEFAULT watches itself when that option changes at runtime -
+        a plugin-side re-START would be pure churn.) Returns
         (armed, wanted): the number of watches the engine accepted,
         and the number of folders the tree wanted watched - the
         caller's one-time announcements are decided from the pair.
@@ -735,33 +816,28 @@ class FolderWatcher:
         flt = notify_filter(self.cmd)
         interval = poll_interval(self.cmd)
         dirmode = engine_mode(self.cmd)
-        kind = kind_str_of(dirmode)
         want = {}
-        for p in desired_folders(self.cmd):
-            want[watch_key(p)] = p
+        for p, is_file in desired_folders(self.cmd):
+            want[watch_key(p)] = (p, is_file)
         cur = self._watches
         for key in [k for k in cur if k not in want]:
             self._stop(key)
-        for key, p in want.items():
+        for key, (p, is_file) in want.items():
             v = cur.get(key)
             if v is not None and v[2] == flt and v[3] == interval \
                     and v[4] == dirmode:
                 continue
-            if kind is None and v is not None and v[4] == dirmode \
-                    and v[5] is not None:
-                # a filter/interval re-START of the SAME mode: the
-                # learned kind stays valid (the engine resolves the
-                # same DEFAULT the same way)
-                kind = v[5]
             cb = v[1] if v is not None else self._make_callback(p)
             try:
-                # recursive=False: only the level on screen; the
-                # engine itself filters folded levels away. mode:
-                # the OPTION's answer (engine_mode) - DEFAULT lets
-                # the engine resolve the app's ui_notif_mode (the
-                # answer it fixed at the app's start), the
-                # explicit modes are passed through. interval: the
-                # poll faces' cadence, see poll_interval.
+                # recursive=False: only the level on screen (a
+                # single-file watch: the engine watches the file's
+                # parent folder and delivers only that filename's
+                # events). mode: the OPTION's answer (engine_mode) -
+                # DEFAULT lets the engine resolve the app's
+                # ui_notif_mode and MIGRATE the watch when that
+                # option changes at runtime, the explicit modes are
+                # passed through. interval: the poll faces' cadence,
+                # see poll_interval.
                 ok = bool(dirwatch_proc(
                     DIRWATCH_START, cb, p, '',
                     recursive=False, mode=dirmode,
@@ -771,32 +847,34 @@ class FolderWatcher:
                           .format(p, ex))
                 ok = False
             if ok:
-                cur[key] = (p, cb, flt, interval, dirmode, kind)
+                # the record key: the watched folder itself, or the
+                # single file's parent folder (the engine's record
+                # of a file watch sits on the parent)
+                rec = watch_key(p) if not is_file \
+                    else watch_key(os.path.dirname(p))
+                cur[key] = (p, cb, flt, interval, dirmode, rec, is_file)
             elif v is not None:
                 # a re-START which fails has already MOVED (dropped)
                 # the old watch in the engine - forget it, the next
-                # reconcile retries the folder fresh
+                # reconcile retries the subject fresh
                 del cur[key]
                 self._native_keys.discard(key)
             # a failed START is not cached: the next reconcile
-            # retries the folder (a cheap call, no disk I/O)
+            # retries the subject (a cheap call, no disk I/O)
         self._refresh_from_engine()
         return len(cur), len(want)
 
     def _refresh_from_engine(self):
-        """Recompute the engine-side answers of the reconcile from
-        ONE DIRWATCH_GET_LIST call:
+        """Recompute the reconcile's engine-side answers from ONE
+        DIRWATCH_GET_LIST call: _native_keys (the native-skip cache
+        of the interaction triggers) - the records matched by
+        _own_records with mode 'native' run ReadDirectoryChangesW
+        right now (the kind label needs no learning anymore: a
+        DEFAULT request carries 'default' through every live mode
+        migration, and the record's `mode` field is the face which
+        serves it at this moment).
 
-        - _native_keys (the native-skip cache of the interaction
-          triggers): the matched records with mode 'native' run
-          ReadDirectoryChangesW right now;
-        - the LEARNED kind of every 'default' watch (tuple slot 5,
-          None until now): the matched record's 'watches' label -
-          the only truthful answer, because the engine resolved
-          DIRWMODE_DEFAULT from the app option it read at ITS
-          startup (kind_str_of).
-
-        Never raises; the caches simply stay empty when the engine
+        Never raises; the cache simply stays empty when the engine
         cannot be asked (the interaction triggers then keep running
         everywhere - the safe direction)."""
         self._native_keys = set()
@@ -810,13 +888,5 @@ class FolderWatcher:
         except Exception:
             return
         for key, it in self._own_records(lst).items():
-            v = self._watches.get(key)
-            if v is not None and v[5] is None:
-                # learn the kind of a 'default' watch from the
-                # engine's own record: every request on one record
-                # shares the record's kind, so the label IS ours
-                label = str(it.get('watches', '') or '').strip()
-                if label in ('native', 'native+fallback', 'poll'):
-                    self._watches[key] = v[:5] + (label,)
             if str(it.get('mode', '')) == 'native':
                 self._native_keys.add(key)

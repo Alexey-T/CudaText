@@ -1365,41 +1365,49 @@ thread does every poll, and only real changes arrive as events).
   on the other OSes and on the folders which reject the native API,
   whichever way the watcher MODE asks for (below). `FolderWatcher.
   reconcile()` diffs `_dw.desired_folders()` (BFS over the UNFOLDED
-  nodes, dedup by `watch_key`, cap 512 of the engine's global 1024)
-  against the armed watches; one cached closure per folder STARTs
+  nodes plus the STANDALONE files - see below - the project section
+  first, the Favorites section with the leftover budget, dedup by
+  `watch_key`, cap 512 of the engine's global 1024)
+  against the armed watches; one cached closure per watch subject
+  STARTs
   and STOPs its watch (the engine keys a watch by callback string,
   the cudatext.py wrapper keys that by `str(callable)` - a fresh
-  closure for the same folder would LEAK the old watch, never
+  closure for the same subject would LEAK the old watch, never
   rebuild closures for live watches). START carries the MODE's
   DIRWMODE_* constant (`engine_mode()`; see below), the
   `poll_interval()` ms (the 'watcher_interval' option, default
   60000; 0 = the app's ui_notif_time; only the poll faces use it)
   and the `notify_filter()` mask (name bits, plus LAST_WRITE under
-  `_dw.MOD_SORTS`) - a filter, interval, mode or kind change
+  `_dw.MOD_SORTS`) - a filter or interval change
   re-STARTs the SAME closure, the API moves an already-watching
   callback to the new params (the engine keys its folder RECORDS
   by (path, recursive, filter, kind), so the old record dies with
   the old watch). `DIRWEVENT_ERROR` is the engine
-  dropping a native-KINDED watcher - impossible for the fallback
-  and poll kinds, the 'native' mode's NORMAL path for a degraded
-  folder; the handler's `FolderWatcher.forget()` does the
+  dropping a watch - a native-KINDED watcher which degraded (the
+  'native' mode's NORMAL path; impossible for the fallback and
+  poll kinds), or a watch dropped by a LIVE MODE MIGRATION which
+  hit the engine's folder budget (any kind can get it there); the
+  handler's `FolderWatcher.forget()` does the
   bookkeeping drop + STOP (the STOP is what releases the
   wrapper's callback pin), and the next reconcile retries the
-  folder. A GET_LIST answer is matched by our own RECORD
+  subject. A GET_LIST answer is matched by our own RECORD
   (`FolderWatcher._own_records`), never by path alone: the
   engine keys its records by (path, recursive, filter, kind) and
-  each record's 'watches' field names the kinds of the watches
-  sitting on it, so another watcher of the same folder (e.g. the
-  app's own opened-file watching with its own mask, or another
-  plugin's poll watch of the same path) is a DIFFERENT record and
-  must not decide our watch's fate. The watch's kind label - the
-  match's confirmation - is known a priori for the three explicit
-  modes and LEARNED from the engine's own GET_LIST answer for
-  'default' (see `kind_str_of`); a not-yet-learned 'default'
-  watch accepts only the single record matching its path+mask
-  (two records there are two watchers; without engine-side
-  request tags the plugin cannot tell which is its own, so it
-  takes the safe direction and touches neither). The one-time
+  each record's 'watches' field names the REQUEST markers of the
+  watches sitting on it, so another watcher of the same folder
+  (e.g. the app's own opened-file watching with its own mask, or
+  another plugin's poll watch of the same path) is a DIFFERENT
+  record and must not decide our watch's fate. The match key is
+  the watch's RECORD path - the watched folder itself, or the
+  single file's PARENT folder (the engine's record of a
+  single-file watch sits on the parent) - confirmed by the kind
+  label, which is known a priori for every mode now: the dir_watch4
+  engine keeps the wkDefault marker in the request, so a 'default'
+  watch carries the 'default' label on every platform and through
+  every live mode migration (the record's `mode` field, not the
+  label, says which face serves it right now) - the old
+  kind-LEARNING and the only-one-record ambiguity rule are gone.
+  The one-time
   status announcement suffix (`mode_suffix()`: ', native' /
   ', polled') is answered from the LAST reconcile's own records
   (the `_native_keys` cache) - never by GET_STATE, which
@@ -1413,10 +1421,14 @@ thread does every poll, and only real changes arrive as events).
   init, the options-apply path, and the head of every app-focus
   round. Events land in `Command._dirwatch_event` in the MAIN
   thread (signature: tag, path, filename, action, native, is_dir -
-  the last two not forwarded: every kept event just means 'rescan
-  the level'); ERROR runs first (bookkeeping), a drag/filter/apply
-  DEFERS the event instead of dropping it (below), the inactive
-  app drops the rest, a MODIFIED under a non-MOD sort is dropped;
+  the last two not forwarded: every kept LEVEL event just means
+  'rescan the level'; a single-FILE watch's events flip the node's
+  red '!' icon instead - REMOVED dead, ADDED (and the case-only
+  RENAMED of the poll face) alive, MODIFIED dropped); ERROR runs
+  first (bookkeeping), a drag/filter/apply
+  DEFERS the level events instead of dropping them (below), the
+  inactive app drops the rest, a MODIFIED under a non-MOD sort is
+  dropped;
   a hidden PANEL does NOT drop events - the engine already did
   the disk read, and applying to the hidden tree is cheaper than
   healing it on the panel's next show.
@@ -1427,17 +1439,18 @@ THE 'watcher_mode' OPTION (the options-dialog dropdown):
   resolve the app's own "ui_notif_mode" option (user.json):
   'auto' (the app's default) is native with poll fallback,
   'native' is native-only, 'poll' is polling; on non-Windows it
-  always resolves to polling. The engine reads that option ONCE,
-  at the app's startup (DirWatchSetMode runs at FormShow) - a
-  mid-session edit of user.json re-resolves nothing until the
-  next app start, the app's own watching included. The plugin
-  does NOT read the option at all (an earlier revision re-read it
-  per reconcile and mislabeled the records after a live edit):
-  `kind_str_of(DIRWMODE_DEFAULT)` answers None, the watch STARTs
-  unlabeled, and `_refresh_from_engine` LEARNS the kind from the
-  engine's own GET_LIST record (the only truthful source). The
-  reconcile's staleness check deliberately ignores the app
-  option (a re-START would resolve to the same startup value).
+  always resolves to polling. The option applies LIVE: the app
+  re-applies it on every config reload and options Apply, and the
+  engine then MIGRATES the DEFAULT watches to the new mode on the
+  fly (MigrateDefaultWatches in proc_dirwatch.pas) - no restart,
+  no plugin action. The plugin does NOT read the option file at
+  all (an earlier revision did, and mislabeled the records after
+  a live edit): `kind_str_of(DIRWMODE_DEFAULT)` answers 'default'
+  - the REQUEST marker, stable through every migration - and the
+  record's `mode` field (read per reconcile from GET_LIST) says
+  which face serves the watch right now. The reconcile's
+  staleness check deliberately ignores the app option (the engine
+  migrates the watches itself; a re-START would be pure churn).
   The kind label feeds `_own_records` (record matching) and
   `mode_suffix` (the status tail).
 - 'native' - START with DIRWMODE_NATIVE: ReadDirectoryChangesW or
@@ -1460,6 +1473,25 @@ THE 'watcher_mode' OPTION (the options-dialog dropdown):
   treat them exactly like the degraded fallback records.
 - 'disabled' - `_dw.available()` is False, `_dirwatch_stop_all`
   tears everything down.
+
+WHAT is watched - every node the tree SHOWS, each with the cheapest
+watch that covers it: every UNFOLDED folder node (a level watch,
+`desired_folders` walks the project section breadth-first, then the
+Favorites section with the leftover budget - an unfolded favorite
+folder is a watched level like any other), and every FILE node whose
+parent is NOT a watched level - a file root ("Add file...") or a
+favorite file - as a SINGLE-FILE watch: the engine watches the
+file's PARENT folder and delivers only that filename's events (the
+DIRWATCH_START path may name a file), and those events flip the
+node's red '!' icon (`_file_nodes_mark` / REMOVED-dead,
+ADDED-alive) instead of queueing a level rescan. A file under a
+watched folder level needs no watch of its own (the level watch
+reports its add/remove/rename); a folded folder and a dead node are
+never watched. The interaction triggers follow the same map
+(`_autorefresh_folder_of_item` follows the TREE parent, not the
+disk parent; a standalone file node's click/keynav verb is the
+existence flip, `_autorefresh_file_flip_item`), and the focus
+round's existence pass covers the favorites' children too.
 
 THE NATIVE SKIP of the interaction triggers
 (`_autorefresh_native_covered`): a folder whose watch runs
