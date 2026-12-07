@@ -9959,6 +9959,169 @@ begin
 end;
 
 
+//dirwatch_proc(id, callback, path='', tag='', recursive=False,
+//              mode=DIRWMODE_DEFAULT, interval=0, filter=0)
+//  id: DIRWATCH_START/STOP/GET_STATE/GET_LIST
+//  callback: for START, 'module=X;func=Y' or callable; ignored otherwise.
+//    callback is called as callback(tag, path, filename, action, native, is_dir)
+//    in the main thread (see DIRWEVENT_* and DIRWFILTER_*)
+//  path: for START, folder to watch; when it names an existing file, its
+//    parent folder is watched and only events for that filename are
+//    reported, so plugins can watch a single file
+//  tag: for START, arbitrary string passed back to callback
+//  recursive: for START, watch subfolders too; events then carry relative
+//    subpaths in "filename" (Windows native API watches the whole subtree
+//    with a single handle; polling scans the tree recursively)
+//  mode: for START, how to detect changes, one of DIRWMODE_*:
+//    DIRWMODE_DEFAULT: use the app option "ui_notif_mode";
+//    DIRWMODE_NATIVE_FALLBACK: native API, degrade to time-stamp polling
+//      when the folder rejects it (e.g. some network shares);
+//    DIRWMODE_NATIVE: native API only; when the folder rejects it, the
+//      watch is dropped and the callback gets a single DIRWEVENT_ERROR
+//      event (on non-Windows OSes START itself returns False);
+//    DIRWMODE_POLL: time-stamp polling only, native API never tried.
+//    The mode works per watch, independently of the app option.
+//  interval: for START, poll interval in msec, used when watching runs by
+//    polling (DIRWMODE_POLL, or the poll fallback of other modes);
+//    0 means "use app interval" (option ui_notif_time); values below 50
+//    are raised to 50
+//  filter: for START, OR-ed DIRWFILTER_* mask of changes to report;
+//    0 means the default mask. Polling can only detect: FILE_NAME,
+//    DIR_NAME, SIZE, LAST_WRITE; other bits need native API
+//returns: START: bool (True=watching started);
+//  STOP: bool (True=callback was found and removed);
+//  GET_STATE: int DIRWSTATE_*;
+//  GET_LIST: list of dicts, one per watched folder object and one per
+//    app-watched file (opened tabs), see wiki
+function PyHelper_DirWatchGetList: PPyObject;
+(*
+  Returns list of dicts for dirwatch_proc(DIRWATCH_GET_LIST):
+  [
+    {'kind': 'folder', 'path': 'c:\dir\', 'mode': 'native', 'n': 2,
+     'appfiles': 1, 'rec': 0, 'filter': 95},
+    {'kind': 'file', 'path': 'c:\dir\f.txt', 'watched': 1},
+    ...
+  ]
+  'mode': how the folder object detects changes now: 'native'
+  (ReadDirectoryChangesW), 'poll' (time-stamp polling), 'dead' (native API
+  rejected it, no watcher allows fallback, object is unused).
+  'watches': modes of the plugin watches on the folder, comma-separated:
+  'native', 'native+fallback', 'poll'.
+  'n': number of plugin watches on the folder.
+  'appfiles': number of app-watched files (opened tabs) in the folder.
+  'kind'='file' lines: app-watched filenames, 'watched' is 1 when the
+  watcher covers the file (0 when it is degraded to 'poll'... covered by
+  the old polling loop instead).
+*)
+var
+  List: TStringList;
+  ObjItem: PPyObject;
+  SLine, SItem, SKey, SValue, STail: string;
+  i: integer;
+  SepLine: TATStringSeparator;
+begin
+  List:= TStringList.Create;
+  try
+    DirWatchGetList(List);
+    with AppPython.Engine do
+    begin
+      Result:= PyList_New(0);
+      if not Assigned(Result) then
+        raise EPythonError.Create(msgPythonListError);
+
+      for i:= 0 to List.Count-1 do
+      begin
+        SLine:= List[i];
+        ObjItem:= PyDict_New();
+        if not Assigned(ObjItem) then
+          raise EPythonError.Create(msgPythonListError);
+        SepLine.Init(SLine, ';');
+        while SepLine.GetItemStr(SItem) do
+        begin
+          if Pos('=', SItem)=0 then Continue; //not a key=value pair
+          SSplitByChar(SItem, '=', SKey, SValue);
+          if SKey='path' then
+          begin
+            //'path' is the last field: its value may be cut at the first
+            //';' of the path, rejoin it with the untouched rest of the line
+            SepLine.GetRest(STail);
+            if STail<>'' then
+              SValue:= SValue+';'+STail;
+            PyDict_SetItemString(ObjItem, PChar(SKey), PyUnicodeFromString(SValue));
+            Break;
+          end;
+          if (SKey='n') or (SKey='appfiles') or (SKey='rec') or
+             (SKey='filter') or (SKey='watched') then
+            PyDict_SetItemString(ObjItem, PChar(SKey), PyLong_FromLong(StrToInt64Def(SValue, 0)))
+          else
+            PyDict_SetItemString(ObjItem, PChar(SKey), PyUnicodeFromString(SValue));
+        end;
+        PyList_Append(Result, ObjItem);
+      end;
+    end;
+  finally
+    FreeAndNil(List);
+  end;
+end;
+
+
+function api_dirwatch_proc(Self, Args: PPyObject): PPyObject; cdecl;
+var
+  NIdAction: integer;
+  PtrCallback, PtrFolder, PtrTag: PChar;
+  StrCallback, StrFolder, StrTag: string;
+  NInterval, NFilter, NMode: integer;
+  bRecursive: integer;
+  bOk: boolean;
+begin
+  with AppPython.Engine do
+  begin
+    if Bool(PyArg_ParseTuple(Args, 'isssiiii:dirwatch_proc',
+            @NIdAction, @PtrCallback, @PtrFolder, @PtrTag,
+            @bRecursive, @NMode, @NInterval, @NFilter)) then
+    begin
+      StrCallback:= string(PtrCallback);
+      StrFolder:= string(PtrFolder);
+      StrTag:= string(PtrTag);
+
+      case NIdAction of
+        DIRWATCH_START:
+          begin
+            if StrCallback='' then
+              exit(PyBool_FromLong(0));
+            if (NMode<DIRWMODE_DEFAULT) or (NMode>DIRWMODE_POLL) then
+              NMode:= DIRWMODE_DEFAULT;
+            bOk:= DirWatchAddFolder(
+              StrFolder, StrCallback, StrTag,
+              bRecursive<>0,
+              NMode,
+              NInterval,
+              NFilter);
+            exit(PyBool_FromLong(Ord(bOk)));
+          end;
+
+        DIRWATCH_STOP:
+          begin
+            bOk:= DirWatchRemoveByTag(StrCallback);
+            exit(PyBool_FromLong(Ord(bOk)));
+          end;
+
+        DIRWATCH_GET_STATE:
+          exit(PyLong_FromLong(DirWatchState));
+
+        DIRWATCH_GET_LIST:
+          exit(PyHelper_DirWatchGetList);
+
+        else
+          Result:= ReturnNone;
+      end;
+    end
+    else
+      Result:= ReturnNone;
+  end;
+end;
+
+
 //toolbar_proc(id_toolbar, id_action, text="", text2="", command="", index=-1, index2=-1)
 function api_toolbar_proc(Self, Args: PPyObject): PPyObject; cdecl;
 var
@@ -11563,6 +11726,7 @@ begin
     AddMethod('canvas_proc', @api_canvas_proc, '');
     AddMethod('bitmap_proc', @api_bitmap_proc, '');
     AddMethod('timer_proc', @api_timer_proc, '');
+    AddMethod('dirwatch_proc', @api_dirwatch_proc, '');
     AddMethod('dlg_proc', @api_dlg_proc, '');
     AddMethod('imagelist_proc', @api_imagelist_proc, '');
     AddMethod('image_proc', @api_image_proc, '');

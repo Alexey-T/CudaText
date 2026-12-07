@@ -664,6 +664,43 @@ const
   TIMER_STOP      = 2;
   TIMER_DELETE    = 3;
 
+  //dirwatch_proc(), see proc_dirwatch.pas
+  DIRWATCH_START     = 0;
+  DIRWATCH_STOP      = 1;
+  DIRWATCH_GET_STATE = 2;
+  DIRWATCH_GET_LIST  = 3;
+
+  //dirwatch_proc(): watch modes (param "mode" of DIRWATCH_START)
+  DIRWMODE_DEFAULT         = 0;
+  DIRWMODE_NATIVE_FALLBACK = 1;
+  DIRWMODE_NATIVE          = 2;
+  DIRWMODE_POLL            = 3;
+
+  //dirwatch_proc(): event kinds
+  DIRWEVENT_ADDED    = 0;
+  DIRWEVENT_REMOVED  = 1;
+  DIRWEVENT_MODIFIED = 2;
+  DIRWEVENT_RENAMED  = 3;
+  DIRWEVENT_ERROR    = 4;
+
+  //dirwatch_proc(): watcher state (DIRWATCH_GET_STATE)
+  DIRWSTATE_OFF           = 0;
+  DIRWSTATE_POLL_ONLY     = 1;
+  DIRWSTATE_NATIVE        = 2;
+  DIRWSTATE_NATIVE_FALLBACK = 3;
+
+  //dirwatch_proc(): notify filter bits (match FILE_NOTIFY_CHANGE_*)
+  DIRWFILTER_FILE_NAME   = $0001;
+  DIRWFILTER_DIR_NAME    = $0002;
+  DIRWFILTER_ATTRIBUTES  = $0004;
+  DIRWFILTER_SIZE        = $0008;
+  DIRWFILTER_LAST_WRITE  = $0010;
+  DIRWFILTER_LAST_ACCESS = $0020;
+  DIRWFILTER_CREATION    = $0040;
+  DIRWFILTER_SECURITY    = $0100;
+  DIRWFILTER_DEFAULT = $005F;
+    //FILE_NAME or DIR_NAME or ATTRIBUTES or SIZE or LAST_WRITE or CREATION
+
   COMMANDS_USUAL   = 1;
   COMMANDS_PLUGINS = 2;
   COMMANDS_LEXERS  = 4;

@@ -142,6 +142,42 @@ TIMER_START_ONE = 1
 TIMER_STOP      = 2
 TIMER_DELETE    = 3
 
+DIRWATCH_START     = 0
+DIRWATCH_STOP      = 1
+DIRWATCH_GET_STATE = 2
+DIRWATCH_GET_LIST  = 3
+
+#dirwatch_proc(): watch modes (param "mode" of DIRWATCH_START)
+DIRWMODE_DEFAULT         = 0
+DIRWMODE_NATIVE_FALLBACK = 1
+DIRWMODE_NATIVE          = 2
+DIRWMODE_POLL            = 3
+
+DIRWSTATE_OFF           = 0
+DIRWSTATE_POLL_ONLY     = 1
+DIRWSTATE_NATIVE        = 2
+DIRWSTATE_NATIVE_FALLBACK = 3
+
+#event kinds, passed to dirwatch_proc callbacks
+DIRWEVENT_ADDED    = 0
+DIRWEVENT_REMOVED  = 1
+DIRWEVENT_MODIFIED = 2
+DIRWEVENT_RENAMED  = 3
+DIRWEVENT_ERROR    = 4
+
+#notify filter bits for dirwatch_proc(), match Windows FILE_NOTIFY_CHANGE_*
+#polling fallback can only detect: FILE_NAME, DIR_NAME, SIZE, LAST_WRITE
+DIRWFILTER_FILE_NAME   = 0x0001
+DIRWFILTER_DIR_NAME    = 0x0002
+DIRWFILTER_ATTRIBUTES  = 0x0004
+DIRWFILTER_SIZE        = 0x0008
+DIRWFILTER_LAST_WRITE  = 0x0010
+DIRWFILTER_LAST_ACCESS = 0x0020
+DIRWFILTER_CREATION    = 0x0040
+DIRWFILTER_SECURITY    = 0x0100
+DIRWFILTER_DEFAULT = 0x5F
+    #FILE_NAME | DIR_NAME | ATTRIBUTES | SIZE | LAST_WRITE | CREATION
+
 LOG_CLEAR           = 0
 LOG_ADD             = 1
 LOG_SET_REGEX       = 3
@@ -1490,6 +1526,88 @@ def timer_proc(id, callback, interval, tag=''):
         #don't keep the callback pinned
         _timer_pins.discard(sid_callback)
         _one_shot.discard(sid_callback)
+        _pin_release(sid_callback)
+    return res
+
+
+_dirwatch_pins = set()  # sid of currently registered dirwatch callbacks
+
+def _dirwatch_callback_proxy(info='', tag='', path='', filename='', action=-1, native=0, is_dir=0):
+    cb = _live.get(info)
+    if cb is None:
+        return
+    return cb(tag, path, filename, action, native, is_dir)
+
+def dirwatch_proc(id, callback, path='', tag='', recursive=False,
+                  mode=DIRWMODE_DEFAULT, interval=0, filter=0):
+    """Watch folder (or a single file) for changes, issue #6328.
+    Windows: ReadDirectoryChangesW API; other OSes: time-stamp polling.
+
+    id: DIRWATCH_START / DIRWATCH_STOP / DIRWATCH_GET_STATE /
+        DIRWATCH_GET_LIST
+    callback: for START, callable(tag, path, filename, action, native, is_dir)
+        or 'module=X;func=Y' string. action is one of DIRWEVENT_*;
+        native is 1 when the event came from ReadDirectoryChangesW, 0 when
+        from polling; is_dir is 1 when the event is about a folder
+        (best-effort for native events). Callback runs in the main thread,
+        it's safe to use the full API inside it.
+    path: for START, folder to watch. When it names an existing file, its
+        parent folder is watched and only events for that filename are
+        reported, so a plugin can watch a single file.
+    tag: for START, arbitrary string passed back to callback
+    recursive: for START, watch subfolders too; "filename" of events then
+        carries the relative subpath. Default off. One native handle watches
+        the whole subtree; polling scans the tree.
+    mode: for START, how to detect changes, one of DIRWMODE_*:
+        DIRWMODE_DEFAULT (default): use what the app option "ui_notif_mode"
+            configures ('auto' = native with poll fallback);
+        DIRWMODE_NATIVE_FALLBACK: ReadDirectoryChangesW, degrade to
+            time-stamp polling when the folder rejects it (network shares);
+        DIRWMODE_NATIVE: ReadDirectoryChangesW only; when the folder
+            rejects it, the watch is dropped and the callback gets a single
+            DIRWEVENT_ERROR event. On non-Windows START itself returns
+            False (no native API there);
+        DIRWMODE_POLL: time-stamp polling only, native API never tried.
+        The mode works per watch, independently of the app option.
+    (STOP returns False both when not watching and when the engine already
+    dropped the watch itself; treat False as "nothing to stop", not an
+    error.)
+    interval: for START, poll interval in msec for the poll fallback
+        (and for DIRWMODE_POLL); 0 = use app interval (option
+        "ui_notif_time"). Values below 50 are raised to 50. Default 0.
+    filter: for START, OR-ed DIRWFILTER_* mask of changes to report;
+        0 = default mask. Polling can only detect: FILE_NAME, DIR_NAME,
+        SIZE, LAST_WRITE; other bits need the native API.
+
+    One callback watches one folder; calling START again with the same
+    callback moves it to the new params.
+
+    id=DIRWATCH_GET_LIST returns a list of dicts (snapshot, for
+    troubleshooting): one per watched folder object
+    {'kind': 'folder', 'path': ..., 'mode': 'native'|'poll'|'dead',
+    'watches': modes of plugin watches, e.g. 'native+fallback,poll',
+    'n': plugin-watch count, 'appfiles': app-watched file count,
+    'rec': 0/1, 'filter': mask} and one per app-watched file (opened tabs)
+    {'kind': 'file', 'path': ..., 'watched': 0/1}. The 'callback' param is
+    ignored for it.
+    """
+    started = False
+    if callable(callback):
+        sid_callback = str(callback)
+        if id == DIRWATCH_STOP:
+            _dirwatch_pins.discard(sid_callback)
+            _pin_release(sid_callback)
+        else:
+            _live[sid_callback] = callback
+            _dirwatch_pins.add(sid_callback)
+            started = True
+        callback = 'module={};func=_dirwatch_callback_proxy;info="{}";'.format(__name__, sid_callback)
+    res = ct.dirwatch_proc(id, callback, path, tag,
+                           recursive, mode, interval, filter)
+    if started and not res:
+        #engine did not register the watch (bad path, app terminating):
+        #don't keep the callback pinned
+        _dirwatch_pins.discard(sid_callback)
         _pin_release(sid_callback)
     return res
 
