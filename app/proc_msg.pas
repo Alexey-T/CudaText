@@ -16,8 +16,8 @@ uses
   ATBinHex;
 
 const
-  cAppExeVersion = '1.241.1.0';
-  cAppApiVersion = '1.0.487';
+  cAppExeVersion = '1.242.0.0';
+  cAppApiVersion = '1.0.488';
 
 const
   cOptionSystemSuffix =

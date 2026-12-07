@@ -6215,3 +6215,7 @@ It provides:
 
 - add: dlg_proc: control type "md_view"
 - add: md_proc
+
+1.0.488 (app 1.242.0)
+
+- add: dirwatch_proc
