@@ -13,6 +13,8 @@
 - fix: in some cases, when using session, app does not reload file contents from disk after restart; see details in the Github issue #6745 (thanks @Wandered-again)
 - fix: file editings which make document shorter, did not clear these items near end-of-document: fold-ranges, bookmarks, gutter decors (thanks @Wandered-again)
 - fix: file reopening, when file is shortened, did not clear these items near end-of-document: bookmarks, interline gaps, gutter decors
+- fix: file reopening resets renamed tab-caption (thanks @king.midas)
+- fix: resetting of code-tree folded-states on switching tabs, when code-tree-filter is not empty (thanks @mix-7)
 
 1.241.1 (2026/12)
 
