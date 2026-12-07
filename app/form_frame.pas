@@ -3603,7 +3603,7 @@ begin
   DoFileOpen_Ex(Ed, SFileName,
     true{AllowLoadHistory},
     false{AllowLoadHistoryEnc},
-    false{AllowLoadBookmarks},
+    true{AllowLoadBookmarks},
     false{AllowLexerDetect},
     false{AllowMsgBox},
     true{KeepScroll},
