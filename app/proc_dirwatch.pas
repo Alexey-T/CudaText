@@ -500,6 +500,28 @@ begin
   Result:= nil;
 end;
 
+function SnapFind(AMap: TSnapMap; const AName: string): integer;
+//Index of AName in AMap, -1 when absent. Keys are original-case names,
+//so first try the exact key (fast binary search). On Windows filenames
+//are case-insensitive and a file can be renamed to another case between
+//poll passes ("Foo.txt" -> "foo.txt"): without a case-insensitive retry
+//that rename would look like remove+add. The retry is only needed on
+//Windows; on case-sensitive filesystems SameFileName is a plain '=' and
+//the loop body never runs, so Linux/macOS keep exact-case semantics.
+{$ifdef windows}
+var
+  i: integer;
+{$endif}
+begin
+  Result:= AMap.IndexOf(AName);
+  {$ifdef windows}
+  if Result<0 then
+    for i:= 0 to AMap.Count-1 do
+      if SameFileName(AMap.Keys[i], AName) then
+        exit(i);
+  {$endif}
+end;
+
 function FindFolderByHandle(AHandle: Int64): TDirWatchFolder;
 var
   i: integer;
@@ -892,7 +914,11 @@ procedure TDirWatchThread.ScanFolderSnapshot(AFolder: TDirWatchFolder; ASnap: TS
         Item.Size:= Rec.Size;
         Item.Age:= Rec.TimeStamp;
         Item.IsDir:= (Rec.Attr and faDirectory)<>0;
-        ASnap.Add(lowercase(RelName), Item);
+        //key keeps the original case: case-only renames must be visible
+        //in the diff, and on case-sensitive filesystems two names which
+        //differ only by case are two different files (a lowercased key
+        //would collide them)
+        ASnap.Add(RelName, Item);
         if Item.IsDir and AFolder.Recursive then
           ScanLevel(RelName+DirectorySeparator, ADepth+1);
       until FindNext(Rec)<>0;
@@ -984,7 +1010,7 @@ begin
           for j:= 0 to SnapNew.Count-1 do
           begin
             Item:= SnapNew.Data[j];
-            if Folder.Snapshot.IndexOf(SnapNew.Keys[j])<0 then
+            if SnapFind(Folder.Snapshot, SnapNew.Keys[j])<0 then
               AddEventLocked(FEvents, Folder, Item.Name,
                 DIRWEVENT_ADDED, false, Item.IsDir);
           end;
@@ -994,17 +1020,34 @@ begin
           begin
             Key:= SnapNew.Keys[j];
             Item:= SnapNew.Data[j];
-            NIdx:= Folder.Snapshot.IndexOf(Key);
+            NIdx:= SnapFind(Folder.Snapshot, Key);
             if NIdx>=0 then
               if (Folder.Snapshot.Data[NIdx].Size<>Item.Size) or
                  (Folder.Snapshot.Data[NIdx].Age<>Item.Age) then
                 AddEventLocked(FEvents, Folder, Item.Name,
                   DIRWEVENT_MODIFIED, false, Item.IsDir);
           end;
+        {$ifdef windows}
+        //report case-only renames (case-insensitive filesystem): the file
+        //still exists under another spelling of the same name, so the
+        //added/removed diffs see nothing; report it like the native API
+        //does. A content save after the case rename would take the
+        //MODIFIED branch above; the new spelling is picked up by the
+        //snapshot swap below either way, so the correction is never lost.
+        if bNameEvents then
+          for j:= 0 to SnapNew.Count-1 do
+          begin
+            Item:= SnapNew.Data[j];
+            NIdx:= SnapFind(Folder.Snapshot, SnapNew.Keys[j]);
+            if (NIdx>=0) and (Folder.Snapshot.Data[NIdx].Name<>Item.Name) then
+              AddEventLocked(FEvents, Folder, Item.Name,
+                DIRWEVENT_RENAMED, false, Item.IsDir);
+          end;
+        {$endif}
         //report deleted files/folders
         if bNameEvents then
           for j:= 0 to Folder.Snapshot.Count-1 do
-            if SnapNew.IndexOf(Folder.Snapshot.Keys[j])<0 then
+            if SnapFind(SnapNew, Folder.Snapshot.Keys[j])<0 then
               AddEventLocked(FEvents, Folder, Folder.Snapshot.Data[j].Name,
                 DIRWEVENT_REMOVED, false, Folder.Snapshot.Data[j].IsDir);
 

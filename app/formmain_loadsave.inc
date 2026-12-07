@@ -1808,7 +1808,7 @@ begin
   UiOps.NotificationTimeSeconds:= Max(1, cfg.GetValue('ui_notif_time', UiOps.NotificationTimeSeconds)); //don't allow 0
   UiOps.NotificationConfirmReload:= cfg.GetValue('ui_notif_confirm', UiOps.NotificationConfirmReload);
 
-  UiOps.NotificationMode:= LowerCase(cfg.GetValue('ui_notif_mode', UiOps.NotificationMode));
+  UiOps.NotificationMode:= cfg.GetValue('ui_notif_mode', UiOps.NotificationMode);
   if (UiOps.NotificationMode<>'auto') and (UiOps.NotificationMode<>'native') and (UiOps.NotificationMode<>'poll') then
   begin
     MsgLogConsole('ERROR: wrong value of option "ui_notif_mode": '+UiOps.NotificationMode);
