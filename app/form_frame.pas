@@ -3542,7 +3542,8 @@ var
   PrevCaret: TPoint;
   bPrevTail: boolean;
   Mode: TAppOpenMode;
-  SFileName: string;
+  SFileName, SOldTabCaption: string;
+  OldTabCaptionReason: TAppTabCaptionReason;
 begin
   Result:= true;
   SFileName:= GetFileName(Ed);
@@ -3598,6 +3599,9 @@ begin
         Mode:= TAppOpenMode.ViewHex;
     end;
 
+  SOldTabCaption:= TabCaption;
+  OldTabCaptionReason:= TabCaptionReason;
+
   //reopen
   DoSaveHistory(Ed);
   DoFileOpen_Ex(Ed, SFileName,
@@ -3617,10 +3621,13 @@ begin
     EdSecond.DoCaretsFixIncorrectPos(false);
   end;
 
+  //restore props
+  TabCaptionReason:= OldTabCaptionReason;
+  TabCaption:= SOldTabCaption;
+
   Ed.Modified:= false;
   if Ed.Strings.Count=0 then exit;
 
-  //restore props
   PrevCaret.Y:= Min(PrevCaret.Y, Ed.Strings.Count-1);
   if bPrevTail then
   begin
