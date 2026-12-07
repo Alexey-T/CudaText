@@ -9997,27 +9997,37 @@ function PyHelper_DirWatchGetList: PPyObject;
 (*
   Returns list of dicts for dirwatch_proc(DIRWATCH_GET_LIST):
   [
-    {'kind': 'folder', 'path': 'c:\dir\', 'mode': 'native', 'n': 2,
+    {'kind': 'folder', 'path': 'c:\dir\', 'mode': 'native', 'watches':
+     'default,native+fallback', 'tags': 'mytag1,mytag2', 'n': 2,
      'appfiles': 1, 'rec': 0, 'filter': 95},
-    {'kind': 'file', 'path': 'c:\dir\f.txt', 'watched': 1},
+    {'kind': 'file', 'path': 'c:\dir\f.txt', 'watched': 1, 'by': 'engine'},
+    {'kind': 'file', 'path': 'c:\dir\g.txt', 'watched': 1, 'by': 'app-poll'},
     ...
   ]
   'mode': how the folder object detects changes now: 'native'
   (ReadDirectoryChangesW), 'poll' (time-stamp polling), 'dead' (native API
   rejected it, no watcher allows fallback, object is unused).
   'watches': modes of the plugin watches on the folder, comma-separated:
-  'native', 'native+fallback', 'poll'.
+  'default', 'native', 'native+fallback', 'poll'; 'none' when no plugin
+  watch uses the folder (app files only).
+  'tags': UserTag values of the plugin watches, comma-separated, same
+  order as 'watches' (empty tags skipped). Lets a plugin find its own
+  records when several watches share one folder.
   'n': number of plugin watches on the folder.
   'appfiles': number of app-watched files (opened tabs) in the folder.
-  'kind'='file' lines: app-watched filenames, 'watched' is 1 when the
-  watcher covers the file (0 when it is degraded to 'poll'... covered by
-  the old polling loop instead).
+  'kind'='file' lines: app-watched filenames (opened tabs), 'watched' is
+  1 when the file is watched. 'by' tells who watches it: 'engine' (this
+  watcher: native API or its poll fallback) or 'app-poll' (the app's old
+  notification-thread polling: non-Windows OSes, option
+  ui_notif_mode='poll', or the engine cannot watch that file).
 *)
 var
   List: TStringList;
   ObjItem: PPyObject;
   SLine, SItem, SKey, SValue, STail: string;
-  i: integer;
+  i, j: integer;
+  Frame: TEditorFrame;
+  bInEngine: boolean;
   SepLine: TATStringSeparator;
 begin
   List:= TStringList.Create;
@@ -10032,6 +10042,10 @@ begin
       for i:= 0 to List.Count-1 do
       begin
         SLine:= List[i];
+        //engine's file records: the engine watches them (native API or
+        //its poll fallback), mark them as such
+        if Pos('kind=file', SLine)=1 then
+          SLine:= SLine+';by=engine';
         ObjItem:= PyDict_New();
         if not Assigned(ObjItem) then
           raise EPythonError.Create(msgPythonListError);
@@ -10057,6 +10071,55 @@ begin
             PyDict_SetItemString(ObjItem, PChar(SKey), PyUnicodeFromString(SValue));
         end;
         PyList_Append(Result, ObjItem);
+      end;
+
+      //app-watched files (opened tabs) which the engine does NOT watch:
+      //non-Windows OSes and option ui_notif_mode='poll' (the engine
+      //unregisters them then). They are still watched - by the app's
+      //notification-thread polling - so the list must show them, marked
+      //accordingly (issue: GET_LIST showed nothing for watched tabs in
+      //poll mode). Skipped when notifications are globally off: then
+      //nothing watches these files.
+      if UiOps.NotificationEnabled then
+      for i:= 0 to AppFrameList2.Count-1 do
+      begin
+        Frame:= TEditorFrame(AppFrameList2[i]);
+        if Frame.FrameKind<>TAppFrameKind.Editor then Continue;
+        if not Frame.NotifEnabled then Continue;
+
+        for j:= 0 to 1 do
+        begin
+          if j=0 then
+            SValue:= Frame.FileName
+          else
+          begin
+            if Frame.EditorsLinked then Break;
+            SValue:= Frame.FileName2;
+          end;
+          if SValue='' then Continue;
+
+          //already reported by the engine above? engine file lines end
+          //with 'path=<filename>' (path is the last field), so compare
+          //the line suffix exactly, not by substring
+          bInEngine:= false;
+          for SLine in List do
+            if Pos('kind=file;', SLine)=1 then
+              if Copy(SLine, Length(SLine)-Length(SValue)+1, MaxInt)=SValue then
+              begin
+                bInEngine:= true;
+                Break;
+              end;
+          if bInEngine then Continue;
+
+          ObjItem:= PyDict_New();
+          if not Assigned(ObjItem) then
+            raise EPythonError.Create(msgPythonListError);
+          PyDict_SetItemString(ObjItem, 'kind', PyUnicodeFromString('file'));
+          PyDict_SetItemString(ObjItem, 'path', PyUnicodeFromString(SValue));
+          PyDict_SetItemString(ObjItem, 'watched', PyLong_FromLong(1));
+          PyDict_SetItemString(ObjItem, 'by', PyUnicodeFromString('app-poll'));
+          PyList_Append(Result, ObjItem);
+        end;
       end;
     end;
   finally

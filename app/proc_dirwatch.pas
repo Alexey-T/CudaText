@@ -104,6 +104,11 @@ function DirWatchState: integer;
     kind    'folder' or 'file'
     mode    how the folder is watched: 'native', 'poll', 'dead' (native API
             rejected it and no watcher allows fallback)
+    watches modes of the plugin watches, comma-sep ('default',
+            'native+fallback', 'native', 'poll'); 'none' when no plugin
+            watch uses the folder (app files only)
+    tags    UserTag values of the plugin watches, comma-sep, same order as
+            'watches'; empty tags skipped (folder only)
     n       number of plugin watches on the folder (folder only)
     appfiles number of app-watched files in the folder (folder only)
     rec     1 when recursive (folder only)
@@ -112,8 +117,11 @@ function DirWatchState: integer;
     path    folder path (with trailing delimiter) for kind='folder',
             full filename for kind='file'; always the LAST field, so paths
             with ';' inside don't break the parsing
-  The list is a snapshot taken under the lock; it may be slightly out of
-  date the moment it returns. }
+  Note: app-watched files are only registered with the watcher when
+  DirWatchActiveForApp is true; on non-Windows or with option
+  ui_notif_mode='poll' they are polled by the app's notification thread
+  instead, so they don't appear in this list (the Python-level helper
+  adds them there). }
 procedure DirWatchGetList(AList: TStrings);
 
 { Set callbacks (they run in the main thread). Assign both before watching
@@ -1407,7 +1415,8 @@ var
 
   function FolderKindsToStr(AFolder: TDirWatchFolder): string;
   //modes of the plugin watches on this folder object, comma-sep, deduped;
-  //app files always run native with poll fallback
+  //'none' when no plugin watch uses it (app files only) - 'mode' and
+  //'appfiles' already tell how such folders are watched
   var
     j: integer;
     S: string;
@@ -1423,8 +1432,31 @@ var
         Result:= Result+S;
       end;
     end;
-    if (Result='') and (AFolder.AppFiles.Count>0) then
-      Result:= 'native+fallback';
+    if Result='' then
+      Result:= 'none';
+  end;
+
+  function FolderTagsToStr(AFolder: TDirWatchFolder): string;
+  //UserTag values of the plugin watches on this folder object, comma-sep,
+  //same order as 'watches'; empty tags are skipped; ';' and '=' are
+  //replaced (they would break the key=value;line format), ',' separates
+  //tags so it is replaced too
+  var
+    j, k: integer;
+    S: string;
+  begin
+    Result:= '';
+    for j:= 0 to AFolder.Requests.Count-1 do
+    begin
+      S:= TDirWatchRequest(AFolder.Requests[j]).UserTag;
+      if S='' then Continue;
+      for k:= Length(S) downto 1 do
+        if S[k] in [';', '=', ','] then
+          S[k]:= ' ';
+      if Result<>'' then
+        Result:= Result+',';
+      Result:= Result+S;
+    end;
   end;
 
 begin
@@ -1440,6 +1472,7 @@ begin
         'kind=folder'+
         ';mode='+ModeToStr(Folder.Mode)+
         ';watches='+FolderKindsToStr(Folder)+
+        ';tags='+FolderTagsToStr(Folder)+
         ';n='+IntToStr(Folder.Requests.Count)+
         ';appfiles='+IntToStr(Folder.AppFiles.Count)+
         ';rec='+IntToStr(Ord(Folder.Recursive))+

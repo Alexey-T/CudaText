@@ -78,16 +78,17 @@ class Command:
         folder = dlg_dir('')
         if not folder:
             return
-        # default mode (option "ui_notif_mode"), non-recursive,
-        # app poll interval
-        _start(path=folder, tag=TAG)
+        # default mode (option ui_notif_mode), non-recursive,
+        # app poll interval; distinct tag, so GET_LIST records of this
+        # watch can be found among watches other plugins made
+        _start(path=folder, tag=TAG + ':folder')
 
     def watch_subtree(self):
         folder = dlg_dir('')
         if not folder:
             return
         # recursive, only saved-content changes, poll every 500 ms if needed
-        _start(path=folder, tag=TAG, recursive=True,
+        _start(path=folder, tag=TAG + ':subtree', recursive=True,
                filter=DIRWFILTER_LAST_WRITE, interval=500)
 
     def watch_file(self):
@@ -96,7 +97,7 @@ class Command:
             return
         # path can name a file: its parent folder is watched,
         # events are filtered to that filename
-        _start(path=fname, tag=TAG)
+        _start(path=fname, tag=TAG + ':file')
 
     def watch_native(self):
         folder = dlg_dir('')
@@ -104,7 +105,7 @@ class Command:
             return
         # strict native: no poll fallback, DIRWEVENT_ERROR when the folder
         # rejects ReadDirectoryChangesW (on non-Windows START returns False)
-        _start(path=folder, tag=TAG, mode=DIRWMODE_NATIVE)
+        _start(path=folder, tag=TAG + ':native', mode=DIRWMODE_NATIVE)
 
     def stop_watching(self):
         global _callback
@@ -124,10 +125,20 @@ class Command:
             return
         for it in items:
             if it['kind'] == 'folder':
-                msg_status('  folder "{}": mode={}, watches={}, plugin watches={}, app files={}, recursive={}, filter={}'.format(
+                # 'tags' holds the tag of every plugin watch on the folder:
+                # a record with our tag is OUR watch, even when other
+                # plugins watch the same folder (same path+filter, other
+                # records) - matching by path alone cannot tell them apart
+                ours = TAG in [t.strip() for t in it.get('tags', '').split(',')]
+                msg_status('  folder "{}": mode={}, watches={}, tags={}, plugin watches={}, app files={}, recursive={}, filter={}{}'.format(
                     it['path'], it['mode'], it.get('watches', ''),
+                    it.get('tags', '') or '(none)',
                     it['n'], it['appfiles'],
-                    bool(it['rec']), it['filter']))
+                    bool(it['rec']), it['filter'],
+                    ' [OURS]' if ours else ''))
             else:
-                msg_status('  file "{}": watched={}'.format(
-                    it['path'], bool(it['watched'])))
+                # 'by': 'engine' = dirwatch engine (native API / its poll
+                # fallback), 'app-poll' = the app's notification-thread
+                # polling (non-Windows, option ui_notif_mode='poll')
+                msg_status('  file "{}": watched={}, by={}'.format(
+                    it['path'], bool(it['watched']), it.get('by', '?')))
