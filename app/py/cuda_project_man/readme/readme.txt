@@ -656,7 +656,13 @@ documents' folders); the plugin's cap leaves the app its half.
   rows must not move under a gesture, but the change is real - the
   folder is queued the moment the tree is stable again (at the end
   of the drag, at the end of every applied scan, and at the head
-  of every tree-shape reconcile).
+  of every tree-shape reconcile). The end of a drag is read from
+  the drop event, from the mouse-up of the inner drag&drop (non-
+  Windows) and from the drag timer's "no mouse button" check (a
+  drop into another application, a cancelled drag), and a pump
+  point which still sees a gesture simply retries half a second
+  later - so a change made during a drag is applied when the drag
+  ends, in every watcher mode.
 - MODIFIED events (content saves) are ignored unless the tree is
   sorted by modification time or size - the only sorts a pure
   content save can move a row under (the watches are armed with a

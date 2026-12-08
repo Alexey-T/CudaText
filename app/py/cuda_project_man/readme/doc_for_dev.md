@@ -1515,10 +1515,38 @@ must not move under a gesture, but the change is real, and a plain
 drop could rely only on the interaction triggers healing it, which
 the native skip took away for natively watched folders. The set is
 pumped (queued with watcher=True - TTL bypassed, breaker kept) at
-the three points where the tree becomes stable again: the head of
-every stable reconcile, the end of a drag (`tree_mouse_up`), and
-the end of every applied scan (`_autorefresh_pump` - which guards
-against the pump having started the next scan already).
+the points where the tree becomes stable again: the head of every
+stable reconcile, the end of a drag, and the end of every applied
+scan (`_autorefresh_pump` - which guards against the pump having
+started the next scan already). The end of a drag has THREE signals,
+because the Windows drag-out is an OLE round-trip which delivers no
+mouse-up to the tree: the drop event (`form_drop_files`: a drop onto
+the panel, our own node or files from the OS file manager),
+`tree_mouse_up` (the mouse-tracked inner drag&drop of non-Windows),
+and the hover timer's "no mouse button pressed anymore" check
+(`_drag_hover_tick`: a drop into another application, a cancelled
+drag). All three end in `_end_drag_gesture`, which forgets the drag
+state and pumps. The timer's call is the `late` one: it keeps the
+dragged-out subject for one grace window, because the OLE drop event
+is fired right after `DoDragDrop` returns and a pending window timer
+can be dispatched between the button release and that event - an
+immediate clear would make `form_drop_files` reject the plugin's own
+drop. ONE timer serves both needs, the pump retry
+(`_dirwatch_pump_soon`, `DIRWATCH_PUMP_RETRY_MS`): every pump point
+which still sees a gesture arms it instead of returning silently, so
+the accumulated folders are never lost to a mistimed pump point
+(`_dirwatch_pump_fire` re-runs the pump; no retry without a tree -
+the next stable reconcile pumps then). The same retry ends the grace:
+`_drag_out_released` says the kept subject is stale when no drag runs,
+no mouse button is down and the grace passed, and the pump then
+forgets it before it queues the events. That is what applies a drop
+into another application - no drop event ever reaches the panel, so
+only the retry clears the stale subject and pumps it. The check runs
+in `_drag_out_settle`, called from `_autorefresh_state_blocked` (the
+question every trigger asks) and from the pump, NOT only from the
+retry timer: `form_drop_files`, `_autorefresh_reset` and
+`_dirwatch_stop_all` stop that timer, and a kept subject whose timer
+was stopped early would block every auto-refresh forever otherwise.
 `_autorefresh_reset` drops the set (a full refresh re-reads every
 visible level, the deferred events' result is produced directly),
 and the 'disabled' mode clears it in `_dirwatch_stop_all`.

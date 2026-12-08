@@ -217,7 +217,23 @@ is DEFERRED, not dropped (Command._dirwatch_deferred): rows must not
 move under a gesture, but the change is real, and the set is pumped -
 queued with watcher=True - the moment the tree is stable again (the
 reconcile at every shape change, the end of the drag, the end of
-every applied scan). MODIFIED events - pure content saves - cannot
+every applied scan). The end of a drag has three signals, because
+the Windows drag-out is an OLE round-trip which sends no mouse-up to
+the tree: the drop event (a drop onto the panel, our own node or
+files from the OS file manager), tree_mouse_up (the mouse-tracked
+inner drag&drop of the other OS-es), and the hover timer's "no mouse
+button pressed anymore" check (a drop outside the app, a cancelled
+drag) - all end in Command._end_drag_gesture, which forgets the drag
+state and pumps. A pump point which still sees a gesture only ARMS A
+ONE-SHOT RETRY (Command._dirwatch_pump_soon) - the accumulated
+folders are never lost because a pump point fired too early. That
+same retry serves the grace of a drag-out whose drop event is still
+in flight: Command._drag_out_settle clears the stale subject and the
+pump then applies the events, which is how a drop into ANOTHER
+application still gets them applied - no drop event reaches the
+panel then. The settle runs at every blocked-state question, so a
+stopped retry timer (form_drop_files, a full refresh, 'disabled')
+never leaves the subject blocking the tree. MODIFIED events - pure content saves - cannot
 move a row except under the mtime/size sorts and are dropped
 elsewhere (MOD_SORTS); the engine's poll cannot detect renames at all
 (they arrive as REMOVED+ADDED) and its native face reports a rename

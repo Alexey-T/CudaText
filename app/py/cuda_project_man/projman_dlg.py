@@ -817,46 +817,47 @@ def dialog_config(op):
         wmode = 'default'
     row_combo(_('Folder &watcher:'), 'watcher_mode',
               items_wmode_str, items_wmode_id.index(wmode))
-    hint_para(_('- Default: follow CudaText\'s own option "ui_notif_mode" '
+    hint_para(_('- Default: use the CudaText option "ui_notif_mode" '
                 '(user.json) - the tree is watched the way the app watches '
                 'its opened files: "auto" (the app\'s default) = instant '
-                'events with a polling fallback, "native" = instant events '
-                'only, "poll" = polling. A later edit of the app option '
-                'applies live: after the "reload config" command or an '
-                'options-dialog Apply, the existing watches move to the new '
+                'events, with polling as the fallback; "native" = instant '
+                'events only; "poll" = polling. A change of that option '
+                'applies at once: after the "reload config" command or an '
+                'options-dialog Apply the running watches move to the new '
                 'mode by themselves - no restart, nothing to do here.'))
-    hint_para(_('- Native only: instant events, or nothing. A folder which '
-                'cannot run the native API (some network shares) is simply '
-                'not watched: it keeps the refresh-on-interaction, and the '
-                'watcher retries it at every tree change and app focus. On '
-                'non-Windows nothing can run it, so nothing is watched.'))
+    hint_para(_('- Native only: instant events, or no watch. On non-Windows '
+                'the native API does not exist, so nothing is watched. A '
+                'folder which the native API rejects (some network shares) '
+                'is not watched either: it keeps the refresh-on-interaction '
+                'below, and every tree change and app focus tries the native '
+                'API again.'))
     hint_para(_('- Native with poll fallback: instant events where possible. '
-                'A folder which cannot run the native API (some network '
-                'shares) is still watched - by the engine\'s background '
-                'polling - and retries the native API the next time the watch '
-                'is re-armed (the folder folded and unfolded again, an '
-                'option edit); the engine does not probe the share on a '
-                'timer.'))
-    hint_para(_('- Poll only: the native API is never tried. The engine\'s '
-                'background thread re-checks the expanded folders at the '
-                'poll interval below and reports real changes. This is also '
-                'what Default resolves to on non-Windows.'))
-    hint_para(_('- Disabled: no watcher at all; only the refresh-on-'
-                'interaction below runs.'))
+                'A folder which the native API rejects (some network '
+                'shares) is still watched, by background polling, and the '
+                'native API is tried again whenever the watch is armed again '
+                '(the folder folded and unfolded again, an option changed). '
+                'The engine does not test the share on a timer. On '
+                'non-Windows this mode is the same as "Poll only".'))
+    hint_para(_('- Poll only: the native API is never tried. A background '
+                'thread re-checks the expanded folders at the poll interval '
+                'below and reports real changes. On non-Windows this is also '
+                'what Default gives.'))
+    hint_para(_('- Disabled: no watcher; only the refresh-on-interaction '
+                'below runs.'))
 
     row_edit(_('Poll &interval, milliseconds:'), 'watcher_interval',
              str(op.get('watcher_interval', 60000)), edit_w=90)
     hint_para(_('Used only where watching runs by polling: the "Poll only" '
                 'mode, non-Windows systems, and folders which fell back from '
                 'the native API. Native watching ignores the interval.'))
-    hint_para(_('A low interval is expensive: every interval re-checks every '
-                'expanded folder of the tree - one disk listing per folder '
-                '(a single watched file costs one quick query instead, no '
-                'listing), in a background thread, never on the UI. A higher '
-                'interval is fine: the refresh-on-interaction below re-reads '
-                'a folder the moment you look at it. 0 = the app option '
-                '"ui_notif_time" (a few seconds); values below 50 are '
-                'raised to 50. Default: 60000 (one minute).'))
+    hint_para(_('A low interval costs work: every tick lists every '
+                'expanded folder of the tree - one disk listing per folder, '
+                'in a background thread, never on the UI. A single watched '
+                'file costs one quick query instead, no folder listing. A '
+                'higher interval is fine: the refresh-on-interaction below '
+                're-reads a folder the moment you look at it. 0 = the app '
+                'option "ui_notif_time" (a few seconds); values below 50 '
+                'are raised to 50. Default: 60000 (one minute).'))
 
     check('autorefresh', _('Auto-refresh &while the tree is used'),
           op.get('autorefresh', True))
@@ -866,6 +867,10 @@ def dialog_config(op):
                 'tree is untouched. Independent of the watcher above; '
                 'skipped for a folder whose native watch already reports '
                 'every change instantly.'))
+    hint_para(_('The tree never moves under your mouse during a drag&drop. '
+                'Changes which arrive while you drag are kept and applied '
+                'as soon as the drag ends (a drop, a cancel, or a drop into '
+                'another application).'))
 
     #--------- buttons (bottom-right) and the final height
 

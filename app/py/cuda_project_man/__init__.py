@@ -1235,6 +1235,18 @@ class Command:
     # events alone (mouse moves, on_drag_over) are not enough, the cursor is
     # often held STILL over a folder - exactly the case which must unfold
     DRAG_HOVER_TIMER_MS = 100
+    # delay of the one-shot retry of the deferred watcher-event pump: when
+    # the tree is STILL mid-gesture at a pump point, the events stay in
+    # _dirwatch_deferred and this timer tries again until the tree is
+    # stable (see _dirwatch_pump_soon). It is ALSO the grace of a drag-out
+    # whose drop event is still in flight (see _drag_out_released): one
+    # timer serves both, there is no second grace timer
+    DIRWATCH_PUMP_RETRY_MS = 500
+    #: time.monotonic() until which a kept dragged-out subject waits for
+    #: its pending drop event (0.0 = no grace). Set by
+    #: _end_drag_gesture(late=True), ended by the pump retry (see
+    #: _drag_out_released)
+    _drag_out_grace_until = 0.0
 
     title ="Project" # No _() here, the translation is offered in "translation template.ini".
     menuitems = (
@@ -2561,6 +2573,76 @@ class Command:
         timer_proc(TIMER_START, DRAG_HOVER_TIMER_CALLBACK,
                    self.DRAG_HOVER_TIMER_MS, tag='projman_drag_hover')
 
+    def _end_drag_gesture(self, late=False):
+        """The drag&drop gesture is OVER: forget the drag state and
+        queue the watcher events the gesture deferred (see
+        _dirwatch_pump_deferred). The callers are the places where the
+        end of a drag really becomes visible: the drop event
+        (form_drop_files: a drop onto the panel, our own or one from
+        the OS file manager), tree_mouse_up (the mouse-tracked inner
+        drag&drop of non-Windows), and the hover timer's "no mouse
+        button pressed anymore" check (the Windows OLE drag-out
+        delivers no mouse-up to the tree, and a drag dropped into
+        another application delivers no drop event here).
+
+        `late=True` is the hover timer's call: the drop event may still
+        be in flight (the OLE round-trip fires it right after DoDragDrop
+        returns, and a window timer can be dispatched between the button
+        release and that event), so the dragged-out subject is KEPT for
+        one grace window (see _drag_out_released) - clearing it here
+        would make form_drop_files reject its own drag ("dropped paths
+        do not match"). The pump retry timer ends that grace; the pump
+        runs then. So a drop into another application is still applied:
+        the retry clears the stale subject and queues the deferred
+        events."""
+        self._tree_drag_mode = None
+        self._tree_drop_target = None
+        self._tree_drag_sel = None
+        self._drag_hover_end()
+        if late and self._tree_drag_out_item:
+            self._drag_out_grace_until = (time.monotonic()
+                                         + self.DIRWATCH_PUMP_RETRY_MS
+                                         / 1000.0)
+            self._dirwatch_pump_soon()
+            return
+        self._tree_drag_out_item = None
+        self._tree_drag_out_path = ''
+        self._drag_out_grace_until = 0.0
+        self._dirwatch_pump_deferred()
+
+    def _drag_out_settle(self):
+        """Forget the dragged-out subject once it is STALE (see
+        _drag_out_released): the drop event it waited for never came.
+        Called from every place which ASKS whether the tree is
+        blocked, so a stopped or missed pump retry can never leave the
+        subject - and with it the whole auto-refresh - blocked
+        forever."""
+        if self._tree_drag_out_item and self._drag_out_released():
+            self._tree_drag_out_item = None
+            self._tree_drag_out_path = ''
+            self._drag_out_grace_until = 0.0
+
+    def _drag_out_released(self):
+        """True when a kept dragged-out subject is STALE: no drag runs
+        right now, no mouse button is down, and its post-release grace
+        (DIRWATCH_PUMP_RETRY_MS, started by _end_drag_gesture(late=True))
+        passed. This is the path of a node dropped into another
+        application or of a cancelled drag-out: no drop event reaches
+        the panel, so nothing else clears the subject."""
+        if not self._tree_drag_out_item:
+            return False
+        if self._tree_drag_mode or self._drag_hover_kind:
+            return False
+        if time.monotonic() < self._drag_out_grace_until:
+            return False
+        try:
+            state = app_proc(PROC_GET_KEYSTATE, '')
+            if 'L' in state or 'R' in state:
+                return False
+        except Exception:
+            pass
+        return True
+
     def _drag_hover_end(self):
         """End the tracked drag-hover session (drag ended, was dropped,
         cancelled or left the panel)."""
@@ -2603,7 +2685,12 @@ class Command:
             # sessions of drags which never hovered the panel at all)
             state = app_proc(PROC_GET_KEYSTATE, '')
             if 'L' not in state and 'R' not in state:
-                self._drag_hover_end()
+                # the drag is over: dropped somewhere, or cancelled.
+                # This is the only end-of-drag signal a Windows drag-out
+                # gets when nothing accepts the drop (its OLE round-trip
+                # delivers no mouse-up to the tree); `late` keeps the
+                # dragged-out subject for a possible pending drop event
+                self._end_drag_gesture(late=True)
                 return
 
         pos = self._drag_hover_pos
@@ -2917,8 +3004,13 @@ class Command:
         self._drag_hover_self = bool(data.get('self_drag', False))
 
         if x < 0 or y < 0:
-            # the drag left the panel form (OLE DragLeave)
+            # the drag left the panel form (OLE DragLeave): no rows can
+            # move under the cursor here anymore - try the deferred
+            # events (a self drag-out keeps them deferred until its drop
+            # or until the pump retry ends its grace, see
+            # _drag_out_released)
             self._drag_hover_end()
+            self._dirwatch_pump_deferred()
             return
         pos = self._form_to_tree_coord(x, y)
         if pos is None:
@@ -2961,6 +3053,11 @@ class Command:
             return
         # any drop onto the panel ends the tracked drag-hover session
         self._drag_hover_end()
+        # the drop itself runs now (its handlers may show confirmation
+        # dialogs): a pending deferred-event retry must not start a scan
+        # whose rows would move under that dialog - _end_drag_gesture at
+        # the end of the drop pumps the events again
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
 
         if isinstance(data, dict):
             files_str = str(data.get('files', ''))
@@ -2978,6 +3075,7 @@ class Command:
         if not files_str:
             # loud: a drop event without files is a bug, don't ignore it
             msg_status(_('Project Manager: drop event without files'))
+            self._end_drag_gesture()
             return
 
         if self_drag:
@@ -2993,8 +3091,15 @@ class Command:
                 self._tree_drag_out_path = ''
                 msg_status(_('Project Manager: inner drop ignored, dropped paths do not match the dragged node: ') +
                            files_str.replace(chr(1), ', '))
+                # the gesture is over whatever the drop did: queue the
+                # watcher events it deferred
+                self._end_drag_gesture()
                 return
             self._do_panel_self_drop(x, y)
+            # the gesture is over: forget the drag state and queue the
+            # watcher events it deferred (unless the drop ran a full
+            # refresh, which already dropped them - it re-read the tree)
+            self._end_drag_gesture()
             return
 
         added = []
@@ -3031,6 +3136,8 @@ class Command:
             msg_status(_('Cannot add dropped paths to the project') + ': ' +
                        received + detail)
         # a folder opened above keeps its own "Folder opened: ..." status
+        # the drop ended the gesture: queue the events it deferred
+        self._end_drag_gesture()
 
     def _do_panel_self_drop(self, x, y):
         """A node dragged out of the tree was dropped back onto this panel
@@ -4619,6 +4726,7 @@ class Command:
           rows (_ar_applying) - the tree_on_unfold hook of the
           programmatic unfolds below must not re-refill levels being
           filled."""
+        self._drag_out_settle()
         if not self.tree:
             return True
         if self._tree_drag_mode or self._tree_drag_out_item:
@@ -5350,6 +5458,7 @@ class Command:
         self._ar_breaker = None
         self._ar_scan = None
         self._dirwatch_deferred = None
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
         # a full refresh re-reads every visible level from disk: the
         # suspend gap's changes are covered by its own result, no
         # forced heal round is needed anymore
@@ -5447,17 +5556,50 @@ class Command:
         is bypassed, the breaker is respected) at the three points
         where the tree becomes stable again: the head of every stable
         reconcile (shape changes, the app-focus round), the end of a
-        drag (tree_mouse_up), and the end of every applied scan
-        (_autorefresh_pump). While the tree is STILL unstable the
-        set stays deferred - nothing is lost."""
+        drag (_end_drag_gesture: the drop event, tree_mouse_up, and the
+        hover timer's released-button check), and the end of every
+        applied scan (_autorefresh_pump). While the tree is STILL
+        unstable the set stays deferred and a one-shot retry is armed
+        (_dirwatch_pump_soon): nothing is lost, and no pump point has to
+        be perfectly timed."""
+        # a drag-out whose drop event never came would keep the tree
+        # blocked: settle it first (the retry of this pump is its grace)
+        self._drag_out_settle()
         d = self._dirwatch_deferred
         if not d:
             return
         if self._autorefresh_state_blocked():
+            # the tree is not stable: keep the events. A GESTURE gets a
+            # retry timer (the safety net of a drag whose end no code
+            # path of ours saw); a filter session or the applier's own
+            # refill ends in their own pump point, so no timer is armed
+            # for them (a filter left active must not tick forever)
+            if self._tree_drag_mode or self._tree_drag_out_item \
+                    or self._drag_hover_kind:
+                self._dirwatch_pump_soon()
             return
         self._dirwatch_deferred = None
         for p in sorted(d):
             self._autorefresh_queue(p, watcher=True)
+
+    def _dirwatch_pump_soon(self):
+        """(Re)arm the one-shot retry of _dirwatch_pump_deferred: the
+        blocked pump keeps the deferred events and asks for another
+        try, DIRWATCH_PUMP_RETRY_MS later. Re-arming restarts the
+        delay, so a long drag costs one cheap timer tick per retry
+        window, never a burst of them. No retry without a tree: the
+        next stable reconcile pumps the set then (a full refresh
+        re-reads the levels and drops the set)."""
+        if not self.tree:
+            return
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
+        timer_proc(TIMER_START_ONE, self._dirwatch_pump_fire,
+                   self.DIRWATCH_PUMP_RETRY_MS)
+
+    def _dirwatch_pump_fire(self, tag=''):
+        """The deferred-event retry timer fired (see
+        _dirwatch_pump_soon): pump now, or re-arm once more."""
+        self._dirwatch_pump_deferred()
 
     def _dirwatch_stop_all(self):
         """Stop every watch of the folder watcher (the 'disabled'
@@ -5469,6 +5611,7 @@ class Command:
         reconcile (if the watcher comes back on) builds everything
         fresh."""
         timer_proc(TIMER_STOP, self._dirwatch_fire, 0)
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
         self._dirwatch_deferred = None
         self._dirwatch_gap = False
         if self._dirwatch is not None:

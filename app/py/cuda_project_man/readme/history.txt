@@ -1,4 +1,33 @@
 2026.12.08 (@badrelmers)
++ FIXED: folder watcher events which arrived during a drag&drop stayed
+  deferred after the drag ended, so the tree did not show the change
+  until the next focus round or tree-shape change. The Windows drag-out
+  is an OLE round-trip which sends no mouse-up to the tree, and the
+  deferred pump at tree_mouse_up still saw the drag state - it kept the
+  events (correct) but nothing pumped them later (the bug). Now every
+  end of a drag ends in Command._end_drag_gesture, which forgets the
+  drag state and pumps: the drop event (form_drop_files - our own node
+  or files from the OS file manager), the hover timer's released-button
+  check (a drop into another application, a cancelled drag), and
+  tree_mouse_up (the mouse-tracked inner drag&drop of non-Windows). A
+  pump which still sees a gesture arms a one-shot retry
+  (DIRWATCH_PUMP_RETRY_MS, _dirwatch_pump_soon) instead of returning
+  silently, so accumulated events are never lost to a mistimed pump
+  point. The hover-timer path keeps the dragged-out node for one grace
+  window: the OLE drop event fires right after DoDragDrop returns, and
+  a pending window timer can be dispatched before it - an immediate
+  clear would make the plugin reject its own inner drop ("dropped
+  paths do not match"). One timer serves both jobs, the pump retry:
+  its tick clears the stale subject (_drag_out_released) and pumps, so
+  a node dropped into ANOTHER application still gets the deferred
+  events applied - no drop event reaches the panel in that case. The
+  stale-subject check (_drag_out_settle) runs at every "is the tree
+  blocked" question, not only in the timer: form_drop_files, a full
+  refresh and the 'disabled' mode stop that timer, and a kept subject
+  with a stopped timer would block the auto-refresh forever. An OLE
+  DragLeave off the panel also tries the pump now (an OS file manager
+  drag dropped elsewhere left its events deferred with no pump point
+  at all before).
 + FIXED: a callback pinned by dirwatch_proc() could be released early
   by another API's auto-release (a one-shot timer firing, a menu item
   freed, a toolbar button dying): the cudatext.py wrapper's
@@ -6,6 +35,19 @@
   shares its callable with any other API keeps receiving its events
   (Project Manager never shares closures across APIs, but third-party
   plugins may).
++ CHANGED: the watcher texts were corrected to the engine reality, again
+  after a re-check against proc_dirwatch.pas and cudatext.py. The
+  "Native with poll fallback" hint never said that on non-Windows the
+  mode is the same as "Poll only" (the engine turns it into a poll
+  watch); it does now. The mode and interval hints were rewritten in
+  plainer words ("instant events, or no watch", "the engine does not
+  test the share on a timer"), and the section gained one line about
+  the drag&drop behavior: the tree never moves under the mouse, and
+  changes which arrive during a drag are applied when the drag ends.
+  Every other claim was checked against the engine: DIRWMODE_NATIVE
+  returns False on non-Windows, DIRWMODE_DEFAULT resolves to poll there,
+  0 means the app's ui_notif_time, values 1..49 become 50, and a
+  single-file watch polls with one per-file query.
 + CHANGED: the watcher texts were corrected to the engine reality.
   The options dialog's mode hints and the config comments said a
   "Default" watch needs "the next start" to follow a ui_notif_mode
