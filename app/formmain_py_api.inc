@@ -9989,10 +9989,14 @@ end;
 //    0 means the default mask. Polling can only detect: FILE_NAME,
 //    DIR_NAME, SIZE, LAST_WRITE; other bits need native API
 //returns: START: bool (True=watching started);
-//  STOP: bool (True=callback was found and removed);
-//  GET_STATE: int DIRWSTATE_*;
+//  STOP: bool (True=callback was found and removed; False also when the
+//    engine already dropped the watch itself - "nothing to stop",
+//    not an error);
+//  GET_STATE: int DIRWSTATE_* (OFF: nothing watched; POLL_ONLY: every
+//    watched folder runs polling; NATIVE: native API handles all;
+//    NATIVE_FALLBACK: native API handles some, others run polling);
 //  GET_LIST: list of dicts, one per watched folder object and one per
-//    app-watched file (opened tabs), see wiki
+//    app-watched file (opened tabs), see PyHelper_DirWatchGetList
 function PyHelper_DirWatchGetList: PPyObject;
 (*
   Returns list of dicts for dirwatch_proc(DIRWATCH_GET_LIST):
@@ -10007,36 +10011,44 @@ function PyHelper_DirWatchGetList: PPyObject;
     {'kind': 'file', 'path': 'c:\dir\g.txt', 'watched': 1, 'by': 'app-poll'},
     ...
   ]
-  'mode': how the folder object detects changes now: 'native'
-  (ReadDirectoryChangesW), 'poll' (time-stamp polling), 'dead' (native API
-  rejected it, no watcher allows fallback, object is unused).
-  'watches': kinds of the plugin watches on the folder, comma-separated,
-  deduped: 'default', 'native', 'native+fallback', 'poll'; 'none' when no
-  plugin watch uses the folder (app files only).
-  'tags': UserTag of each plugin watch on the folder, comma-separated, one
-  entry per watch in watch order (empty tags skipped). Lets a plugin find
-  its own records exactly when several watches share one folder object.
-  'n': number of plugin watches on the folder.
-  'appfiles': number of app-watched files (opened tabs) in the folder.
-  'files': names of the single-file subjects watched on the folder object:
-  the filename filters of the plugin watches (a single-file START watches
-  the parent folder and filters events by the filename) plus the app-watched
-  filenames, comma-separated, deduped. Key is ABSENT when some plugin watch
-  has no filename filter, i.e. the whole folder content is watched - so a
-  record with 'files' watches ONLY the named files, a record without it
-  watches everything. Chars ';', '=', ',' inside a name are replaced with
-  spaces, so exotic names are shown mangled.
-  'kind'='file' lines: app-watched filenames (opened tabs), 'watched' is
-  1 when the file is watched. 'by' tells who watches it: 'engine' (this
-  watcher: native API or its poll fallback) or 'app-poll' (the app's old
-  notification-thread polling: non-Windows OSes, option
-  ui_notif_mode='poll', or the engine cannot watch that file).
+  One record per watched folder object:
+  - 'mode': how the folder object detects changes now: 'native'
+    (ReadDirectoryChangesW), 'poll' (time-stamp polling), 'dead' (native
+    API rejected it, no watcher allows fallback, object is unused).
+  - 'watches': kinds of the plugin watches on the folder, comma-separated,
+    deduped: 'default', 'native', 'native+fallback', 'poll'; 'none' when
+    no plugin watch uses the folder (app files only).
+  - 'tags': UserTag of each plugin watch on the folder, comma-separated,
+    one entry per watch in watch order (empty tags skipped). Lets a
+    plugin find its own records exactly when several watches share one
+    folder object.
+  - 'n': number of plugin watches on the folder.
+  - 'appfiles': number of app-watched files (opened tabs) in the folder.
+  - 'rec': 0/1, folder watched recursively.
+  - 'filter': DIRWFILTER_* mask of the folder record.
+  - 'files': names of the single-file subjects watched on the folder
+    object: the filename filters of the plugin watches (a single-file
+    START watches the parent folder and filters events by the filename)
+    plus the app-watched filenames, comma-separated, deduped. Key is
+    ABSENT when some plugin watch has no filename filter, i.e. the whole
+    folder content is watched - so a record with 'files' watches ONLY
+    the named files, a record without it watches everything. Chars ';',
+    '=', ',' inside a name are replaced with spaces, so exotic names
+    are shown mangled.
+  And one record per app-watched file (opened tabs), besides the folder
+  record of its parent folder:
+  - 'watched': 1 when the engine currently watches the file.
+  - 'by': who watches the file: 'engine' (this watcher: native API or
+    its poll fallback) or 'app-poll' (the app's old notification-thread
+    polling: non-Windows OSes, option ui_notif_mode='poll', or the
+    engine cannot watch that file).
 *)
 var
   List: TStringList;
   ObjItem: PPyObject;
   SLine, SItem, SKey, SValue, STail: string;
   i, j: integer;
+  NPos: integer;
   Frame: TEditorFrame;
   bInEngine: boolean;
   SepLine: TATStringSeparator;
@@ -10054,9 +10066,17 @@ begin
       begin
         SLine:= List[i];
         //engine's file records: the engine watches them (native API or
-        //its poll fallback), mark them as such
-        if Pos('kind=file', SLine)=1 then
-          SLine:= SLine+';by=engine';
+        //its poll fallback), mark them as such. 'by' must go BEFORE the
+        //'path' field: 'path' is always last, the parser rejoins the
+        //whole line tail into its value, so a line suffix would end up
+        //glued into the path ('user.json;by=engine'). NPos, not the loop
+        //counter - assigning to i would derail the record loop
+        if Pos('kind=file;', SLine)=1 then
+        begin
+          NPos:= Pos(';path=', SLine);
+          if NPos>0 then
+            Insert('by=engine;', SLine, NPos+1);
+        end;
         ObjItem:= PyDict_New();
         if not Assigned(ObjItem) then
           raise EPythonError.Create(msgPythonListError);
@@ -10125,10 +10145,12 @@ begin
           ObjItem:= PyDict_New();
           if not Assigned(ObjItem) then
             raise EPythonError.Create(msgPythonListError);
+          //same key order as the engine's file records: kind, watched,
+          //by, path
           PyDict_SetItemString(ObjItem, 'kind', PyUnicodeFromString('file'));
-          PyDict_SetItemString(ObjItem, 'path', PyUnicodeFromString(SValue));
           PyDict_SetItemString(ObjItem, 'watched', PyLong_FromLong(1));
           PyDict_SetItemString(ObjItem, 'by', PyUnicodeFromString('app-poll'));
+          PyDict_SetItemString(ObjItem, 'path', PyUnicodeFromString(SValue));
           PyList_Append(Result, ObjItem);
         end;
       end;

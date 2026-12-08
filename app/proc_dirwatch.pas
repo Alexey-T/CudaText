@@ -383,6 +383,9 @@ type
     Requests: TFPList;     //of TDirWatchRequest
     Snapshot: TSnapMap;    //for poll of plugin watches
     SnapshotInited: boolean;
+    SnapshotFilesOnly: boolean; //last snapshot shape: named files only
+                           //(file-only record) or full folder listing -
+                           //a shape change must re-capture, not diff
     NextPollTick: Int64;
     {$ifdef windows}
     DirHandle: THandle;    //INVALID_HANDLE_VALUE when not native
@@ -420,6 +423,7 @@ type
     procedure DeliverEvents;
     procedure DoPollPass(ANow: Int64);
     procedure ScanFolderSnapshot(AFolder: TDirWatchFolder; ASnap: TSnapMap);
+    procedure ScanFilesSnapshot(AFolder: TDirWatchFolder; ASnap: TSnapMap);
     {$ifdef windows}
     procedure ArmFolder(AFolder: TDirWatchFolder);
     procedure HandleNativeResult(AFolder: TDirWatchFolder; ABytes: DWORD);
@@ -546,6 +550,23 @@ begin
       if SameFileName(AMap.Keys[i], AName) then
         exit(i);
   {$endif}
+end;
+
+function HasWildcardChar(const S: string): boolean;
+//true when S contains a char which FindFirst() treats as a wildcard
+//('*' and '?' on Windows, '*', '?', '[' and the fnmatch escape '\'
+//on Unix). A filename filter with such a char cannot be queried with a
+//single FindFirst(path+name) - the pattern would match other names too
+//or not match at all - so the poll pass must fall back to listing the
+//whole folder for such records. On Windows these chars are illegal in
+//filenames, so the check only ever fires on Unix exotic names.
+var
+  i: integer;
+begin
+  for i:= 1 to Length(S) do
+    if S[i] in ['*', '?', '[', '\'] then
+      exit(true);
+  Result:= false;
 end;
 
 function FindFolderByHandle(AHandle: Int64): TDirWatchFolder;
@@ -958,6 +979,53 @@ begin
   ScanLevel('', 0);
 end;
 
+procedure TDirWatchThread.ScanFilesSnapshot(AFolder: TDirWatchFolder; ASnap: TSnapMap);
+//fills ASnap for a "file-only" folder record (every plugin watch on it
+//has a filename filter, i.e. the record's GET_LIST line carries the
+//'files' key): queries each watched filename with a single
+//FindFirst(Folder+Name), no folder listing - the cost is one query per
+//watched file instead of the whole folder content, the same cheap
+//per-file query the app's own polling (ui_notif_mode='poll') uses for
+//its watched files. FindFirst returns the on-disk spelling of the name,
+//so the case-only rename detection of the snapshot diff works exactly
+//like with the folder listing. Absent files are simply not added: the
+//diff reports REMOVED for them. Caller holds GLock; runs in watcher
+//thread.
+var
+  j, k: integer;
+  Rec: TSearchRec;
+  Item: TSnapItem;
+  SName: string;
+  bDup: boolean;
+begin
+  for j:= 0 to AFolder.Requests.Count-1 do
+  begin
+    SName:= TDirWatchRequest(AFolder.Requests[j]).FilenameFilter;
+    if SName='' then Continue; //paranoia: the caller checked all filters
+    //several watches can name the same file (case-insensitively on
+    //Windows): query it once
+    bDup:= false;
+    for k:= 0 to ASnap.Count-1 do
+      if SameFileName(ASnap.Keys[k], SName) then
+      begin
+        bDup:= true;
+        break;
+      end;
+    if bDup then Continue;
+
+    if FindFirst(AFolder.Path+SName, faAnyFile, Rec)=0 then
+    try
+      Item.Name:= Rec.Name; //on-disk spelling: case-renames stay visible
+      Item.Size:= Rec.Size;
+      Item.Age:= Rec.TimeStamp;
+      Item.IsDir:= (Rec.Attr and faDirectory)<>0;
+      ASnap.Add(Rec.Name, Item);
+    finally
+      SysUtils.FindClose(Rec); //qualified: Windows unit also has FindClose(handle)
+    end;
+  end;
+end;
+
 procedure TDirWatchThread.DoPollPass(ANow: Int64);
 //poll pass for all folders in fmPoll mode; caller holds GLock.
 //Each folder is polled only when its next-due tick has come, so per-watch
@@ -973,6 +1041,7 @@ var
   Key: string;
   NIdx: integer;
   bNameEvents, bModEvents: boolean;
+  bFilesOnly: boolean;
 begin
   for i:= 0 to GFolders.Count-1 do
   begin
@@ -1018,17 +1087,42 @@ begin
       (DIRWFILTER_SIZE or DIRWFILTER_LAST_WRITE))<>0;
     if not (bNameEvents or bModEvents) then Continue;
 
+    //file-only records (every plugin watch has a filename filter - the
+    //same condition GET_LIST uses to add the 'files' key): scan only the
+    //watched names, one FindFirst per file, no folder listing. A name
+    //with a wildcard char cannot be queried this way (FindFirst would
+    //treat it as a mask): full listing for such records
+    bFilesOnly:= true;
+    for j:= 0 to Folder.Requests.Count-1 do
+    begin
+      Key:= TDirWatchRequest(Folder.Requests[j]).FilenameFilter;
+      if (Key='') or HasWildcardChar(Key) then
+      begin
+        bFilesOnly:= false;
+        break;
+      end;
+    end;
+
     SnapNew:= TSnapMap.Create;
     try
-      ScanFolderSnapshot(Folder, SnapNew);
+      if bFilesOnly then
+        ScanFilesSnapshot(Folder, SnapNew)
+      else
+        ScanFolderSnapshot(Folder, SnapNew);
 
-      if not Folder.SnapshotInited then
+      if (not Folder.SnapshotInited) or
+         (Folder.SnapshotFilesOnly<>bFilesOnly) then
       begin
-        //first poll pass: don't report initial listing as ADDED events
+        //first poll pass, or the snapshot shape changed (file-only <->
+        //whole folder, e.g. a filterless watch joined a file-only
+        //record): diffing different-shape snapshots would report a
+        //storm of ADDED/REMOVED events for the untouched files -
+        //re-capture silently instead
         Folder.Snapshot.Clear;
         for j:= 0 to SnapNew.Count-1 do
           Folder.Snapshot.Add(SnapNew.Keys[j], SnapNew.Data[j]);
         Folder.SnapshotInited:= true;
+        Folder.SnapshotFilesOnly:= bFilesOnly;
       end
       else
       begin
