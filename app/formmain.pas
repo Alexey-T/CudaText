@@ -2603,6 +2603,7 @@ begin
     Form.ListBox1.Items.Assign(AppStatusbarMessages);
     Form.ListBox1.ItemIndex:= 0;
     Form.PanelInfo.Hide;
+    Form.OriginalStringList:= AppStatusbarMessages;
     Form.ShowModal;
   finally
     Form.Free;

@@ -31,6 +31,7 @@ type
   private
     procedure Localize;
   public
+    OriginalStringList: TStringList;
   end;
 
 procedure DoDialogAddonInstalledReport(const SItems, SMsg: string; AShowNeedRestart: boolean);
@@ -84,8 +85,9 @@ begin
   Localize;
 end;
 
-procedure TfmAddonReport.FormKeyDown(Sender: TObject; var Key: Word;
-  Shift: TShiftState);
+procedure TfmAddonReport.FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+var
+  N: integer;
 begin
   if (Key=VK_ESCAPE) and (Shift=[]) then
   begin
@@ -101,6 +103,23 @@ begin
     Key:= 0;
     exit;
   end;
+
+  if (Key=VK_DELETE) and (Shift=[]) then
+    if Assigned(OriginalStringList) then
+    begin
+      N:= ListBox1.ItemIndex;
+      if (N>=0) and (N<ListBox1.Items.Count) and (N<OriginalStringList.Count) then
+      begin
+        OriginalStringList.Delete(N);
+        ListBox1.Items.Delete(N);
+        if (N>0) and (N>=ListBox1.Items.Count) then
+          Dec(N);
+        if (N>=0) and (N<ListBox1.Items.Count) then
+          ListBox1.ItemIndex:= N;
+      end;
+      Key:= 0;
+      exit;
+    end;
 end;
 
 end.
