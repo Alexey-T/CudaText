@@ -9949,6 +9949,13 @@ class Command:
             return
         info = self.get_info(data)
         path = self.get_location_by_index(data)
+        # the RAW 'data' of the node: '' for the path-less containers
+        # (the project anchor, the Favorites section header). It must
+        # not be taken from str(path): Path('') str()s to '.', which
+        # is truthy and would hide the container case below
+        props = tree_proc(self.tree, TREE_ITEM_GET_PROPS, data) \
+            if data else None
+        path_str = str(props.get('data', '')) if props else ''
 
         if not path.is_dir():
             # a DEAD node is never auto-removed: the user tracks the
@@ -9967,6 +9974,13 @@ class Command:
             return
 
         if info.image != self.ICON_DIR:
+            # a path-less container unfolded (the project anchor, the
+            # Favorites section header - data=''): its subtree just
+            # became visible, the reconcile must arm the levels which
+            # the folded container kept unwatched (desired_folders
+            # skips folded containers exactly like folded folders)
+            if not path_str:
+                self._dirwatch_schedule()
             return
 
         # auto-refresh: the level the expand is about to refill

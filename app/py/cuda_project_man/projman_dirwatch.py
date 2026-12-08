@@ -515,20 +515,43 @@ def desired_folders(cmd, limit=WATCH_MAX_FOLDERS):
     if not cmd.tree:
         return res
     icon_dir = getattr(cmd, 'ICON_DIR', None)
+
+    def node_unfolded(h):
+        """True when the tree node h is unfolded - a FOLDED container
+        (the project anchor, the Favorites section header) shows no
+        rows of its subtree, exactly like a folded folder does: the
+        same visibility rule focus_round_folders applies (the walk
+        there checks the section's folded state before walking into
+        it). GET_PROPS of a dead handle answers nothing - treat it
+        as folded (the safe direction: no watch)."""
+        try:
+            prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS, h)
+        except Exception:
+            return False
+        return bool(prop) and not prop.get('folded', True)
+
     try:
         top = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
         if not top:
             return res
         # the tree's single anchor node (the project caption) is
-        # items[0]; its children are the Favorites section header
-        # and the root nodes - UNCOVERED (no watched level sits
-        # above a root: a file root gets its own single-file watch)
+        # items[0]; a FOLDED anchor hides the whole tree - no watch
+        # at all (its unfold schedules the reconcile which re-arms).
+        # Its children are the Favorites section header and the root
+        # nodes - UNCOVERED (no watched level sits above a root: a
+        # file root gets its own single-file watch)
+        if not node_unfolded(top[0]['id']):
+            return res
         sections = bfs([top[0]['id']], False)
         # the Favorites section (whatever path-less section headers
         # the walk found), with the leftover budget - its children
-        # are uncovered exactly like roots
+        # are uncovered exactly like roots. A FOLDED section shows
+        # no rows: nothing inside it is watched (its unfold
+        # schedules the reconcile)
         if sections and len(res) < limit:
-            bfs(sections, False)
+            sections = [h for h in sections if node_unfolded(h)]
+            if sections:
+                bfs(sections, False)
     except Exception:
         # intentional silence: an unreadable tree state must not
         # break the callers - an empty set just means "no watches"
