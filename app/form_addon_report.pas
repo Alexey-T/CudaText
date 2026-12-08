@@ -25,6 +25,8 @@ type
     ButtonPanel1: TButtonPanel;
     ListBox1: TListBox;
     PanelInfo: TPanel;
+    procedure FormCreate(Sender: TObject);
+    procedure FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure FormShow(Sender: TObject);
   private
     procedure Localize;
@@ -34,6 +36,10 @@ type
 procedure DoDialogAddonInstalledReport(const SItems, SMsg: string; AShowNeedRestart: boolean);
 
 implementation
+
+uses
+  LCLType,
+  Clipbrd;
 
 {$R *.lfm}
 
@@ -69,9 +75,32 @@ end;
 
 procedure TfmAddonReport.FormShow(Sender: TObject);
 begin
-  Localize;
   UpdateFormOnTop(Self);
   ButtonPanel1.OKButton.SetFocus;
+end;
+
+procedure TfmAddonReport.FormCreate(Sender: TObject);
+begin
+  Localize;
+end;
+
+procedure TfmAddonReport.FormKeyDown(Sender: TObject; var Key: Word;
+  Shift: TShiftState);
+begin
+  if (Key=VK_ESCAPE) and (Shift=[]) then
+  begin
+    ModalResult:= mrOk;
+    Key:= 0;
+    exit;
+  end;
+
+  if (Key=Ord('C')) and (Shift=[ssCtrl]) then
+  begin
+    Clipboard.AsText:= ListBox1.Items.Text;
+    MsgBox('Copied to clipboard', MB_OK or MB_ICONINFORMATION);
+    Key:= 0;
+    exit;
+  end;
 end;
 
 end.

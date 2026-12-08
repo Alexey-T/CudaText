@@ -7,13 +7,16 @@ object fmAddonReport: TfmAddonReport
   Caption = 'Addon installed'
   ClientHeight = 303
   ClientWidth = 594
-  OnShow = FormShow
+  KeyPreview = True
   Position = poScreenCenter
-  LCLVersion = '2.1.0.0'
+  LCLVersion = '5.99.0.0'
+  OnCreate = FormCreate
+  OnKeyDown = FormKeyDown
+  OnShow = FormShow
   object ButtonPanel1: TButtonPanel
     Left = 6
-    Height = 33
-    Top = 264
+    Height = 26
+    Top = 271
     Width = 582
     OKButton.Name = 'OKButton'
     OKButton.DefaultCaption = True
@@ -31,7 +34,7 @@ object fmAddonReport: TfmAddonReport
     AnchorSideRight.Side = asrBottom
     Left = 0
     Height = 18
-    Top = 240
+    Top = 247
     Width = 594
     Align = alBottom
     BevelOuter = bvNone
@@ -42,7 +45,7 @@ object fmAddonReport: TfmAddonReport
     AnchorSideRight.Side = asrBottom
     AnchorSideBottom.Control = PanelInfo
     Left = 6
-    Height = 228
+    Height = 235
     Top = 6
     Width = 582
     Align = alClient
@@ -50,6 +53,5 @@ object fmAddonReport: TfmAddonReport
     ItemHeight = 0
     ScrollWidth = 580
     TabOrder = 2
-    TopIndex = -1
   end
 end

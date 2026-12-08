@@ -586,7 +586,6 @@ type
     PopupTabSize: TPopupMenu;
     PopupViewerMode: TPopupMenu;
     PopupPicScale: TPopupMenu;
-    PopupStatusbarMsg: TPopupMenu;
     mnuTabCloseAllAll: TMenuItem;
     mnuTabCloseAllSame: TMenuItem;
     mnuTabCloseLeft: TMenuItem;
@@ -1081,6 +1080,7 @@ type
     function DoDialogMenuLexerChoose(const AFilename: string; ANames: TStringList): integer;
     procedure DoDialogGotoBookmark;
     function DoDialogSaveTabs: boolean;
+    procedure DoDialogStatusbarHistory;
     procedure DoDialogLexerProp(Ed: TATSynEdit);
     procedure DoDialogLexerLib;
     procedure DoDialogLexerMap;
@@ -2593,14 +2593,27 @@ begin
   end;
 end;
 
+procedure TfmMain.DoDialogStatusbarHistory;
+var
+  Form: TfmAddonReport;
+begin
+  Form:= TfmAddonReport.Create(nil);
+  try
+    Form.Caption:= msgTitle;
+    Form.ListBox1.Items.Assign(AppStatusbarMessages);
+    Form.ListBox1.ItemIndex:= 0;
+    Form.PanelInfo.Hide;
+    Form.ShowModal;
+  finally
+    Form.Free;
+  end;
+end;
+
 procedure TfmMain.StatusPanelClick(Sender: TObject; AIndex: Integer);
 var
   Frame: TEditorFrame;
   FrameKind: TAppFrameKind;
   Data: TATStatusData;
-  Pnt: TPoint;
-  mi: TMenuItem;
-  i: integer;
 begin
   Frame:= CurrentFrame;
   if Frame=nil then exit;
@@ -2699,18 +2712,7 @@ begin
       end;
     StatusbarTag_Msg:
       begin
-        if PopupStatusbarMsg=nil then
-          PopupStatusbarMsg:= TPopupMenu.Create(Self);
-        PopupStatusbarMsg.Items.Clear;
-        for i:= 0 to AppStatusbarMessages.Count-1 do
-        begin
-          mi:= TMenuItem.Create(Self);
-          mi.Caption:= AppStatusbarMessages[i];
-          //mi.Enabled:= false;
-          PopupStatusbarMsg.Items.Add(mi);
-        end;
-        Pnt:= Mouse.CursorPos;
-        PopupStatusbarMsg.PopUp(Pnt.X, Pnt.Y);
+        DoDialogStatusbarHistory;
       end;
   end;
 end;
