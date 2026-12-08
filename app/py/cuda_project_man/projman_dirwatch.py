@@ -17,8 +17,10 @@ different modes never share a record):
   overflow, a share gone offline) DEGRADES to the engine's own
   background time-stamp polling - one folder listing per watched
   folder per interval, snapshots diffed in Pascal, only real changes
-  delivered as events - and heals itself when the folder accepts
-  native again;
+  delivered as events. The native API is retried whenever the watch
+  is re-STARTed (the folder folded and unfolded again, an option
+  edit, or a live ui_notif_mode migration for DEFAULT watches) -
+  the engine deliberately does NOT probe a sick share on a timer;
 - poll: the native API is never tried, the watch runs by that same
   background polling from the start.
 
@@ -60,8 +62,9 @@ WHICH mode the watches are STARTed with - five values:
   back).
 - 'native_fallback' - DIRWMODE_NATIVE_FALLBACK, the self-healing
   choice: a folder which cannot run native degrades to the engine's
-  own poll and heals itself. On non-Windows the engine degrades the
-  whole mode to polling.
+  own poll, and the native API is retried whenever the watch is
+  re-STARTed (see the modes above) - never on a timer. On
+  non-Windows the engine degrades the whole mode to polling.
 - 'poll' - DIRWMODE_POLL: polling only, the native API is never
   tried - the engine's watcher thread time-stamp-polls every watch
   at the 'watcher_interval' option's cadence and delivers real

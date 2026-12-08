@@ -1,16 +1,14 @@
 """Lazy auto-refresh of the project tree (issues #6721/#6328):
 
-Folders are re-scanned at the MOMENTS the user interacts with the tree,
-never in the background: no watcher threads, no polling timers, no
-per-plugin monitors (what the #6721 discussion converged on). The
-principle is the old "lazy consistency" idea - refresh what the user
-is looking at, when they look at it - taken all the way: the lazy
-refreshes are the ONLY mechanism here, not a fallback beside a
-watcher (CudaText's core watcher is a separate story, #6328).
+Folders are re-scanned at the MOMENTS the user interacts with the
+tree, or when CudaText's dirwatch API reports a real disk change
+(the engine watcher, see projman_dirwatch). No per-plugin watcher
+threads, no per-plugin timers (what the #6721 discussion converged
+on): the plugin's own periodic poll is GONE - the engine's own
+background poll serves exactly that role wherever a native watch
+cannot run, off the UI thread and in Pascal.
 One re-scan is ONE os.scandir of ONE folder plus an in-memory list
-compare - #6328's point: a readdir+compare is cheap; a native watcher
-only matters for changes which happen while nobody touches the tree,
-and that case stays for the core's watcher (issue #6328).
+compare - #6328's point: a readdir+compare is cheap.
 
 TRIGGERS (each one guarded - see _autorefresh_blocked):
 
@@ -18,8 +16,9 @@ TRIGGERS (each one guarded - see _autorefresh_blocked):
   the folder under the click is re-scanned, and so is the PARENT of a
   clicked FILE node (its rows live in the parent's level).
 - EXPAND (tree_on_unfold): the level refill already re-reads the
-  folder - nothing more to do there, but the TTL cache is refreshed so
-  a click right after an expand does not re-scan the same folder.
+  folder synchronously - nothing more to do there, but the TTL cache
+  is refreshed so a click right after an expand does not re-scan the
+  same folder.
 - KEY NAVIGATION: a one-shot debounce timer (AUTOREFRESH_KEY_DEBOUNCE_MS)
   after the LAST Up/Down/Home/End/PageUp/PageDown. Arrowing through 40
   nodes queues ONE rescan, of the folder the selection finally rests
@@ -27,9 +26,9 @@ TRIGGERS (each one guarded - see _autorefresh_blocked):
   that file's PARENT folder). The selection must really have MOVED
   since the previous request (a key event which kept the same node is
   not a navigation).
-- FOCUS RETURN (on_app_activate - the app-activation event): the
-  user came back from the file manager/terminal/browser, the tree is
-  stalest now. Two halves, at most once per
+- FOCUS RETURN (on_app_activate - the app-activation event) and the
+  panel's re-show (do_show): the user came back to the app / opened
+  the panel, the tree is stalest now. Two halves, at most once per
   AUTOREFRESH_FOCUS_MIN_SEC seconds (the repeated app-focus spam of
   the user alt-tabbing is then free):
   * the EXISTENCE pass over every root node (focus_roots_existence):
@@ -40,6 +39,16 @@ TRIGGERS (each one guarded - see _autorefresh_blocked):
     deeper), at most AUTOREFRESH_FOCUS_MAX_DIRS of them. A FOLDED
     level is never content-scanned: it shows no rows, the expand
     re-reads it the moment the user opens it.
+  The same round is the WATCHER's healing net: the events of a
+  background app are dropped on purpose (nobody sees the tree), and
+  re-reading the visible levels from disk on return produces their
+  RESULT directly - the tree needs to be CORRECT, not to have seen
+  every event.
+- WATCHER EVENTS (projman_dirwatch, the engine's dirwatch API):
+  the event-driven trigger - the folder whose disk changed is queued
+  like any interaction would queue it. Independent of the
+  'autorefresh' option: either trigger alone drives the same scan
+  pipeline below.
 
 WHAT is re-scanned: only the folder itself - never its parents, never
 its siblings, never anything recursive; expanded SUB-folders are not
@@ -47,27 +56,51 @@ touched (they get their own rescan when the user lands on them).
 
 HOW the tree is updated - "diff, don't rebuild": every re-scanned
 folder keeps a cached SNAPSHOT of its children rows. The fresh scandir
-runs through scan_dir_entries(), the SAME function the unfiltered
-expand and the filter worker use, so the rows can never disagree with
-an expand. When nothing differs, the tree is not touched at all - no
-repaint, no selection churn, the scroll/selection never jump. When
-rows really changed, only the changed spans are deleted/inserted in
-place under TREE_LOCK; the folder's own unfold state is kept, and the
-selected node is re-selected by its PATH (handles are not stable
-across deletes) when it still exists.
+runs through the SAME per-entry rules and the SAME ordering the
+unfiltered expand uses (keep_dir_entry / sort_dir_entries in the
+package - scan_dir_entries is their synchronous composition), so the
+rows can never disagree with an expand. When nothing differs, the tree
+is not touched at all - no repaint, no selection churn, the
+scroll/selection never jump. When rows really changed, only the
+changed spans are deleted/inserted in place under TREE_LOCK; the
+folder's own unfold state is kept, and the selected node is
+re-selected by its PATH (handles are not stable across deletes) when
+it still exists.
 
-WHO scans: ONE background _RescanWorker thread at a time (the
-_FilterWorker pattern: it NEVER calls the CudaText API, only the disk;
-the UI thread polls it with a repeating timer and applies the result).
-A slow network folder cannot freeze the panel and cannot stack
-workers.
+WHO scans: NOBODY in the background - the main thread does, exactly
+like the manual F5 refresh always did (action_refresh_int scans the
+visible levels synchronously and is the proof that a main-thread
+scandir is the fast path on a healthy system). A scan runs in TIME
+SLICES on the UI timer: each FolderScanner.step() consumes entries
+for at most SCAN_SLICE_BUDGET_MS, then returns to the message loop,
+so a huge folder (or a system whose per-syscall cost is inflated by an
+AV/filter driver) costs the UI a short hiccup per tick instead of one
+long freeze; a folder which fits into one slice behaves EXACTLY like
+the synchronous manual refresh. There are no threads at all: nothing
+can be abandoned half-run, no zombie scans can pile up behind a
+wedged mount, and the GIL is never contended (the original worker
+model degraded exactly that way: a 20 s "stuck" bailout leaked a
+daemon thread per trigger, and the pile-up then made every later scan
+slower - several workers serialized inside the same filter driver).
 
-"if a scan is running, don't run another scan" - kept for the WORKER
-(one at a time; several would stack and eat the panel) but NEVER for
-the REQUESTS: dropping requests is what makes a folder miss updates.
-The queue is coalescing instead: while a worker runs, requests pile
-into a de-duplicated PENDING set and run when the worker ends, in
-request order. Two more valves kill the useless repeats:
+A folder which cannot answer AT ALL (an unplugged USB disk, a dropped
+network mount) can still block the ONE syscall its slice happens to be
+in - that is the same exposure the synchronous expand and F5 have
+always had, and it is the price of "no threads". The PER-FOLDER
+CIRCUIT BREAKER on the Command side caps the repeats: a scan which
+failed or crawled beyond SLOW_SCAN_MS pushes the folder into an
+exponentially growing backoff window (BREAKER_BASE_SEC doubling up to
+BREAKER_MAX_SEC), an explicit user action (a click on the node, F5)
+bypasses it, and a clean fast scan resets it. One bad folder can
+therefore cost the UI at most one blocked syscall per backoff window,
+never a freeze again and again.
+
+"if a scan is running, don't run another scan" - kept (ONE scanner at
+a time; slices of two folders must not interleave) but NEVER for the
+REQUESTS: dropping requests is what makes a folder miss updates. The
+queue is coalescing instead: while a scan runs, requests pile into a
+de-duplicated PENDING set and run when it ends, in request order. Two
+more valves kill the useless repeats:
 
 - per-folder TTL (AUTOREFRESH_DIR_TTL_MS): a folder scanned inside the
   window is skipped outright - not even queued. This is the answer to
@@ -82,12 +115,11 @@ checkbox in the Project Manager options dialog).
 The UI-thread state lives on the Command object (self._ar_* attrs,
 declared as class attributes like the other state) so a pickled
 command from an old session keeps working; this module holds only the
-pure helpers and the worker class.
+pure helpers and the scanner class.
 """
 
 import os
 import time
-import threading
 
 from cudatext import (TIMER_START, TIMER_STOP,
                       TREE_ITEM_ADD, TREE_ITEM_DELETE, TREE_ITEM_ENUM_EX,
@@ -107,28 +139,31 @@ AUTOREFRESH_DIR_TTL_MS = 2000
 AUTOREFRESH_FOCUS_MAX_DIRS = 50
 #: ...and at most once per this many seconds, however often focus returns
 AUTOREFRESH_FOCUS_MIN_SEC = 2.0
-#: the repeating timer polling the running re-scan worker (the
-#: _filter_progress_tick pattern)
-AUTOREFRESH_POLL_MS = 120
 
-#: the optional lightweight POLLING mode (the 'polling' option, on
-#: a plain repeating timer): every 'polling_seconds' (60 by default,
-#: never below 5) it runs EXACTLY the two cheap halves of the focus
-#: round - the existence pass over every root node (one
-#: os.path.exists per root) and a one-level scandir of the root
-#: folders of the UNFOLDED nodes (see polling_round_folders). It
-#: is lightweight by construction: no watchers, no background
-#: threads, no recursive walks - a few stats of what the tree
-#: already shows, every minute. Disabled ('polling': False) the
-#: zero-cost interaction-driven model stays exactly as it is.
-POLLING_DEFAULT_SEC = 60
-POLLING_MIN_SEC = 5
+#: the repeating timer which drives the time slices of the running
+#: main-thread scan (Command._autorefresh_tick). Short, so a sliced
+#: scan of a big folder still finishes in a blink of wall time while
+#: the UI keeps breathing between the slices.
+SCAN_SLICE_TIMER_MS = 20
+#: the wall-time budget of ONE slice: entries are consumed until it is
+#: spent, then the tick returns to the message loop. A folder whose
+#: whole scan fits into one budget (the normal local case) completes
+#: without ever yielding - exactly the synchronous F5 behavior.
+SCAN_SLICE_BUDGET_MS = 40
 
-#: how long a running re-scan may take before the tick abandons it as
-#: STUCK (a wedged network mount never answers; a local scandir is
-#: milliseconds): the worker is dropped, the queue is pumped, the
-#: feature cannot die on one bad folder
-AUTOREFRESH_STUCK_MS = 20000
+#: a folder whose accumulated scan WORK time (the sum of its slices,
+#: idle gaps excluded) exceeds this counts as "crawling" and feeds the
+#: per-folder circuit breaker: on a healthy local disk a scandir of a
+#: few thousand entries is single-digit milliseconds, so this only
+#: trips where the environment (AV/filter driver, a slow network
+#: mount) makes every syscall expensive
+SLOW_SCAN_MS = 5000
+#: the breaker's backoff window for the FIRST strike of a folder; each
+#: further failed/crawling scan doubles it
+BREAKER_BASE_SEC = 30
+#: ...capped at this (half an hour), so a permanently sick folder is
+#: re-probed at most once per window instead of being dropped forever
+BREAKER_MAX_SEC = 1800
 
 #: keys which MOVE the tree selection and can therefore land on a
 #: folder (letters belong to the type-ahead, they never move it);
@@ -136,70 +171,116 @@ AUTOREFRESH_STUCK_MS = 20000
 NAVIG_KEYS = frozenset((33, 34, 35, 36, 38, 40))
 
 
-class _RescanWorker(threading.Thread):
-    """One background re-scan of ONE folder (the _FilterWorker pattern:
-    touches ONLY the disk, never the CudaText API - the UI thread polls
-    .done with a timer and then applies .rows itself). Daemon; it only
-    ever scandirs one directory, so a wedged network mount hangs this
-    worker, never the panel."""
+class FolderScanner:
+    """One main-thread, time-sliced re-scan of ONE folder - the manual
+    F5-refresh model with NO threads at all.
+
+    All work runs on the UI thread in bursts: each step() call
+    consumes scandir entries for at most `budget_ms` of wall time and
+    then returns, so the message loop stays alive between the bursts
+    (a huge or filter-driver-slowed folder costs a short hiccup per
+    tick, not one long freeze); a folder which completes within one
+    budget behaves exactly like the synchronous manual refresh. The
+    caller (Command._autorefresh_tick, on its timer) calls step()
+    until it returns False, then applies .rows - the scanner keeps the
+    old worker's .path/.rows result shape, so the apply side
+    (_autorefresh_apply) did not change.
+
+    The ignore rules and the ordering are NOT reimplemented here:
+    step() pulls them lazily from the package (keep_dir_entry /
+    sort_dir_entries - the same functions the unfiltered expand uses),
+    so the rows can never disagree with an expand.
+
+    .rows is None when the folder could not be read (missing,
+    permissions, a dropped network drive) - the applying side marks
+    the node with the red error icon then, exactly like before.
+    .work_ms accumulates the real work time of all slices (the idle
+    gaps between ticks excluded) - the breaker's "crawling" test on
+    the Command side uses it, so a folder sliced over many ticks but
+    cheap per syscall is NOT punished for the timer gaps."""
 
     def __init__(self, path, opts):
-        threading.Thread.__init__(self)
-        self.daemon = True
         self.path = path
         self.opts = dict(opts or {})
-        self.cancel = False
-        self.done = False
-        #: (name, path, is_dir)[] of the folder, or None when it could
-        #: not be read (the applying side marks the node ICON_BAD then)
+        #: the live os.scandir iterator, opened lazily in the first
+        #: slice (the open is one potentially blocking syscall - it
+        #: belongs inside a slice's budget, not in the constructor,
+        #: which runs inside a click/key event handler)
+        self.it = None
+        #: the kept os.DirEntry objects, in scan order (sorted at the
+        #: end by the shared sort_dir_entries)
+        self.kept = []
+        #: (name, path, is_dir)[] when finished, or None = unreadable
         self.rows = None
+        self.done = False
+        self.failed = False
+        self.started = time.monotonic()
+        self.work_ms = 0.0
 
-    def run(self):
-        # .done MUST become True on EVERY exit path: the UI-side timer
-        # polls `done` to apply and pump the queue - a worker which
-        # dies without done (an import error below, an early return)
-        # stalls the timer forever and every later trigger piles into
-        # _ar_pending, never to run: the whole feature looks dead
-        # while nothing crashed. try/finally is the whole fix.
+    def step(self, budget_ms=SCAN_SLICE_BUDGET_MS):
+        """Run ONE time slice. Returns True while the scan continues
+        (call step() again on the next tick), False when this call
+        finished the scan (.done set, .rows ready)."""
+        t0 = time.monotonic()
         try:
-            from . import scan_dir_entries
-            rows = []
-            try:
-                entries = scan_dir_entries(self.path, self.opts)
-                if entries is None:
-                    # the folder cannot be read (missing, permissions,
-                    # a dropped network drive): NOT an empty folder -
-                    # keep None so the applying side marks the node
-                    # with the red error icon instead of emptying the
-                    # level
-                    self.rows = None
-                    return
-                for e in entries:
-                    try:
-                        rows.append((e.name, e.path, e.is_dir()))
-                    # intentional silence: the entry vanished between
-                    # the scandir and the stat - not in the level
-                    except OSError:
-                        pass
-                self.rows = rows
-            except Exception as ex:
-                log_error('Project Manager: auto-refresh scan failed '
-                          'for "{}": {}'.format(self.path, ex))
-                self.rows = None
-        finally:
+            if self.it is None:
+                # may raise OSError (the folder is gone/unreadable) -
+                # handled by the except below: NOT an empty folder
+                self.it = os.scandir(self.path)
+            from . import keep_dir_entry
+            for e in self.it:
+                try:
+                    if keep_dir_entry(e, self.opts):
+                        self.kept.append(e)
+                # intentional silence: the entry vanished between the
+                # scandir and the stat - not in the level
+                except OSError:
+                    pass
+                if (time.monotonic() - t0) * 1000.0 >= budget_ms:
+                    return True
+        except OSError:
+            # the open failed, or the enumeration died mid-way: the
+            # folder cannot be read - keep rows None so the applying
+            # side marks the node with the red error icon instead of
+            # emptying the level (the old worker's rule)
+            self.failed = True
             self.done = True
+            self.work_ms += (time.monotonic() - t0) * 1000.0
+            return False
+        self.work_ms += (time.monotonic() - t0) * 1000.0
+        # iterator exhausted: sort with the shared ordering and build
+        # the row tuples (e.is_dir() is cached from keep_dir_entry -
+        # no new syscall)
+        try:
+            from . import sort_dir_entries
+            rows = []
+            for e in sort_dir_entries(self.kept, self.opts):
+                try:
+                    rows.append((e.name, e.path, e.is_dir()))
+                # intentional silence: the entry vanished mid-sort
+                except OSError:
+                    pass
+            self.rows = rows
+        except Exception as ex:
+            log_error('Project Manager: auto-refresh scan failed '
+                      'for "{}": {}'.format(self.path, ex))
+            self.rows = None
+            self.failed = True
+        self.done = True
+        return False
 
 
 def scan_rows(path, opts):
     """(name, path, is_dir)[] children of one folder with the plugin's
     ignore rules and ordering applied - the SAME rows the unfiltered
-    expand shows (scan_dir_entries is the single source of the rules:
-    the tree can never disagree with an expand). Synchronous - used by
-    the fallback path on slow-but-local folders and by tests; the
-    worker uses the same scan via its run()."""
-    w = _RescanWorker(path, opts)
-    w.run()
-    return w.rows
+    expand shows (the shared keep_dir_entry/sort_dir_entries is the
+    single source of the rules: the tree can never disagree with an
+    expand). Synchronous, main thread, one giant slice - used by the
+    fallback paths and by tests."""
+    s = FolderScanner(path, opts)
+    while not s.done:
+        s.step(10 ** 9)
+    return s.rows
 
 
 def rows_equal(a, b):
@@ -245,7 +326,10 @@ def focus_round_folders(cmd):
     order, at most AUTOREFRESH_FOCUS_MAX_DIRS entries. This is
     exactly what the user can see of the tree: what is visible is
     worth one scandir, what is folded away is not (the expand
-    re-reads it anyway the moment the user opens it).
+    re-reads it anyway the moment the user opens it). A path-less
+    container (the Favorites section header) is walked INTO when
+    unfolded - an expanded favorite folder's rows are on screen
+    exactly like a root's - but contributes no scan of its own.
 
     Deliberately NOT here: any root node's own folder just for being
     a root. A COLLAPSED root shows nothing of its content - scanning
@@ -264,40 +348,17 @@ def focus_round_folders(cmd):
             if len(res) >= limit:
                 return
             d = it.get('data', '')
-            if not d or not it.get('sub_items'):
+            if not d:
+                # a path-less container (the Favorites header): its
+                # unfolded levels are on screen too - walk into it,
+                # scan nothing for the container itself
+                if it.get('sub_items'):
+                    prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS,
+                                     it['id'])
+                    if prop and not prop.get('folded', True):
+                        walk(it['id'])
                 continue
-            prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS, it['id'])
-            if prop and not prop.get('folded', True):
-                res.append(d)
-                walk(it['id'])
-
-    items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
-    if items:
-        walk(items[0]['id'])
-    return res
-
-
-def polling_round_folders(cmd):
-    """The POLLING round's scan list: the ROOT FOLDERS of the
-    tree's UNFOLDED nodes - one level each, no recursion. This is
-    deliberately a SUBSET of the focus round's list (which walks
-    the whole visible tree, at most AUTOREFRESH_FOCUS_MAX_DIRS of
-    it): the poll only re-reads the top level of what is unfolded,
-    which catches new/gone/renamed children of every open folder
-    cheaply; deeper levels keep being refreshed by the interaction
-    triggers (expand, click, keys, focus) as always. Every entry is
-    the 'data' path of an unfolded node with children."""
-    res = []
-    if not cmd.tree:
-        return res
-    limit = AUTOREFRESH_FOCUS_MAX_DIRS
-
-    def walk(node):
-        for it in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, node) or []:
-            if len(res) >= limit:
-                return
-            d = it.get('data', '')
-            if not d or not it.get('sub_items'):
+            if not it.get('sub_items'):
                 continue
             prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS, it['id'])
             if prop and not prop.get('folded', True):
@@ -319,7 +380,11 @@ def focus_roots_existence(cmd, mark_bad, mark_ok):
     answers 'deleted the tracked folder in the file manager, came
     back' even when the root is COLLAPSED: the red icon needs no
     content, and the content itself is refreshed by the expand when
-    the user opens it.
+    the user opens it. The Favorites section's own CHILDREN are
+    checked too (one extra os.path.exists each): a favorite file or
+    folder is as much a tracked node as a root, and nothing else
+    flips its icon (the section is not part of any watched level
+    above it).
 
     mark_bad / mark_ok are callables the caller passes (they touch
     the tree API and the icon helpers of the Command class - this
@@ -331,17 +396,27 @@ def focus_roots_existence(cmd, mark_bad, mark_ok):
     items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
     if not items:
         return 0
+    rows = []
     for it in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, items[0]['id']) or []:
         d = str(it.get('data', '') or '')
         if not d or d == '.':
+            # a path-less row: the Favorites section header when it
+            # carries children - its children are checked like roots
+            if not d and it.get('sub_items'):
+                for sub in tree_proc(cmd.tree, TREE_ITEM_ENUM_EX,
+                                     it['id']) or []:
+                    sd = str(sub.get('data', '') or '')
+                    if sd and sd != '.':
+                        rows.append(sub)
             continue
-        # the favorites-section header and its children are copies of
-        # nodes which exist (almost always) in the project level too;
+        rows.append(it)
+    for it in rows:
+        d = str(it.get('data', '') or '')
+        if not d:
+            continue
         # the icon key differs by caller: the engine's ENUM_EX dict
         # says 'img', GET_PROPS says 'icon' - read either
         ico = it.get('img', it.get('icon', -1))
-        if ico == cmd.ICON_FAV:
-            continue
         exists = os.path.exists(d)
         marked = ico in (cmd.ICON_BAD, cmd._icon_bad_red_index())
         if not exists and not marked:
@@ -351,4 +426,3 @@ def focus_roots_existence(cmd, mark_bad, mark_ok):
             mark_ok(it['id'])
             changed += 1
     return changed
-

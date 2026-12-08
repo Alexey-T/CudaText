@@ -1,3 +1,40 @@
+2026.12.08 (@badrelmers)
++ FIXED: a callback pinned by dirwatch_proc() could be released early
+  by another API's auto-release (a one-shot timer firing, a menu item
+  freed, a toolbar button dying): the cudatext.py wrapper's
+  _pin_release now knows about live dirwatch pins, so a watch which
+  shares its callable with any other API keeps receiving its events
+  (Project Manager never shares closures across APIs, but third-party
+  plugins may).
++ CHANGED: the watcher texts were corrected to the engine reality.
+  The options dialog's mode hints and the config comments said a
+  "Default" watch needs "the next start" to follow a ui_notif_mode
+  edit - it follows LIVE: a config reload ("reload config" command,
+  options-dialog Apply) makes the engine migrate the DEFAULT watches
+  on the fly. "Native with poll fallback" was said to "return to
+  native by itself when the folder accepts it again" - the engine has
+  no timer probe: the native API is retried whenever the watch is
+  re-STARTed (the folder folded and unfolded again, an option edit, a
+  live ui_notif_mode migration for Default watches). The poll
+  interval texts now say what a tick really costs: a folder level is
+  listed, a single watched file gets one quick per-file query - no
+  listing. The watcher chapter of readme.txt was brought up to date
+  the same way (it still claimed "The Favorites section is never
+  watched" - the Favorites have been walked like the project level
+  since the single-file round; the WHAT-is-watched and single-file
+  sections now match the implementation).
++ CHANGED: proc_dirwatch.pas, ScanFilesSnapshot comment: the per-file
+  query is the same STRATEGY as the app's own polling but NOT the
+  same Windows API, and the two differ in metadata freshness: the
+  app stats each opened file with CreateFileW+
+  GetFileInformationByHandle (chosen to see size/mtime of a file
+  being written and not yet closed), this snapshot reads the
+  directory entry with FindFirst, where that metadata can lag until
+  the writer closes the file; on non-Windows both use FindFirst. For
+  the diff only MODIFIED of an actively written file is delayed -
+  existence (ADDED/REMOVED) is never affected.
+
+
 2026.12.07 (@badrelmers)
 + CHANGED: record matching in DIRWATCH_GET_LIST answers is by the
   watch's own unique TAG now ('projman:<id>:<n>', one per watch,

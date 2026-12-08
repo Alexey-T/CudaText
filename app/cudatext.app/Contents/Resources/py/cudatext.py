@@ -1354,6 +1354,10 @@ def _pin_release(sid):
         return
     if sid in _button_data.values():
         return
+    if sid in _dirwatch_pins:
+        #a live dirwatch watch still delivers its events through this pin
+        #(dirwatch_proc STOP discards it first, then calls here)
+        return
     _live.pop(sid, None)
 
 def _menu_forget(id_menu):

@@ -1460,8 +1460,10 @@ THE 'watcher_mode' OPTION (the options-dialog dropdown):
   served by polling - the engine kills it with DIRWEVENT_ERROR
   instead - so no plugin-side gate or post-check is needed.
 - 'native_fallback' - START with DIRWMODE_NATIVE_FALLBACK (the
-  self-healing choice: a degraded folder polls until it accepts
-  native again).
+  self-healing choice: a degraded folder polls; the native API is
+  retried whenever the watch is re-STARTed - a fold/unfold, an
+  option edit, a live ui_notif_mode migration - the engine does
+  not probe the share on a timer).
 - 'poll' - START with DIRWMODE_POLL: the native API is never
   tried, the engine's watcher thread time-stamp-polls every watch
   at `poll_interval()` and delivers real changes as events - the

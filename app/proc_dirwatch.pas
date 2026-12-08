@@ -984,13 +984,24 @@ procedure TDirWatchThread.ScanFilesSnapshot(AFolder: TDirWatchFolder; ASnap: TSn
 //has a filename filter, i.e. the record's GET_LIST line carries the
 //'files' key): queries each watched filename with a single
 //FindFirst(Folder+Name), no folder listing - the cost is one query per
-//watched file instead of the whole folder content, the same cheap
-//per-file query the app's own polling (ui_notif_mode='poll') uses for
-//its watched files. FindFirst returns the on-disk spelling of the name,
-//so the case-only rename detection of the snapshot diff works exactly
-//like with the folder listing. Absent files are simply not added: the
-//diff reports REMOVED for them. Caller holds GLock; runs in watcher
-//thread.
+//watched file instead of the whole folder content. Same STRATEGY as
+//the app's own polling of its opened files (ui_notif_mode='poll': one
+//targeted query per watched file, never a folder listing) but NOT the
+//same Windows API, and the two differ in metadata freshness: the app
+//stats each file with CreateFileW+GetFileInformationByHandle
+//(TAppFileProps.Init in proc_files.pas - deliberately, to get
+//size/mtime even for a file being updated and not yet closed, like
+//Notepad++), while this snapshot reads the DIRECTORY ENTRY (FindFirst),
+//where size/mtime of such a file can lag until the writer closes or
+//flushes it; on non-Windows the app's poll uses FindFirst too, so
+//there both are literally the same query. For the diff this only
+//delays MODIFIED of a file which is being written right now (the entry
+//catches up on the writer's close); existence - ADDED/REMOVED - is
+//never affected, the directory entry is there the moment the name is.
+//FindFirst returns the on-disk spelling of the name, so the case-only
+//rename detection of the snapshot diff works exactly like with the
+//folder listing. Absent files are simply not added: the diff reports
+//REMOVED for them. Caller holds GLock; runs in watcher thread.
 var
   j, k: integer;
   Rec: TSearchRec;

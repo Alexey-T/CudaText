@@ -1366,20 +1366,24 @@ class Command:
         # dirwatch API reports real disk changes of the tree's open
         # (unfolded) folders and the plugin refreshes the visible
         # levels at once - see projman_dirwatch. Every mode but
-        # 'disabled' arms ENGINE watches (the dir_watch4 mode API -
-        # the engine's watcher thread does every poll, the plugin
-        # runs no timer of its own); Project Manager is a builtin of
-        # the same builds that carry the API, so there is no
-        # fallback. While the app is inactive, the polled watches
-        # are suspended and re-armed (with the visible levels
-        # re-read) on return; native watches stay armed. The values
-        # (a dropdown in the options dialog) map to the API's
-        # DIRWMODE_* modes:
+        # 'disabled' arms ENGINE watches (the engine's watcher
+        # thread does every poll, the plugin runs no timer of its
+        # own); Project Manager is a builtin of the same builds that
+        # carry the API, so there is no fallback. While the app is
+        # inactive, the polled watches are suspended and re-armed
+        # (with the visible levels re-read) on return; native watches
+        # stay armed. The values (a dropdown in the options dialog)
+        # map to the API's DIRWMODE_* modes:
         # - 'default' - DIRWMODE_DEFAULT: the engine resolves the
-        #   app's own "ui_notif_mode" option at START time ('auto' =
-        #   native with poll fallback, 'native' = native only,
-        #   'poll' = polling; non-Windows always polls - the app
-        #   itself polls there)
+        #   app's own "ui_notif_mode" option ('auto' = native with
+        #   poll fallback, 'native' = native only, 'poll' = polling;
+        #   non-Windows always polls - the app itself polls there).
+        #   A LATER edit of the app option applies live: the app
+        #   re-applies it on every config reload (the "reload
+        #   config" command, an options-dialog Apply) and the engine
+        #   MIGRATES the DEFAULT watches to the new mode on the fly
+        #   (MigrateDefaultWatches in proc_dirwatch.pas) - no
+        #   restart, and no plugin action either
         # - 'native' - DIRWMODE_NATIVE, native or nothing: on
         #   non-Windows START returns False and nothing is watched;
         #   a Windows folder which rejects ReadDirectoryChangesW
@@ -1388,28 +1392,35 @@ class Command:
         #   reconcile retries it
         # - 'native_fallback' - DIRWMODE_NATIVE_FALLBACK, the
         #   self-healing choice (a folder which cannot run native
-        #   degrades to the engine's own poll; non-Windows runs the
-        #   whole mode as poll)
+        #   degrades to the engine's own poll; the native API is
+        #   retried whenever the watch is re-STARTed - a
+        #   fold/unfold, an option edit, a live ui_notif_mode
+        #   migration - the engine does not probe the share on a
+        #   timer; non-Windows runs the whole mode as poll)
         # - 'poll' - DIRWMODE_POLL: the engine's watcher thread
-        #   time-stamp-polls every watch, the native API is never
-        #   tried
-        # - 'disabled' - no watcher at all
+        #   time-stamp-polls every watch (a folder level = one
+        #   listing per interval, a single-file watch = one quick
+        #   query per file), the native API is never tried
+        # - 'disabled' - no watcher at all; the lazy interaction
+        #   triggers are the whole story
         "watcher_mode": "default",
         # the interval of the watcher's POLL faces, milliseconds -
-        # one background directory listing per watched folder per
-        # interval, in the engine's watcher thread (native watches
-        # ignore it). Used wherever watching runs by polling: the
-        # 'poll' watcher mode, non-Windows systems, and Windows
-        # folders which degraded from the native API. The default
-        # 60 s is noise even on big trees, and the freshness between
-        # ticks is covered by the 'autorefresh' interaction triggers
-        # - which is exactly why a high value is the sane choice.
+        # used wherever watching runs by polling: the 'poll' watcher
+        # mode, non-Windows systems, and Windows folders which
+        # degraded from the native API (native watches ignore it).
+        # Each interval costs one background query per watched
+        # subject in the engine's watcher thread, never on the UI
+        # thread: a folder level is listed, a single-file watch gets
+        # one quick per-file query instead. The default 60 s is
+        # noise even on big trees, and the freshness between ticks
+        # is covered by the 'autorefresh' interaction triggers -
+        # which is exactly why a high value is the sane choice.
         # 0 means "the app's interval" (ui_notif_time - the same
         # knob which governs the notices of external changes of
         # opened tabs, a few seconds), and values below 50 are
         # raised to 50. Small values are EXPENSIVE where polling is
-        # the only face: each interval costs one folder listing per
-        # watched folder
+        # the only face: each interval costs one query per watched
+        # subject
         "watcher_interval": 60000,
         "on_start": False,
         "on_start_activate": False,
