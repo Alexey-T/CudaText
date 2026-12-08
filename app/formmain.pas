@@ -2601,7 +2601,8 @@ begin
   try
     Form.Caption:= msgTitle;
     Form.ListBox1.Items.Assign(AppStatusbarMessages);
-    Form.ListBox1.ItemIndex:= 0;
+    if Form.ListBox1.Items.Count>0 then
+      Form.ListBox1.ItemIndex:= 0;
     Form.PanelInfo.Hide;
     Form.OriginalStringList:= AppStatusbarMessages;
     Form.ShowModal;
