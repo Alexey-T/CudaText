@@ -309,7 +309,7 @@ type
     MaxFileSizeToOpen: integer;
     MaxFileSizeForLexer: integer;
     MaxFileSizeWithoutProgressForm: integer;
-    MaxStatusbarMessages: integer;
+    //MaxStatusbarMessages: integer;
     MaxMaxStatusbarMessages: integer;
     MaxUndoSizeForSessionFile: integer;
 
@@ -2213,8 +2213,8 @@ begin
     MaxFileSizeToOpen:= 500;
     MaxFileSizeForLexer:= 2;
     MaxFileSizeWithoutProgressForm:= 10*1024*1024;
-    MaxStatusbarMessages:= 0; //Linux gtk2 shows maximal ~38 lines in tooltip
-    MaxMaxStatusbarMessages:= 35;
+    //MaxStatusbarMessages:= 0; //Linux gtk2 shows maximal ~38 lines in tooltip
+    MaxMaxStatusbarMessages:= 50;
     MaxUndoSizeForSessionFile:= 1000000;
 
     ListboxCentered:= true;

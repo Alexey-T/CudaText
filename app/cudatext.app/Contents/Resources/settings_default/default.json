@@ -1415,11 +1415,6 @@
   //After that, message becomes grayed.
   "ui_statusbar_time": 5,
 
-  //Max count of lines in the tooltip of the last statusbar cell.
-  //If 0: tooltip is disabled. Even if tooltip has small count of lines,
-  //you can click the statusbar cell to show popup-menu with more items.
-  "ui_statusbar_hint_lines": 0,
-
   //[UI]
   //What details to show in the window title.
   //Value is string containing some option-chars.
