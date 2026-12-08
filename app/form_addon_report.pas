@@ -120,6 +120,22 @@ begin
       Key:= 0;
       exit;
     end;
+
+  if (Key=VK_UP) and (Shift=[]) then
+  begin
+    if ListBox1.ItemIndex>0 then
+      ListBox1.ItemIndex:= ListBox1.ItemIndex-1;
+    Key:= 0;
+    exit;
+  end;
+
+  if (Key=VK_DOWN) and (Shift=[]) then
+  begin
+    if (ListBox1.ItemIndex>=0) and (ListBox1.ItemIndex<ListBox1.Items.Count-1) then
+      ListBox1.ItemIndex:= ListBox1.ItemIndex+1;
+    Key:= 0;
+    exit;
+  end;
 end;
 
 end.
