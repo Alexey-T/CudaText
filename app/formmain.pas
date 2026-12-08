@@ -2706,7 +2706,7 @@ begin
         begin
           mi:= TMenuItem.Create(Self);
           mi.Caption:= AppStatusbarMessages[i];
-          mi.Enabled:= false;
+          //mi.Enabled:= false;
           PopupStatusbarMsg.Items.Add(mi);
         end;
         Pnt:= Mouse.CursorPos;
