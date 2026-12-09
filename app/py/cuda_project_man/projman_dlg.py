@@ -4,6 +4,7 @@ from cudatext_keys import *
 from cudax_lib import get_translation
 from .projman_glob import *
 from .projman_backup import DEFAULT_BACKUP_COUNT, DEFAULT_BACKUP_FOLDER
+from .projman_dirwatch import WATCHER_MODES, normalize_mode
 from .utils import (editor_default_metrics, font_row_h, log_error,
                     option_font_size)
 from .favorites import (get_theme_ui_colors, _theme_color, _theme_dict,
@@ -803,20 +804,19 @@ def dialog_config(op):
     sep()
 
     section(_('Auto-refresh of folders'))
-    items_wmode_id = ['native_fallback', 'native', 'poll', 'disabled']
-    items_wmode_str = [
-        _('Auto'),
-        _('Native only'),
-        _('Poll only'),
-        _('Disabled'),
-    ]
-    wmode = str(op.get('watcher_mode', 'native_fallback')
-                or 'native_fallback')
-    if wmode not in items_wmode_id:
-        # a missing value, an old 'default', or a hand-edited typo: Auto
-        wmode = 'native_fallback'
+    # the mode set lives in projman_dirwatch (WATCHER_MODES): the
+    # dropdown, the engine and the old-value fallback (an old config
+    # value 'default' shows as "Auto") cannot drift apart
+    items_wmode_str = {
+        'native_fallback': _('Auto'),
+        'native': _('Native only'),
+        'poll': _('Poll only'),
+        'disabled': _('Disabled'),
+    }
+    wmode = normalize_mode(op.get('watcher_mode'))
     row_combo(_('Folder &watcher:'), 'watcher_mode',
-              items_wmode_str, items_wmode_id.index(wmode))
+              [items_wmode_str[m] for m in WATCHER_MODES],
+              WATCHER_MODES.index(wmode))
     hint_para(_('- Auto: the best watch available. Instant events from the '
                 'native API on Windows, and background polling where that '
                 'API cannot run: on non-Windows systems (the engine runs '
@@ -952,8 +952,8 @@ def dialog_config(op):
         # config() arms/disarms/re-arms everything right after the
         # options land
         index = _val_int(state.get('watcher_mode'))
-        if 0 <= index < len(items_wmode_id):
-            op['watcher_mode'] = items_wmode_id[index]
+        if 0 <= index < len(WATCHER_MODES):
+            op['watcher_mode'] = WATCHER_MODES[index]
         n_ms = _val_int(state.get('watcher_interval'))
         if n_ms >= 0:
             # 0 is legal ("the app's ui_notif_time"); negatives and

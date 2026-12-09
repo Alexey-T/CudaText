@@ -1396,7 +1396,7 @@ class Command:
         #   is retried whenever the watch is re-STARTed - a
         #   fold/unfold, an option edit - the engine does not probe
         #   the share on a timer. The plugin never reads the app's
-        #   "ui_notif_mode" option
+        #   "ui_notif_mode" option.
         # - 'native' - DIRWMODE_NATIVE, native or nothing: on
         #   non-Windows START returns False and nothing is watched;
         #   a Windows folder which rejects ReadDirectoryChangesW

@@ -12,12 +12,12 @@ different modes never share a record):
   per record bound to one I/O completion port - changes arrive the
   moment they happen, the idle cost is a kernel wakeup per real
   change;
-- native with poll fallback: the same handle, and a folder which
-  rejects the native API (some network shares, a notify-buffer
-  overflow, a share gone offline) DEGRADES to the engine's own
-  background time-stamp polling - one folder listing per watched
-  folder per interval, snapshots diffed in Pascal, only real changes
-  delivered as events. The native API is retried whenever the watch
+- native with poll fallback (the dropdown's "Auto"): the same
+  handle, and a folder which rejects the native API (some network
+  shares, a notify-buffer overflow, a share gone offline) DEGRADES
+  to the engine's own background time-stamp polling - one folder
+  listing per watched folder per interval, snapshots diffed in
+  Pascal, only real changes delivered as events. The native API is retried whenever the watch
   is re-STARTed (the folder folded and unfolded again, an option
   edit) - the engine deliberately does NOT probe a sick share on a
   timer;
@@ -324,7 +324,8 @@ MOD_SORTS = ('mtime', 'mtime-', 'size', 'size-')
 #: order (see the module docstring for what each one means).
 WATCHER_MODES = ('native_fallback', 'native', 'poll', 'disabled')
 #: the mode a missing/garbage 'watcher_mode' falls back to (the
-#: dropdown's "Auto"; an old config value 'default' lands here too)
+#: dropdown's "Auto"; an old config value 'default' lands here too -
+#: see normalize_mode)
 WATCHER_MODE_DEFAULT = 'native_fallback'
 
 
@@ -377,14 +378,20 @@ def watch_key(path):
     return os.path.normcase(s.rstrip('\\/') or s)
 
 
-def mode_of(cmd):
-    """The normalized 'watcher_mode' option value: one of
-    WATCHER_MODES. A missing key, a hand-edited typo, or a value
-    written by a newer build falls back to WATCHER_MODE_DEFAULT -
-    never an exception."""
-    v = str(cmd.options.get('watcher_mode', WATCHER_MODE_DEFAULT)
-            or WATCHER_MODE_DEFAULT)
+def normalize_mode(value):
+    """The normalized 'watcher_mode' value: one of WATCHER_MODES.
+    A missing value, a hand-edited typo, an old config value
+    'default', or a value written by a newer build falls back to
+    WATCHER_MODE_DEFAULT - never an exception. The options dialog
+    uses this too, so the dropdown and the engine agree."""
+    v = str(value or WATCHER_MODE_DEFAULT)
     return v if v in WATCHER_MODES else WATCHER_MODE_DEFAULT
+
+
+def mode_of(cmd):
+    """The normalized 'watcher_mode' option value (see
+    normalize_mode)."""
+    return normalize_mode(cmd.options.get('watcher_mode'))
 
 
 def engine_mode(cmd):

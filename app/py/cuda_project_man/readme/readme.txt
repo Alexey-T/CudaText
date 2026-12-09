@@ -489,8 +489,8 @@ changed, stacked so that each one covers the gaps of the other:
 1. The LAZY triggers (below): a folder is re-read at the moments
    you interact with the tree. "Auto-refresh while the tree is
    used", zero cost while the tree is untouched.
-2. The FOLDER WATCHER ("Folder watcher", the "Default" mode is
-   on): CudaText's dirwatch API reports real disk changes of the
+2. The FOLDER WATCHER ("Folder watcher", the default "Auto" mode):
+   CudaText's dirwatch API reports real disk changes of the
    tree's OPEN folders the moment they happen - natively on Windows
    (ReadDirectoryChangesW), by the engine's own background poll on
    Linux/macOS and on Windows folders which reject the native API -

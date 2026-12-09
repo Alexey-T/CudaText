@@ -1374,20 +1374,19 @@ thread does every poll, and only real changes arrive as events).
   first, the Favorites section with the leftover budget, dedup by
   `watch_key`, cap 512 of the engine's global 1024)
   against the armed watches; one cached closure per watch subject
-  STARTs
-  and STOPs its watch (the engine keys a watch by callback string,
-  the cudatext.py wrapper keys that by `str(callable)` - a fresh
-  closure for the same subject would LEAK the old watch, never
-  rebuild closures for live watches). START carries the MODE's
+  STARTs and STOPs its watch (the engine keys a watch by callback
+  string, the cudatext.py wrapper keys that by `str(callable)` - a
+  fresh closure for the same subject would LEAK the old watch,
+  never rebuild closures for live watches). START carries the MODE's
   DIRWMODE_* constant (`engine_mode()`; see below), the
   `poll_interval()` ms (the 'watcher_interval' option, default
   60000; 0 = the app's ui_notif_time; only the poll faces use it)
   and the `notify_filter()` mask (name bits, plus LAST_WRITE under
-  `_dw.MOD_SORTS`) - a filter or interval change
-  re-STARTs the SAME closure, the API moves an already-watching
-  callback to the new params (the engine keys its folder RECORDS
-  by (path, recursive, filter, kind), so the old record dies with
-  the old watch). `DIRWEVENT_ERROR` is the engine
+  `_dw.MOD_SORTS`) - a filter or interval change re-STARTs the
+  SAME closure, the API moves an already-watching callback to the
+  new params (the engine keys its folder RECORDS by (path,
+  recursive, filter, kind), so the old record dies with the old
+  watch). `DIRWEVENT_ERROR` is the engine
   dropping a watch - a native-KINDED watcher which degraded (the
   'native' mode's NORMAL path; impossible for the fallback and
   poll kinds), or a watch dropped by a LIVE MODE MIGRATION which
