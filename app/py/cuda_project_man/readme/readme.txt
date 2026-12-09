@@ -154,19 +154,25 @@ readme; the upgrade dialog's "Open documentation" button opens it.
 MENU STRUCTURE
 ------------------------------------------------------------------------------
 
-The context menu (right-click in the panel) has three floors:
+The context menu (right-click in the panel) has these floors:
 
+  - on the PROJECT row: the "Project file" submenu and, below it,
+    the "Project sessions" submenu;
   - the COMMON commands of the clicked item, flat at the top (no
     submenu to open);
   - ONE "More actions" submenu with the rare commands;
-  - the PANEL commands flat at the bottom: Save project, Refresh,
-    Project sessions, Favorites, Project Manager options.
+  - the PANEL commands flat at the bottom: Refresh, Favorites,
+    Project Manager options, plus Save project on the project row.
 
-The "Project file" commands (new/open/save/close project, recent
-projects, properties) are NOT in the tree menu: the toolbar's
-[Project file] button shows them (see TOOLBAR).
+When "Show toolbar" is off, the "Project file" and "Project sessions"
+submenus are added to EVERY row: the toolbar buttons are their other
+home, so those commands would be unreachable from the panel.
 
-PROJECT FILE (toolbar [Project file] button only)
+On the PROJECT row the menu also has two commands that close the tab
+of another project: "Close tabs not belonging to project" and its
+"(no prompt)" variant.
+
+PROJECT FILE (project row submenu and toolbar [Project file] button)
   Create new empty project...
       Prompts for a save location, creates an empty .cuda-proj file with
       a session named "session1" inside it, and loads that session. Any
@@ -199,7 +205,8 @@ PROJECT FILE (toolbar [Project file] button only)
   Save project
       Saves the current project in place (no dialog). Falls back to
       Save project as... when the project has no file path yet. Also
-      at the bottom of the tree context menu.
+      at the bottom of the tree context menu, on the project row and
+      on an empty click only.
 
   Save project as...
       Prompts for a new file location and saves the project there. The
@@ -236,9 +243,10 @@ TOP OF THE MENU - PROJECT / LEVEL-1 NODE
       opened tab (all tab groups), skipping duplicates - several tabs
       of one folder add it once.
       These six Add* items act on the project, not on a nested node:
-      they are flat on the project row, on an empty click and on the
-      Favorites header. A nested file/folder does not show them (they
-      stay in the Plugins menu).
+      they are flat on the project row and on an empty click. A nested
+      file/folder does not show them, and the Favorites header does
+      not show them either (they have nothing to do with favorites;
+      they stay in the Plugins menu).
 
   Stop tracking this folder/file
       Removes the selected top-level entry from the project. The actual
@@ -269,8 +277,14 @@ TOP OF THE MENU - FOLDER / FILE (when a folder/file is right-clicked)
   Reveal in file manager
       Opens the folder of the clicked item in the OS file manager, with
       the item selected. For a path that no longer exists, opens its
-      parent folder.
+      parent folder. On the project row (and an empty click) it opens
+      the folder of the .cuda-proj file. This is the only command of
+      its kind - the old duplicate "Open containing folder" is gone.
   Open in default application, Set as main file (files only)
+
+  A dead (missing) node shows Copy path, Copy relative path and
+  Reveal in file manager: its path string is still known, so these
+  commands work even when the item is gone from the disk.
 
 MORE ACTIONS (one submenu, the rare commands)
   The submenu has up to three groups, separated by lines: the root
@@ -284,12 +298,9 @@ MORE ACTIONS (one submenu, the rare commands)
       Read-only info window (size, dates, ...).
   Go to main file / Open main file
       Highlights / opens the project's main file in the editor.
-  Open containing folder
-      Opens the folder of whatever is clicked: the folder of the
-      .cuda-proj file for the project row and an empty click (what
-      "Open project folder" does); the containing folder of a node,
-      file or folder, with the item selected (what "Reveal in file
-      manager" does). Visible for every click target.
+  Go to file...
+      Shows the fuzzy-search list of every file in the project and
+      opens the chosen one. Right below "Open main file".
   Stop tracking this folder/file, Clean up missing paths...
       Only when a NESTED node is clicked: they act on the node's root
       entry (see "TOP OF THE MENU - PROJECT / LEVEL-1 NODE").
@@ -338,14 +349,12 @@ PROJECT SESSIONS (also on the toolbar button)
 
 BOTTOM OF THE MENU (panel commands, flat)
   Save project
-      Same item as the toolbar [Project file] menu (see above);
-      greyed out with no project open.
+      Same item as the toolbar [Project file] menu (see above); shown
+      on the project row and on an empty click only, greyed out with
+      no project open.
 
   Refresh (F5)
       Re-reads the project file and refreshes the tree.
-
-  Project sessions >
-      Same items as the toolbar sessions menu.
 
   Favorites >
       The bookmarks submenu: "Show Favorites window...", "Find
@@ -365,12 +374,13 @@ The toolbar (top of the panel) has these buttons, left to right:
 
   [Recent projects]  - shows the recent projects menu
   [Project file]     - shows the "Project file" menu: new/open/save/
-                      close project, recent projects, properties (the
-                      only place of these items; the tree context
-                      menu keeps only Save project)
+                      close project, recent projects, properties
+                      (also on the project row of the context menu)
   ---
-  [Add folder]       - adds a folder to the project
-  [Add file]         - adds a file to the project
+  [Add to project]   - shows every "Add ..." command (folder, file,
+                      current file, all opened files, folders of the
+                      opened files) - the same items as the project
+                      row of the context menu
   ---
   [Project sessions] - shows the sessions menu
   [Show current file in project tree]

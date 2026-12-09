@@ -637,23 +637,29 @@ Current format version: `PROJECT_FORMAT_VERSION = 2`, written as
   When cleaning up "unused" methods, always search the CudaText repo
   for `'cuda_project_man'` string usages first.
 - The panel context menu is built from `Command.menuitems`
-  (caption, parent, node types, action, hotkey). It has three floors:
-  flat common commands (parents `nodes`, `dir`, `file`), ONE "More
-  actions" submenu (parents `dir_more`, `file_more`, `extra`, plus
-  `nodes` items that do not apply flat to the clicked node type), and
-  flat panel commands (parent `''`). Parent `proj` is the toolbar's
-  [Project file] menu only - the tree menu keeps just Save project
-  from it. Session menus (toolbar + context submenu + Plugins
-  submenu) are all built by `fill_sessions_menu`.
+  (caption, parent, node types, action, hotkey). Floors: the "Project
+  file" and "Project sessions" submenus at the top (project row, and
+  every row while `toolbar` is off), flat common commands (parents
+  `nodes`, `dir`, `file`, `projnode`), ONE "More actions" submenu
+  (parents `dir_more`, `file_more`, `extra`, plus `nodes` items that
+  do not apply flat to the clicked node type), and flat panel commands
+  (parent `''`). Parent `proj` feeds both the toolbar [Project file]
+  menu and the context submenu (`fill_project_file_menu`). Session
+  menus (toolbar + context submenu + Plugins submenu) are all built by
+  `fill_sessions_menu`.
 - `generate_context_menu` runs the flat groups in the order `dir`,
-  `file`, `nodes`: the clicked item's own verbs come first, the
-  project-level ones (`Stop tracking`, `Clean up`) after them. The
-  project row and an empty click have no dir/file group, so they
-  start with the Add* items. `item_enabled` greys out `Stop tracking`
-  without a selected node and `Clean up` while the root list is empty.
-  The "More actions" submenu is built as three runs (nested-node root
-  verbs, object verbs, project-wide verbs) with a separator between
-  them.
+  `file`, `nodes`, then `projnode` on the project row: the clicked
+  item's own verbs come first, the project-level ones (`Stop
+  tracking`, `Clean up`) after them. The project row and an empty
+  click have no dir/file group, so they start with the Add* items.
+  `item_enabled` greys out `Stop tracking` without a selected node,
+  `Clean up` while the root list is empty, the two close-foreign-tabs
+  commands with no nodes, and `Reveal in file manager` on the project
+  row / empty click with no project file. The "More actions" submenu
+  is built as three runs (nested-node root verbs, object verbs,
+  project-wide verbs) with a separator between them. `add_sep()`
+  tracks `last_sep`, so no double separators. `menu_add()` (toolbar
+  [Add to project]) shows the `nodes` Add* items from the same table.
 - `menu_cfg()` is the toolbar sessions button, NOT the options dialog.
 
 ---
@@ -1215,15 +1221,16 @@ result.
   value meant exactly "auto", so the migration is
   behavior-preserving, and a `default_16x16` chosen under the NEW
   semantics is never touched again.
-- The toolbar is 7 icon buttons now: [Recent projects] [Project file]
-  [Add folder] [Add file] [Project sessions] [Show current file in
-  project tree] [Favorites]. The [Project file] button (the old
-  [Open project] icon, open.png) shows a popup menu filled by
-  `fill_project_file_menu()` - the single source of the "Project
-  file" items, used by the toolbar menu only (the separate [Save
-  project] button is gone; its command lives in that menu, and the
-  tree menu keeps only a flat Save project item built from the same
-  table entry). The sync button uses `locate.png`, a crosshair - the
+- The toolbar is 6 icon buttons now: [Recent projects] [Project file]
+  [Add to project] [Project sessions] [Show current file in project
+  tree] [Favorites]. The [Project file] button (the old [Open project]
+  icon, open.png) shows a popup menu filled by `fill_project_file_menu()`
+  - the single source of the "Project file" items, used by the toolbar
+  menu and the context submenu (the separate [Save project] button is
+  gone; the tree menu shows a flat Save project on the project row and
+  on an empty click, from the same table entry). [Add to project]
+  (add-dir.png) shows every Add* command via `menu_add()`, so no add
+  command is lost. The sync button uses `locate.png`, a crosshair - the
   standard "locate the current thing" metaphor (the old sync.png was
   a "send/share" arrow).
 - The group separator colorpanels have their y SNAPPED up to a

@@ -1252,19 +1252,23 @@ class Command:
     menuitems = (
         # item_caption, item_parent, item_types, item_action, item_hotkey
         #
-        # The tree's right-click menu has three floors (see
+        # The tree's right-click menu has these floors (see
         # generate_context_menu):
-        #  - the clicked item's common commands FLAT at the top
-        #    (parents "nodes", "dir", "file");
+        #  - the "Project file" and "Project sessions" submenus on the
+        #    PROJECT row (top), and on every row while the toolbar is
+        #    hidden - the toolbar buttons are the other home of those
+        #    commands;
+        #  - the clicked item's common commands FLAT (parents "nodes",
+        #    "dir", "file", "projnode");
         #  - ONE "More actions" submenu for the rare ones (parents
         #    "dir_more", "file_more", "extra", and "nodes" items
         #    which do not apply flat to the clicked node type);
         #  - the panel commands FLAT at the bottom (parent ""):
-        #    Save project, Refresh, Project sessions, Favorites,
-        #    Options.
-        # The "Project file" items (parent "proj") are NOT in the tree
-        # menu any more: the toolbar's [Project file] button menu owns
-        # them (fill_project_file_menu is their single source). Every
+        #    Save project (project row / empty click), Refresh,
+        #    Favorites, Options.
+        # The "Project file" items (parent "proj") feed both the
+        # toolbar's [Project file] button and the context submenu
+        # (fill_project_file_menu is their single source). Every
         # command still exists in the Plugins menu.
 
         # ---- the toolbar's [Project file] menu
@@ -1287,13 +1291,19 @@ class Command:
         # (NODE_FAV). 'Stop tracking' and 'Clean up' are flat on the
         # project and on a level-1 node; for a nested node they go to
         # "More actions" (they act on the node's root)
-        (_("Add folder..."), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.action_add_folder", ""),
-        (_("Add file..."), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.action_add_file", ""),
-        (_("Add current file"), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.add_current_file", ""),
-        (_("Add all opened files"), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.add_opened_files", ""),
-        ("-", "nodes", [None, NODE_PROJECT, NODE_FAV], "", ""),
-        (_("Add folder of current file"), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.add_current_dir", ""),
-        (_("Add folders of all opened files"), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.add_opened_dirs", ""),
+        (_("Add folder..."), "nodes", [None, NODE_PROJECT], "cuda_project_man.action_add_folder", ""),
+        (_("Add file..."), "nodes", [None, NODE_PROJECT], "cuda_project_man.action_add_file", ""),
+        (_("Add current file"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_current_file", ""),
+        (_("Add all opened files"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_opened_files", ""),
+        ("-", "nodes", [None, NODE_PROJECT], "", ""),
+        (_("Add folder of current file"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_current_dir", ""),
+        (_("Add folders of all opened files"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_opened_dirs", ""),
+        ("-", "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
+        # a dead node has no disk item any more, but its path string is
+        # still known: the path commands work, they open the parent
+        # folder / copy the path
+        (_("Copy path"), "nodes", [NODE_BAD], "cuda_project_man.action_copy_path", ""),
+        (_("Reveal in file manager"), "nodes", [NODE_PROJECT, NODE_BAD], "cuda_project_man.action_focus_in_fileman", ""),
         ("-", "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Stop tracking this folder/file"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_remove_node", ""),
         (_("Clean up missing paths..."), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_remove_deleted_nodes", ""),
@@ -1340,15 +1350,22 @@ class Command:
         (_("Add to ignore files"), "file_more", [NODE_FILE], "cuda_project_man.action_ignore_file", ""),
         (_("Properties..."), "file_more", [NODE_FILE], "cuda_project_man.action_get_properties", "Alt+Enter"),
 
+        # a dead node's path string is still known (see the flat items
+        # above); its file-type verbs are not
+        (_("Copy relative path"), "dir_more", [NODE_BAD], "cuda_project_man.action_copy_relative_path", ""),
+
         (_("Go to main file"), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.goto_main", ""),
         (_("Open main file"), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.open_main", ""),
-        (_("Open containing folder"), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_open_containing_folder", ""),
+        (_("Go to file..."), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.menu_goto", ""),
+
+        # ---- the project row's own commands (flat, project row only)
+        (_("Close tabs not belonging to project"), "projnode", [NODE_PROJECT], "cuda_project_man.close_foreign_tabs", ""),
+        (_("Close tabs not belonging to project (no prompt)"), "projnode", [NODE_PROJECT], "cuda_project_man.close_foreign_tabs_force", ""),
 
         # ---- flat bottom: the panel commands (Save project is added
         # from its "proj" item, so the toolbar menu and the tree menu
         # share one source)
         (_("Refresh"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_refresh", "F5"),
-        (_("Project sessions"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "sessions_submenu", ""),
         (_("Favorites"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "favorites_submenu", ""),
         (_("Project Manager options..."), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_config", ""),
     )
@@ -1494,6 +1511,7 @@ class Command:
     h_menu = None
     h_menu_cfg = None
     h_menu_pfile = None
+    h_menu_add = None
     #: (button handle, icon file name) of the toolbar's icon buttons, in
     #: button order; filled in init_form_main, re-filled by
     #: toolbar_icons_load() (also on a UI theme change, when a default
@@ -1926,9 +1944,11 @@ class Command:
             # separate "Save project" button is gone, both commands
             # live in this menu now
             (_('Project file'), 'cuda_project_man.menu_project_file', 'open.png'),
-            # '-' separator and 'Remove node' (del.png) buttons were here
-            (_('Add folder'), 'cuda_project_man.action_add_folder', 'add-dir.png'),
-            (_('Add file'), 'cuda_project_man.action_add_file', 'add-file.png'),
+            # '-' separator and 'Remove node' (del.png) buttons were here.
+            # ONE "Add" button: its menu holds every "Add ..." command
+            # (the same items as the project row of the tree menu), so
+            # no add command is lost behind a second button
+            (_('Add to project'), 'cuda_project_man.menu_add', 'add-dir.png'),
             (_('Project sessions'), 'cuda_project_man.menu_cfg', 'sessions.png'),
             (_('Show current file in project tree'), 'cuda_project_man.sync_to_ed', 'locate.png'),
             (_('Favorites (bookmarks)'), 'cuda_project_man.favorites_show', 'star.png'),
@@ -3246,6 +3266,7 @@ class Command:
         menu_all = self.h_menu
         menu_proc(menu_all, MENU_CLEAR)
         has_items = False
+        last_sep = False
 
         def item_enabled(item):
             # commands which cannot act on the CURRENT click target are
@@ -3259,9 +3280,20 @@ class Command:
                 # nothing to clean up while the root list is empty
                 # (no project open, or a project with no nodes yet)
                 return bool(self.project.get('nodes'))
+            if action in ("cuda_project_man.close_foreign_tabs",
+                          "cuda_project_man.close_foreign_tabs_force"):
+                # the commands return at once with no project nodes
+                return bool(self.project.get('nodes'))
+            if action == "cuda_project_man.action_focus_in_fileman" \
+                    and node_type in (None, NODE_PROJECT):
+                # neither an empty click nor the project row has a disk
+                # path: both reveal the PROJECT folder (greyed with no
+                # project)
+                return bool(self.project_file_path)
             return True
 
         def add_item(parent_menu, item):
+            nonlocal last_sep
             caption, action, hotkey = item[0], item[3], item[4]
             if action in ("sessions_submenu", "favorites_submenu"):
                 action = ""
@@ -3270,11 +3302,15 @@ class Command:
                 menu_proc(mid, MENU_SET_HOTKEY, hotkey)
             if not item_enabled(item):
                 menu_proc(mid, MENU_SET_ENABLED, command=False)
+            if parent_menu is menu_all:
+                last_sep = False
             return mid
 
         def add_sep():
-            if has_items:
+            nonlocal last_sep
+            if has_items and not last_sep:
                 menu_proc(menu_all, MENU_ADD, caption='-')
+                last_sep = True
 
         def item_ok(item):
             action = item[3]
@@ -3337,6 +3373,23 @@ class Command:
                     add_item(menu_all, item)
                     has_items = True
 
+        # top floor: the 'Project file' and 'Project sessions'
+        # submenus. They are always on the PROJECT row; while the
+        # toolbar is hidden they are on EVERY row - the toolbar
+        # [Project file] / [Project sessions] buttons are the other
+        # home of those commands, and without them the commands would
+        # be unreachable from the panel.
+        top_project_menus = (node_type == NODE_PROJECT) \
+            or (not self.options.get('toolbar', True))
+        if top_project_menus:
+            mid = self.add_context_menu_node(menu_all, "", _("Project file"))
+            self.fill_project_file_menu(mid)
+            last_sep = False
+            mid = self.add_context_menu_node(menu_all, "", _("Project sessions"))
+            self.fill_sessions_menu(mid)
+            has_items = True
+            last_sep = False
+
         # the clicked item's OWN verbs first (dir/file), then the
         # project-level verbs: for a level-1 node 'Stop tracking' and
         # 'Clean up' come after the node's folder/file commands, not
@@ -3379,6 +3432,10 @@ class Command:
                 for item in run:
                     add_item(menu_more, item)
             has_items = True
+            last_sep = False
+
+        # the project row's own commands (close the foreign tabs)
+        add_flat_group("projnode")
 
         def add_by_action(action, fill=None, enabled=None):
             nonlocal has_items
@@ -3393,15 +3450,16 @@ class Command:
                 has_items = True
                 return
 
-        # bottom floor: the panel commands, flat
+        # bottom floor: the panel commands, flat. 'Save project' is the
+        # same item as the toolbar [Project file] menu uses; it acts on
+        # the project FILE, so it is offered only on the project row
+        # and on an empty click (greyed with no project open)
         add_sep()
-        # 'Save project' is the same item as the toolbar [Project file]
-        # menu uses; greyed out with no project open
-        add_by_action("cuda_project_man.action_save_project",
-                      enabled=bool(self.project_file_path))
+        if node_type in (None, NODE_PROJECT):
+            add_by_action("cuda_project_man.action_save_project",
+                          enabled=bool(self.project_file_path))
         add_by_action("cuda_project_man.action_refresh")
         add_sep()
-        add_by_action("sessions_submenu", fill=self.fill_sessions_menu)
         add_by_action("favorites_submenu", fill=self.fill_favorites_menu)
         add_sep()
         add_by_action("cuda_project_man.action_config")
@@ -3559,6 +3617,13 @@ class Command:
             os.spawnvp(os.P_WAIT, 'xdg-open', ('xdg-open', Path(sfn).as_uri()))
 
     def action_focus_in_fileman(self):
+        # the project row and an empty click have no disk item: reveal
+        # the PROJECT folder (what "Open project folder" does). The old
+        # separate "Open containing folder" command did exactly this
+        # routing, it was removed as a duplicate.
+        if self.get_node_type() in (None, NODE_PROJECT):
+            self.action_open_project_folder()
+            return
         fn = self.get_location_by_index(self.selected)
         sfn = str(fn)
         # a path that no longer exists (a dead node) cannot be selected
@@ -3587,20 +3652,6 @@ class Command:
             #Linux and others
             if os.spawnvp(os.P_WAIT, 'dbus-send', ('dbus-send', '--session', '--dest=org.freedesktop.FileManager1', '--type=method_call', '--print-reply', '/org/freedesktop/FileManager1', 'org.freedesktop.FileManager1.ShowItems', 'array:string:'+fn.as_uri(), 'string:')):
                 os.spawnvp(os.P_WAIT, 'xdg-open', ('xdg-open', fn.parent.as_uri()))
-
-    def action_open_containing_folder(self):
-        """Context menu "Open containing folder" (visible for the
-        project, root nodes, files, folders and an empty click):
-        opens the folder that CONTAINS the clicked thing in the OS
-        file manager. The project row (and an empty click) open the
-        folder of the .cuda-proj file - what "Open project folder"
-        does; a node/file/folder reveals itself in its containing
-        folder - what "Reveal in file manager" does."""
-        node_type = self.get_node_type()
-        if node_type in (None, NODE_PROJECT):
-            self.action_open_project_folder()
-        else:
-            self.action_focus_in_fileman()
 
     def action_rename(self):
         location = Path(self.get_location_by_index(self.selected))
@@ -4011,14 +4062,10 @@ class Command:
         self._clip_paths_text(convert)
 
     def action_copy_path(self):
-        def convert(file_path):
-            proj_path = os.path.dirname(self.project_file_path or '')
-            if not proj_path:
-                return ''
-            if file_path.startswith(proj_path+os.sep):
-                file_path = file_path[len(proj_path)+1:]
-            return file_path
-        self._clip_paths_text(convert)
+        # "Copy path" copies the FULL path; the relative form is the
+        # separate "Copy relative path" command. (This used to strip
+        # the project folder, i.e. it was a second relative-path copy.)
+        self._clip_paths_text(str)
 
     def _clip_paths(self):
         """Valid paths of the selection for the clipboard. One path is
@@ -8982,6 +9029,41 @@ class Command:
 
         menu_proc(self.h_menu_cfg, MENU_SHOW)
 
+    def menu_add(self):
+        """Toolbar button "Add to project": show every "Add ..." command
+        of the tree menu (the "nodes" items of self.menuitems, without
+        the untrack/cleanup tail) - one source for both places."""
+        if self.h_menu_add is None:
+            self.h_menu_add = menu_proc(0, MENU_CREATE)
+        menu_proc(self.h_menu_add, MENU_CLEAR)
+
+        groups = [[]]
+        for item in self.menuitems:
+            if item[1] != "nodes":
+                continue
+            if item[3] in ("cuda_project_man.action_remove_node",
+                           "cuda_project_man.action_remove_deleted_nodes"):
+                continue
+            if item[0] == "-":
+                if groups[-1]:
+                    groups.append([])
+                continue
+            groups[-1].append(item)
+
+        first = True
+        for group in groups:
+            if not group:
+                continue
+            if not first:
+                menu_proc(self.h_menu_add, MENU_ADD, caption='-')
+            first = False
+            for caption, _parent, _types, action, hotkey in group:
+                mid = self.add_context_menu_node(self.h_menu_add, action, caption)
+                if hotkey:
+                    menu_proc(mid, MENU_SET_HOTKEY, hotkey)
+
+        menu_proc(self.h_menu_add, MENU_SHOW)
+
     def menu_project_file(self):
         """Toolbar button "Project file" (the open.png icon): show the
         project-file menu - the same items as the tree context menu's
@@ -11105,7 +11187,7 @@ class Command:
         """Open the folder that contains the project's .cuda-proj file in
         the OS file manager (Windows Explorer, Finder, ...). Added folders
         are not used here — they already have "Reveal in file manager"
-        and "Open containing folder" in their own context menu."""
+        in their own context menu."""
         if not self.project_file_path:
             msg_status(_('No project open'))
             return

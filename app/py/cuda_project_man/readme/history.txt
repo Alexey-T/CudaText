@@ -1,16 +1,31 @@
 2026.12.09 (@badrelmers)
 + CHANGED: the tree context menu is reorganized for fewer mouse trips.
-  The common commands of the clicked item are flat at the top - the
-  "Project file", "Root nodes", "Selected file" and "Selected folder"
-  submenus are gone. The rare commands live in ONE "More actions"
-  submenu. The panel commands are flat at the bottom: Save project,
-  Refresh, Project sessions, Favorites, Project Manager options. The
-  "Project file" commands (new/open/save-as/backup/close/recent/
-  properties) now live only in the toolbar's [Project file] menu; the
-  tree menu keeps Save project. Every command is still in the Plugins
-  menu. The Add* commands show flat only on the project row, an empty
-  click and the Favorites header - a nested node keeps them out of its
-  menu (they act on the project).
+  The common commands of the clicked item are flat at the top; the rare
+  commands live in ONE "More actions" submenu; the panel commands are
+  flat at the bottom. The progress since the first flat menu:
+  - the PROJECT row starts with the "Project file" submenu and, below
+    it, the "Project sessions" submenu. While "Show toolbar" is off,
+    both submenus are added to every row, so no toolbar-only command
+    becomes unreachable;
+  - "Project sessions" was removed from every other row (it stays on
+    the project row and on the toolbar);
+  - the Add* commands no longer show on the Favorites header - they
+    act on the project, not on favorites;
+  - "Save project" shows only on the project row and on an empty click;
+  - "Reveal in file manager" is now the only command of its kind (the
+    duplicate "Open containing folder" is removed). It is flat, and it
+    also works on the project row and on a dead (missing) node;
+  - a dead node also gets "Copy path" and "Copy relative path" - its
+    path string is still known;
+  - "Go to file..." is back in "More actions", right below "Open main
+    file";
+  - the project row has "Close tabs not belonging to project" and its
+    "(no prompt)" variant;
+  - "Copy path" now copies the FULL path; it used to strip the project
+    folder (the relative form has its own command).
+  The toolbar's [Add folder] and [Add file] buttons are replaced by one
+  [Add to project] menu with every Add* command. Every command is still
+  in the Plugins menu.
 + CHANGED: the "Folder watcher" dropdown has FOUR modes now. "Default
   (CudaText "ui_notif_mode")" is removed - the plugin no longer follows
   the app option, and its own modes are enough. "Native with poll
