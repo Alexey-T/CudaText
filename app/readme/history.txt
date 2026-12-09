@@ -12,6 +12,7 @@
 + add: 'fast way' of lexer-parsing is allowed is more cases, when option "lexer_folding_max_lines" takes effect (on big files), e.g. typing "+" inside an identifier in JavaScript function-header now allows 'fast way' because folding is disabled and no folding can be broken by "+" (by Alexey with Z.ai)
 
 * change: delete option "ui_statusbar_hint_lines"
+* change: changed possible values for option "underline_color_size", ie values 10 and 11 not supported anymore
 * change: click on statusbar message-cell now shows listbox-dialog with all previous messages; keys supported: Up/Down/Esc/Del/Ctrl+C
 - fix: in some cases, when using session, app does not reload file contents from disk after restart; see details in the Github issue #6745 (thanks @Wandered-again)
 - fix: file editings which make document shorter, did not auto-cleanup these items near end-of-document: fold-ranges, bookmarks, gutter decors (thanks @Wandered-again)
