@@ -1,4 +1,21 @@
-2026.12.08 (@badrelmers)
+2026.12.09 (@badrelmers)
++ CHANGED: the "Folder watcher" dropdown has FOUR modes now. "Default
+  (CudaText "ui_notif_mode")" is removed - the plugin no longer follows
+  the app option, and its own modes are enough. "Native with poll
+  fallback" is renamed "Auto", it is the first item and the new
+  default. An old config which still says 'default' loads as "Auto"
+  (projman_dirwatch.mode_of). The fallback was checked against
+  proc_dirwatch.pas: DirWatchStart turns DIRWMODE_NATIVE_FALLBACK into
+  a poll watch on non-Windows, so "Auto" really polls there. The hints,
+  readme.txt, doc_for_dev.md and the settings_default/default.json
+  comment for "ui_notif_mode" now say the same.
++ CHANGED: the drag&drop no longer highlights the folder under the
+  cursor. The old code called TREE_ITEM_SELECT on the drop target, and
+  the tree is multi-select: every hovered folder was ADDED to the
+  selection and stayed painted after the cursor left it. The target is
+  now remembered in _tree_drop_target only; the dragged node stays
+  selected as at drag start. The second drag hint paragraph was removed
+  from the options dialog (user request).
 + FIXED: folder watcher events which arrived during a drag&drop stayed
   deferred after the drag ended, so the tree did not show the change
   until the next focus round or tree-shape change. The Windows drag-out

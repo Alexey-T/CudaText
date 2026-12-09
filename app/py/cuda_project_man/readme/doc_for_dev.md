@@ -913,13 +913,16 @@ must not start drags itself):
 - move > `TREE_DRAG_THRESHOLD` px, pressed item draggable (has a
   data-path: not the project header, not a 'dummy') → mode `'inner'`;
   selection is saved, the drop target under the cursor is hit-tested
-  and highlighted with `TREE_ITEM_SELECT`.
+  and remembered in `_tree_drop_target`. The SELECTION IS NOT
+  TOUCHED during the drag: the tree is multi-select, so a select
+  would paint the hovered row and leave it painted after the cursor
+  moved away (and the rows must not change under the gesture).
 - `_drop_kind(src, tgt)` decides what a drop means, and doubles as the
-  "is this a valid target" check for the highlight: root→root /
+  "is this a valid target" check: root→root /
   root→header = `reorder` (header = to the end of the list),
   child→folder = `move` (on disk, like Cut+Paste); everything else
   (file targets, self, own subfolder, own parent, root→deeper,
-  child→header) is refused → no highlight, no drop.
+  child→header) is refused → no target, no drop.
 - cursor leaves the tree → cancel the inner drag&drop, restore the
   saved selection.
 - mouse-up: perform `_do_tree_drop` or cancel+restore selection.
@@ -971,8 +974,10 @@ mouse-up (inner), `on_drag_over` with negative coords / `on_drop_files`
 (OLE), and as a safety net by the tick itself when no mouse button is
 held anymore (`PROC_GET_KEYSTATE`). For inner drags only nodes which
 are valid drop targets (`_drop_kind`) unfold — the same nodes the
-drop-target highlight accepts; for file-manager drags any node unfolds
-(navigation preview, like in OS file managers).
+drop-target hit-test accepts; for file-manager drags any node unfolds
+(navigation preview, like in OS file managers). The tick never changes
+the tree selection, so no folder is left highlighted during or after
+the drag.
 
 ## 14. Project file backups
 
@@ -1432,24 +1437,22 @@ thread does every poll, and only real changes arrive as events).
 
 THE 'watcher_mode' OPTION (the options-dialog dropdown):
 
-- 'default' - START with DIRWMODE_DEFAULT and let the ENGINE
-  resolve the app's own "ui_notif_mode" option (user.json):
-  'auto' (the app's default) is native with poll fallback,
-  'native' is native-only, 'poll' is polling; on non-Windows it
-  always resolves to polling. The option applies LIVE: the app
-  re-applies it on every config reload and options Apply, and the
-  engine then MIGRATES the DEFAULT watches to the new mode on the
-  fly (MigrateDefaultWatches in proc_dirwatch.pas) - no restart,
-  no plugin action. The plugin does NOT read the option file at
-  all (an earlier revision did, and mislabeled the records after
-  a live edit): the watch's own TAG in the GET_LIST answer is the
-  identification (see `_own_records`), and the record's `mode`
-  field (read per reconcile from GET_LIST) says which face serves
-  the watch right now. The reconcile's
-  staleness check deliberately ignores the app option (the engine
-  migrates the watches itself; a re-START would be pure churn).
-  `mode_suffix` (the ', native' / ', polled' status tail) is
-  answered from the `_native_keys` cache, never by GET_STATE.
+- 'native_fallback' (the dropdown's "Auto", the default) - START
+  with DIRWMODE_NATIVE_FALLBACK: native events where the API works,
+  the engine's own background poll where it does not (a folder
+  which rejects ReadDirectoryChangesW, and every watch on
+  non-Windows, where the engine turns the whole mode into a poll
+  watch - the API does not exist there). The native API is retried
+  whenever the watch is re-STARTed (a fold/unfold, an option edit);
+  the engine does not probe the share on a timer. The old config
+  value 'default' (the removed "Default (CudaText ui_notif_mode)"
+  mode) normalizes to this one (`mode_of`). The plugin does NOT
+  read the app's "ui_notif_mode" option at all: the watch's own TAG
+  in the GET_LIST answer is the identification (see `_own_records`),
+  and the record's `mode` field (read per reconcile from GET_LIST)
+  says which face serves the watch right now. `mode_suffix` (the
+  ', native' / ', polled' status tail) is answered from the
+  `_native_keys` cache, never by GET_STATE.
 - 'native' - START with DIRWMODE_NATIVE: ReadDirectoryChangesW or
   nothing. On non-Windows the START itself returns False (the API
   contract), so NOTHING is watched; a Windows folder which cannot
@@ -1459,11 +1462,6 @@ THE 'watcher_mode' OPTION (the options-dialog dropdown):
   (the share may come back). A native-kinded record is NEVER
   served by polling - the engine kills it with DIRWEVENT_ERROR
   instead - so no plugin-side gate or post-check is needed.
-- 'native_fallback' - START with DIRWMODE_NATIVE_FALLBACK (the
-  self-healing choice: a degraded folder polls; the native API is
-  retried whenever the watch is re-STARTed - a fold/unfold, an
-  option edit, a live ui_notif_mode migration - the engine does
-  not probe the share on a timer).
 - 'poll' - START with DIRWMODE_POLL: the native API is never
   tried, the engine's watcher thread time-stamp-polls every watch
   at `poll_interval()` and delivers real changes as events - the

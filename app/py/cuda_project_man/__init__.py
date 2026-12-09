@@ -1386,36 +1386,32 @@ class Command:
         # (with the visible levels re-read) on return; native watches
         # stay armed. The values (a dropdown in the options dialog)
         # map to the API's DIRWMODE_* modes:
-        # - 'default' - DIRWMODE_DEFAULT: the engine resolves the
-        #   app's own "ui_notif_mode" option ('auto' = native with
-        #   poll fallback, 'native' = native only, 'poll' = polling;
-        #   non-Windows always polls - the app itself polls there).
-        #   A LATER edit of the app option applies live: the app
-        #   re-applies it on every config reload (the "reload
-        #   config" command, an options-dialog Apply) and the engine
-        #   MIGRATES the DEFAULT watches to the new mode on the fly
-        #   (MigrateDefaultWatches in proc_dirwatch.pas) - no
-        #   restart, and no plugin action either
+        # - 'native_fallback' (the dropdown's "Auto", the default) -
+        #   DIRWMODE_NATIVE_FALLBACK: native events where the API
+        #   works, and the engine's own background poll where it does
+        #   not - a folder which rejects ReadDirectoryChangesW (some
+        #   network shares, SMB1 servers), and EVERY watch on
+        #   non-Windows, where the engine turns the whole mode into a
+        #   poll watch (the API does not exist there). The native API
+        #   is retried whenever the watch is re-STARTed - a
+        #   fold/unfold, an option edit - the engine does not probe
+        #   the share on a timer. The plugin never reads the app's
+        #   "ui_notif_mode" option
         # - 'native' - DIRWMODE_NATIVE, native or nothing: on
         #   non-Windows START returns False and nothing is watched;
         #   a Windows folder which rejects ReadDirectoryChangesW
         #   fails the START (or dies with a DIRWEVENT_ERROR event
         #   later) and keeps the interaction triggers until the next
         #   reconcile retries it
-        # - 'native_fallback' - DIRWMODE_NATIVE_FALLBACK, the
-        #   self-healing choice (a folder which cannot run native
-        #   degrades to the engine's own poll; the native API is
-        #   retried whenever the watch is re-STARTed - a
-        #   fold/unfold, an option edit, a live ui_notif_mode
-        #   migration - the engine does not probe the share on a
-        #   timer; non-Windows runs the whole mode as poll)
         # - 'poll' - DIRWMODE_POLL: the engine's watcher thread
         #   time-stamp-polls every watch (a folder level = one
         #   listing per interval, a single-file watch = one quick
         #   query per file), the native API is never tried
         # - 'disabled' - no watcher at all; the lazy interaction
         #   triggers are the whole story
-        "watcher_mode": "default",
+        # Old configs which still say 'default' load as 'Auto'
+        # (projman_dirwatch.mode_of).
+        "watcher_mode": "native_fallback",
         # the interval of the watcher's POLL faces, milliseconds -
         # used wherever watching runs by polling: the 'poll' watcher
         # mode, non-Windows systems, and Windows folders which
@@ -1666,7 +1662,7 @@ class Command:
         # _tree_drag_press: (x, y, item_handle) of the mouse-down, or None
         # _tree_drag_mode: None | 'inner' ('inner' = inner drag&drop tracked by
         #   mouse events; only used on OS-es without the OLE drag-out)
-        # _tree_drop_target: item handle currently highlighted as drop target
+        # _tree_drop_target: item handle remembered as the drop target
         # _tree_drag_sel: selection to restore when a drag is cancelled
         # _tree_drag_bounds: (w, h) of the tree control, cached at drag start
         # _tree_hover_item/_tree_hover_time: unfold-on-hover state: the node
@@ -2531,7 +2527,7 @@ class Command:
         return bool(props and props.get('data', ''))
 
     def _tree_drag_update(self, x, y):
-        """Inner drag: highlight the drop target under the cursor."""
+        """Inner drag: remember the drop target under the cursor."""
         # feed the unfold-on-hover state machine; its timer checks the
         # hover timeout, so the cursor may also be held still over a folder
         self._drag_hover_move(x, y)
@@ -2542,17 +2538,12 @@ class Command:
         src_item = press[2] if press else None
         target = item if item and src_item and \
             self._drop_kind(src_item, item) else None
-        if target == self._tree_drop_target:
-            return
-
+        # NEVER touch the selection here: the tree is multi-select, so a
+        # select ADDS the hovered row and leaves it painted after the
+        # cursor moved on (user request: no highlight while dragging).
+        # The target is remembered for the drop; the dragged node stays
+        # selected exactly as it was at drag start.
         self._tree_drop_target = target
-        if target:
-            tree_proc(self.tree, TREE_ITEM_SELECT, target)
-        else:
-            # keep the dragged node selected, like OS file managers do
-            sel = src_item if src_item else self._tree_drag_sel
-            if sel:
-                tree_proc(self.tree, TREE_ITEM_SELECT, sel)
 
     #---------------------------------------------------------------------
     # unfold-on-hover during a drag&drop (any drag which hovers the tree:
@@ -2667,9 +2658,9 @@ class Command:
 
     def _drag_hover_tick(self, tag='', info=''):
         """Timer tick of a drag-hover session: runs the unfold-on-hover
-        state machine, and for the Windows inner drag&drop (OLE round-trip
-        of our own drag-out) highlights the drop target under the cursor,
-        like the mouse-tracked inner drag&drop does on other OS-es."""
+        state machine. It never touches the tree SELECTION: no row is
+        highlighted while a drag is in progress, and so no row stays
+        painted after the cursor moved away."""
         kind = self._drag_hover_kind
         if kind is None:
             return
@@ -2702,15 +2693,6 @@ class Command:
                          '{},{}'.format(pos[0], pos[1]))
         item = item if self._hover_item_allowed(item) else None
 
-        # Windows inner drag&drop: highlight the drop target, like
-        # _tree_drag_update does for the mouse-tracked inner drag&drop
-        if kind == 'ole' and self._drag_hover_self and \
-          self._tree_drag_out_item:
-            sel = item if item else self._tree_drag_out_item
-            if tree_proc(self.tree, TREE_ITEM_GET_PROPS, sel) and \
-              tree_proc(self.tree, TREE_ITEM_GET_SELECTED) != sel:
-                tree_proc(self.tree, TREE_ITEM_SELECT, sel)
-
         if item != self._tree_hover_item:
             self._tree_hover_item = item
             self._tree_hover_time = now
@@ -2730,7 +2712,7 @@ class Command:
         """Is the hovered node a candidate for the unfold-on-hover?
         - inner drag&drop (mouse-tracked, or the OLE round-trip of our own
           drag-out): only nodes which are a valid drop target for the
-          dragged node (same rule as the drop-target highlighting);
+          dragged node (same rule as the drop-target hit-test);
         - files dragged in from the OS file manager: any node (such a drop
           adds them to the project; the unfold is a navigation preview,
           like in OS file managers)."""
@@ -5473,11 +5455,10 @@ class Command:
         the CURRENT tree (the event-driven auto-refresh trigger,
         INDEPENDENT of the 'autorefresh' interaction triggers - see
         projman_dirwatch: every mode but 'disabled' arms ENGINE
-        watches through the dir_watch4 mode API - 'default' passes
-        DIRWMODE_DEFAULT and the engine resolves the app's own
-        "ui_notif_mode", 'native'/'native_fallback'/'poll' pass
-        their DIRWMODE_* constant; the engine's watcher thread does
-        every poll, the plugin runs no timer of its own). Runs at
+        watches through the dir_watch4 mode API - 'native_fallback'
+        ("Auto", the default), 'native' and 'poll' pass their
+        DIRWMODE_* constant; the engine's watcher thread does every
+        poll, the plugin runs no timer of its own). Runs at
         every tree shape change (full refresh, fold/unfold
         debounced, options apply, panel init) and at the head of
         every app-focus round - which also makes it the RESUME half

@@ -19,8 +19,8 @@ different modes never share a record):
   folder per interval, snapshots diffed in Pascal, only real changes
   delivered as events. The native API is retried whenever the watch
   is re-STARTed (the folder folded and unfolded again, an option
-  edit, or a live ui_notif_mode migration for DEFAULT watches) -
-  the engine deliberately does NOT probe a sick share on a timer;
+  edit) - the engine deliberately does NOT probe a sick share on a
+  timer;
 - poll: the native API is never tried, the watch runs by that same
   background polling from the start.
 
@@ -31,27 +31,23 @@ a builtin of the same CudaText builds that carry the dirwatch API,
 so the imports below are unconditional.
 
 THE 'watcher_mode' OPTION (a dropdown in the options dialog) says
-WHICH mode the watches are STARTed with - five values:
+WHICH mode the watches are STARTed with - four values:
 
-- 'default' - DIRWMODE_DEFAULT: the ENGINE resolves the app's own
-  option "ui_notif_mode" (user.json: 'auto' arms native with poll
-  fallback, 'native' arms native-only, 'poll' arms polling; on
-  non-Windows it always resolves to polling, exactly how the app
-  itself watches its opened documents there). The option applies
-  LIVE: the app re-applies it on every config reload and options
-  Apply, and the engine then MIGRATES every DEFAULT watch to the
-  new mode on the fly (MigrateDefaultWatches in proc_dirwatch.pas)
-  - no restart, and no plugin action either: the watches are
-  STARTed with DIRWMODE_DEFAULT and keep following the option
-  forever. The plugin does NOT read the option file at all (an
-  earlier revision did, and mislabeled the records after a live
-  edit): every watch is STARTed with its own unique TAG, and the
-  engine's GET_LIST answer echoes it in the record's 'tags' field -
-  the record carrying our tag is OUR record, exactly, whatever the
-  option resolved to at START time and whatever live migration
-  moved the request since (the tag travels with the request), and
-  the FACE which currently serves it (native / poll) is read per
-  record from the same answer.
+- 'native_fallback' (the dropdown's "Auto", the default) -
+  DIRWMODE_NATIVE_FALLBACK: native events where the API works, and
+  the engine's own background poll where it does not - a folder
+  which rejects ReadDirectoryChangesW (some network shares, SMB1
+  servers), and EVERY watch on non-Windows, where the engine turns
+  the whole mode into a poll watch (the API does not exist there).
+  The native API is retried whenever the watch is re-STARTed - the
+  folder folded and unfolded again, an option edit - the engine
+  deliberately does NOT probe a sick share on a timer. The plugin
+  never reads the app's "ui_notif_mode" option: every watch is
+  STARTed with its own unique TAG, and the engine's GET_LIST answer
+  echoes it in the record's 'tags' field - the record carrying our
+  tag is OUR record, whatever the engine resolved it to, and the
+  FACE which currently serves it (native / poll) is read per record
+  from the same answer.
 - 'native' - DIRWMODE_NATIVE, native or nothing: on non-Windows
   START itself returns False (the API contract), so NOTHING is
   watched - the mode never silently polls behind your back; a
@@ -60,11 +56,6 @@ WHICH mode the watches are STARTed with - five values:
   DIRWEVENT_ERROR event. Such a folder keeps the interaction
   triggers and is retried by every reconcile (the share may come
   back).
-- 'native_fallback' - DIRWMODE_NATIVE_FALLBACK, the self-healing
-  choice: a folder which cannot run native degrades to the engine's
-  own poll, and the native API is retried whenever the watch is
-  re-STARTed (see the modes above) - never on a timer. On
-  non-Windows the engine degrades the whole mode to polling.
 - 'poll' - DIRWMODE_POLL: polling only, the native API is never
   tried - the engine's watcher thread time-stamp-polls every watch
   at the 'watcher_interval' option's cadence and delivers real
@@ -146,10 +137,7 @@ changed - see notify_filter; the 'watcher_interval' option was
 edited; the watcher MODE switched) is re-STARTed with the SAME
 closure: the API moves an already-watching callback to the new
 params, the old folder record dies with its last request, and
-the new (path, recursive, filter, kind) key arms the new one
-(the app's "ui_notif_mode" is NOT a staleness input: the engine
-migrates the DEFAULT watches itself when that option changes at
-runtime, a plugin-side re-START would be pure churn). A
+the new (path, recursive, filter, kind) key arms the new one. A
 folder which vanished between the walk and the START, a full engine
 budget, or a native-only START on a folder whose record is dead
 (it rejected the native API) simply fails the START - the folder
@@ -160,9 +148,8 @@ and a native-KINDED folder record can never run by polling - the
 engine kills it with DIRWEVENT_ERROR instead.
 
 HOW the watches are armed - DIRWATCH_START with recursive=False, the
-mode of the OPTION (engine_mode: 'default' passes DIRWMODE_DEFAULT
-and lets the engine resolve the app's ui_notif_mode, the three
-explicit modes pass their DIRWMODE_* constant), the
+mode of the OPTION (engine_mode passes the DIRWMODE_* constant of
+the option value - Auto is DIRWMODE_NATIVE_FALLBACK), the
 'watcher_interval' option as the interval and the narrow
 notify_filter mask. The interval matters only to the POLL faces
 (DIRWMODE_POLL watches, non-Windows watches, degraded fallback
@@ -264,12 +251,11 @@ gesture owned the tree.
 
 DIRWEVENT_ERROR arrives exactly when the engine DROPS a watch: a
 native-only watcher which degraded after arming (WatchKind wkNative
-- the 'native' mode, or 'default' with the app's ui_notif_mode
-'native'; a notify-buffer overflow, a share gone offline), or a
-watch dropped by a LIVE MODE MIGRATION which hit the engine's
-folder budget (a DEFAULT watch of ANY kind can get it there) -
-never otherwise for the fallback and poll kinds (they degrade to
-polling instead). It is a NORMAL event in the 'native' mode: the
+- the 'native' mode; a notify-buffer overflow, a share gone
+offline), or a watch dropped by a LIVE MODE MIGRATION which hit the
+engine's folder budget (any watch moved by such a migration can get
+it there) - never otherwise for the fallback and poll kinds (they
+degrade to polling instead). It is a NORMAL event in the 'native' mode: the
 watch is forgotten here (the STOP also releases the cudatext.py
 wrapper's callback pin), so the folder falls back to the
 interaction triggers and the next reconcile retries it fresh (the
@@ -282,7 +268,6 @@ import os
 from cudatext import (dirwatch_proc,
                       DIRWATCH_START, DIRWATCH_STOP,
                       DIRWATCH_GET_LIST,
-                      DIRWMODE_DEFAULT,
                       DIRWMODE_NATIVE_FALLBACK,
                       DIRWMODE_NATIVE,
                       DIRWMODE_POLL,
@@ -337,10 +322,10 @@ MOD_SORTS = ('mtime', 'mtime-', 'size', 'size-')
 
 #: the 'watcher_mode' option values, in the options dialog's dropdown
 #: order (see the module docstring for what each one means).
-WATCHER_MODES = ('default', 'native', 'native_fallback', 'poll',
-                 'disabled')
-#: the mode a missing/garbage 'watcher_mode' falls back to
-WATCHER_MODE_DEFAULT = 'default'
+WATCHER_MODES = ('native_fallback', 'native', 'poll', 'disabled')
+#: the mode a missing/garbage 'watcher_mode' falls back to (the
+#: dropdown's "Auto"; an old config value 'default' lands here too)
+WATCHER_MODE_DEFAULT = 'native_fallback'
 
 
 def notify_filter(cmd):
@@ -404,19 +389,17 @@ def mode_of(cmd):
 
 def engine_mode(cmd):
     """The DIRWMODE_* constant the watches of THIS tree are STARTed
-    with: 'default' passes DIRWMODE_DEFAULT and lets the ENGINE
-    resolve the app's own "ui_notif_mode" option at START time (so
-    the watches follow a changed app option live, on the next
-    re-START); the three explicit modes pass their constant
-    directly. 'disabled' never asks (Command gates on available)."""
+    with: 'native_fallback' ("Auto") passes DIRWMODE_NATIVE_FALLBACK
+    (the engine degrades a rejected native watch to its own poll, and
+    runs the whole mode as poll on non-Windows), 'native' and 'poll'
+    pass their constant directly. 'disabled' never asks (Command
+    gates on available)."""
     m = mode_of(cmd)
     if m == 'native':
         return DIRWMODE_NATIVE
-    if m == 'native_fallback':
-        return DIRWMODE_NATIVE_FALLBACK
     if m == 'poll':
         return DIRWMODE_POLL
-    return DIRWMODE_DEFAULT
+    return DIRWMODE_NATIVE_FALLBACK
 
 
 def available(cmd):
@@ -704,9 +687,8 @@ class FolderWatcher:
         The answer to DIRWEVENT_ERROR - an event the engine sends
         exactly when it DROPS a watch (a native-only watcher which
         degraded after arming - WatchKind wkNative, the 'native'
-        mode or 'default' with the app's ui_notif_mode 'native'; or
-        a watch dropped by a live mode migration which hit the
-        engine's folder budget): the bookkeeping must not keep a
+        mode; or a watch dropped by a live mode migration which hit
+        the engine's folder budget): the bookkeeping must not keep a
         dead watch (reconcile skips keys it believes armed, the
         subject would silently lose its watcher), and the
         cudatext.py wrapper releases the callback pin only when it
@@ -811,12 +793,9 @@ class FolderWatcher:
         watches whose folder left the visible set, start one per new
         visible folder, re-start the ones whose notify filter,
         interval or watch mode went stale - a mode switch
-        (default/native/native_fallback/poll) re-arms every watch
-        with the new engine mode, exactly like a sort flip re-arms
-        with the new filter. (The app's "ui_notif_mode" is
-        deliberately NOT a staleness input: the engine MIGRATES the
-        DEFAULT watches itself when that option changes at runtime -
-        a plugin-side re-START would be pure churn.) Returns
+        (native_fallback/native/poll) re-arms every watch with the
+        new engine mode, exactly like a sort flip re-arms with the
+        new filter. Returns
         (armed, wanted): the number of watches the engine accepted,
         and the number of folders the tree wanted watched - the
         caller's one-time announcements are decided from the pair.
@@ -862,11 +841,9 @@ class FolderWatcher:
                 # single-file watch: the engine watches the file's
                 # parent folder and delivers only that filename's
                 # events). mode: the OPTION's answer (engine_mode) -
-                # DEFAULT lets the engine resolve the app's
-                # ui_notif_mode and MIGRATE the watch when that
-                # option changes at runtime, the explicit modes are
-                # passed through. interval: the poll faces' cadence,
-                # see poll_interval.
+                # DIRWMODE_NATIVE_FALLBACK, DIRWMODE_NATIVE or
+                # DIRWMODE_POLL, passed through directly. interval:
+                # the poll faces' cadence, see poll_interval.
                 ok = bool(dirwatch_proc(
                     DIRWATCH_START, cb, p, tag,
                     recursive=False, mode=dirmode,

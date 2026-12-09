@@ -525,38 +525,30 @@ tree re-reads a folder from disk:
   keyboard navigation, app focus. One quick scandir per action;
   costs nothing while the tree is untouched.
 
-  "Folder watcher" - the event-driven half, a DROPDOWN with five
+  "Folder watcher" - the event-driven half, a DROPDOWN with four
   modes (the dirwatch mode API: every mode is served by the
   ENGINE, the plugin runs no watcher code of its own):
-  * "Default (CudaText \"ui_notif_mode\")" - follow the app's own
-    option "ui_notif_mode" (user.json): 'auto' (the app's default)
-    arms the watches with the poll fallback, 'native' arms them
-    native-only, 'poll' arms them polling. The app watches its
-    opened files the same way. The option applies LIVE: after the
-    app's "reload config" command (or an options-dialog Apply) the
-    engine MIGRATES every "Default" watch to the new mode on the
-    fly - no restart needed.
+  * "Auto" (the default) - the best watch available: instant
+    events from the native API on Windows, and the engine's own
+    background polling where that API cannot run - on non-Windows
+    systems (the whole mode runs as polling there) and for a folder
+    which rejects it (some network shares, SMB1 servers, a share
+    which drops offline). The native API is retried whenever the
+    watch is re-STARTed - the folder folded and unfolded again, a
+    watcher option edited - the engine does not probe the share on
+    a timer.
   * "Native only" - ReadDirectoryChangesW or nothing: a folder
     which cannot run the native API (some network shares) is not
     watched at all - it keeps the refresh-on-interaction and is
     retried by every tree change (the share may come back). And on
     non-Windows, where NO folder can run it, the API rejects the
     watch START itself - nothing is watched, and native-only never
-    silently degrades to polling. (A native watch runs even when
-    the app's "ui_notif_mode" is "poll": the watcher engine is
-    always there, whichever way the app watches its own files.)
-  * "Native with poll fallback" - the self-healing choice: a
-    folder which cannot run the native API is still watched, by the
-    engine's own background polling. The native API is retried
-    whenever the watch is re-STARTed - the folder folded and
-    unfolded again, a watcher option edited, or (for "Default"
-    watches) a live ui_notif_mode migration - the engine does not
-    probe the share on a timer.
+    silently degrades to polling.
   * "Poll only" - polling only, and the ENGINE does it: the native
     API is never tried, the engine's own watcher thread polls the
     watched folders at the "Poll interval" below and reports real
-    changes as events. This is also what "Default" resolves to on
-    non-Windows systems.
+    changes as events. On non-Windows this is also what "Auto"
+    gives.
   * "Disabled" - no watcher at all.
 
   "Poll interval, milliseconds" - the interval of the watcher's
@@ -671,25 +663,21 @@ documents' folders); the plugin's cap leaves the app its half.
   is what is answered.
 - Network folders which reject ReadDirectoryChangesW (SMB1
   servers, some NAS, a share which drops offline) are handled per
-  the watcher MODE: "Native with poll fallback" (and "Default"
-  with the app's ui_notif_mode='auto') lets the engine silently
-  degrade that one folder to its own background poll - the tree
-  keeps following the disk, and when the share comes back the
-  events heal (a reconnect's files arrive as one added-burst);
-  "Native only" drops such a watch instead - the folder keeps
-  the interaction triggers and is retried by every tree change.
+  the watcher MODE: "Auto" lets the engine silently degrade that
+  one folder to its own background poll - the tree keeps following
+  the disk, and when the share comes back the events heal (a
+  reconnect's files arrive as one added-burst); "Native only" drops
+  such a watch instead - the folder keeps the interaction triggers
+  and is retried by every tree change.
 - The watcher MODES are the engine's own watch modes (the dirwatch
-  mode API): "Default" STARTs the watches with DIRWMODE_DEFAULT
-  and the ENGINE resolves the app option "ui_notif_mode"
-  ('auto' is native with fallback, 'native' is native-only, 'poll'
-  is polling; on non-Windows the engine always resolves to
-  polling) - and re-resolves it LIVE: when the option changes at
-  runtime the engine migrates the "Default" watches to the new
-  mode itself, the plugin does nothing; "Native only", "Native with
-  poll fallback" and "Poll only" pass their DIRWMODE_* constant
-  directly, and the engine serves each mode itself. A switched
-  MODE re-STARTs the watches on the next reconcile (a tree change
-  or app focus).
+  mode API): "Auto" STARTs the watches with
+  DIRWMODE_NATIVE_FALLBACK (the engine degrades a folder which
+  rejects the native API to its own poll, and on non-Windows, where
+  the API does not exist, it runs the whole mode as polling);
+  "Native only" and "Poll only" pass DIRWMODE_NATIVE and
+  DIRWMODE_POLL directly, and the engine serves each mode itself.
+  A switched MODE re-STARTs the watches on the next reconcile (a
+  tree change or app focus).
 - A NATIVELY WATCHED folder needs no lazy re-scans: every change
   of the level already arrived as an instant event, so the click
   and keyboard-navigation triggers skip it ("the native skip").
@@ -983,7 +971,7 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                         works" above. Default: on.
 
 
-  Folder watcher:       A dropdown with five modes. CudaText's
+  Folder watcher:       A dropdown with four modes. CudaText's
                         dirwatch API watches every node the tree
                         shows - the open (unfolded) folder levels
                         (natively on Windows:
@@ -996,23 +984,20 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                         single-file watches - the Favorites section
                         included - and the plugin refreshes the
                         visible levels the moment the disk changes.
-                        "Default" follows the app option
-                        "ui_notif_mode" - live: after a config
-                        reload the engine migrates the watches to
-                        the new mode, no restart needed;
-                        "Native only" does not
-                        watch folders which reject the native API -
-                        and on non-Windows (where the API rejects
-                        the watch START itself) watches nothing at
-                        all; "Native with poll fallback" lets such
-                        folders be watched by the engine's own
-                        background polling, and retries the native
-                        API the next time the watch is re-armed (a
-                        fold/unfold, an option edit); "Poll only"
-                        never tries the native API - the engine's
-                        watcher thread polls the
-                        watched folders at the "Poll interval"
-                        below; "Disabled" watches nothing.
+                        "Auto" (the default) watches natively on
+                        Windows and falls back to the engine's own
+                        background polling where the native API is
+                        not available - a folder which rejects it,
+                        and every non-Windows system, where the
+                        mode runs as polling; "Native only" does
+                        not watch folders which reject the native
+                        API - and on non-Windows (where the API
+                        rejects the watch START itself) watches
+                        nothing at all; "Poll only" never tries the
+                        native API - the engine's watcher thread
+                        polls the watched folders at the "Poll
+                        interval" below; "Disabled" watches
+                        nothing.
                         Independent of the option above: either one
                         alone refreshes the tree, and the app-focus
                         round (the watcher's healing net) runs
@@ -1023,8 +1008,7 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                         watches are kept (folder levels and
                         standalone files), the shallowest first.
                         See "How the folder auto-refresh works"
-                        above. Default: "Default (CudaText
-                        "ui_notif_mode")".
+                        above. Default: "Auto".
 
   Poll interval,
   milliseconds:         The interval of the watcher's POLL faces:
