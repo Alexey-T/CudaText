@@ -3247,6 +3247,20 @@ class Command:
         menu_proc(menu_all, MENU_CLEAR)
         has_items = False
 
+        def item_enabled(item):
+            # commands which cannot act on the CURRENT click target are
+            # greyed out (they would print a hint or do nothing at all)
+            action = item[3]
+            if action == "cuda_project_man.action_remove_node":
+                # needs a tracked node: an empty click and the project
+                # row have none (action_remove_node returns silently)
+                return node_type in (NODE_DIR, NODE_FILE, NODE_BAD)
+            if action == "cuda_project_man.action_remove_deleted_nodes":
+                # nothing to clean up while the root list is empty
+                # (no project open, or a project with no nodes yet)
+                return bool(self.project.get('nodes'))
+            return True
+
         def add_item(parent_menu, item):
             caption, action, hotkey = item[0], item[3], item[4]
             if action in ("sessions_submenu", "favorites_submenu"):
@@ -3254,6 +3268,8 @@ class Command:
             mid = self.add_context_menu_node(parent_menu, action, caption)
             if hotkey:
                 menu_proc(mid, MENU_SET_HOTKEY, hotkey)
+            if not item_enabled(item):
+                menu_proc(mid, MENU_SET_ENABLED, command=False)
             return mid
 
         def add_sep():
@@ -3321,12 +3337,21 @@ class Command:
                     add_item(menu_all, item)
                     has_items = True
 
-        for parent in ("nodes", "dir", "file"):
+        # the clicked item's OWN verbs first (dir/file), then the
+        # project-level verbs: for a level-1 node 'Stop tracking' and
+        # 'Clean up' come after the node's folder/file commands, not
+        # above them. The project row and an empty click run no
+        # dir/file group, so they still start with the Add* items.
+        for parent in ("dir", "file", "nodes"):
             add_flat_group(parent)
 
         # one "More actions" submenu: the same table, rare parents and
-        # the level-1-only commands of a nested node
-        more_items = []
+        # the level-1-only commands of a nested node. Three runs, with
+        # a separator between them (the node's root verbs, the object
+        # verbs, the project-wide ones)
+        more_nodes = []
+        more_obj = []
+        more_extra = []
         for item in self.menuitems:
             if node_type not in item[2]:
                 continue
@@ -3335,18 +3360,24 @@ class Command:
             if not item_ok(item):
                 continue
             if item[1] == "nodes":
-                if not nodes_to_more(item[3]):
-                    continue
-            elif item[1] not in ("dir_more", "file_more", "extra"):
-                continue
-            more_items.append(item)
+                if nodes_to_more(item[3]):
+                    more_nodes.append(item)
+            elif item[1] in ("dir_more", "file_more"):
+                more_obj.append(item)
+            elif item[1] == "extra":
+                more_extra.append(item)
 
-        if more_items:
+        more_runs = [run for run in (more_nodes, more_obj, more_extra) if run]
+
+        if more_runs:
             add_sep()
             menu_more = self.add_context_menu_node(
                 menu_all, "", _("More actions"))
-            for item in more_items:
-                add_item(menu_more, item)
+            for index, run in enumerate(more_runs):
+                if index:
+                    menu_proc(menu_more, MENU_ADD, caption='-')
+                for item in run:
+                    add_item(menu_more, item)
             has_items = True
 
         def add_by_action(action, fill=None, enabled=None):

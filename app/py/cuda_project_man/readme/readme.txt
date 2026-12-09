@@ -245,13 +245,15 @@ TOP OF THE MENU - PROJECT / LEVEL-1 NODE
       file or folder on disk is NOT deleted - it is simply no longer
       listed in the project. When you right-click a file inside a
       tracked folder, the command walks up to the folder's root entry
-      and lives in "More actions".
+      and lives in "More actions". On a level-1 node it comes AFTER the
+      node's own folder/file commands. It is greyed out on the project
+      row and on an empty click (there is no tracked node to remove).
 
   Clean up missing paths...
       Removes every root entry whose path no longer exists on disk
       (e.g. deleted or moved folders), after a confirmation. Flat on
       the project and on a level-1 node; in "More actions" for a
-      nested node.
+      nested node. Greyed out while the project has no root entries.
 
 TOP OF THE MENU - FOLDER / FILE (when a folder/file is right-clicked)
   New file... (Ctrl+N), New folder... (F7)
@@ -271,6 +273,8 @@ TOP OF THE MENU - FOLDER / FILE (when a folder/file is right-clicked)
   Open in default application, Set as main file (files only)
 
 MORE ACTIONS (one submenu, the rare commands)
+  The submenu has up to three groups, separated by lines: the root
+  verbs of a nested node, the object verbs, the project-wide verbs.
   Copy relative path
   Duplicate...
   Add to ignore folders / Add to ignore files

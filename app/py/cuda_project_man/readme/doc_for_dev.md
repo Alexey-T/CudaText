@@ -645,6 +645,15 @@ Current format version: `PROJECT_FORMAT_VERSION = 2`, written as
   [Project file] menu only - the tree menu keeps just Save project
   from it. Session menus (toolbar + context submenu + Plugins
   submenu) are all built by `fill_sessions_menu`.
+- `generate_context_menu` runs the flat groups in the order `dir`,
+  `file`, `nodes`: the clicked item's own verbs come first, the
+  project-level ones (`Stop tracking`, `Clean up`) after them. The
+  project row and an empty click have no dir/file group, so they
+  start with the Add* items. `item_enabled` greys out `Stop tracking`
+  without a selected node and `Clean up` while the root list is empty.
+  The "More actions" submenu is built as three runs (nested-node root
+  verbs, object verbs, project-wide verbs) with a separator between
+  them.
 - `menu_cfg()` is the toolbar sessions button, NOT the options dialog.
 
 ---
