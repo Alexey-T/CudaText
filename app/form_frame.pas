@@ -1162,7 +1162,7 @@ var
   NStartPos, i: SizeInt;
   NColorLen, NLineWidth, X1, X2, Y: integer;
   NColor: TColor;
-  bColorizeBack, bColorizeInBrackets, bFoundBrackets: boolean;
+  bColorizeInBrackets, bFoundBrackets: boolean;
 begin
   if AStr='' then Exit;
   Ed:= Sender as TATSynEdit;
@@ -1170,13 +1170,8 @@ begin
   if Length(AStr)>ATEditorOptions.MaxLineLenToUnderlineHtmlColors then Exit;
   if SStringHasBinaryChars(AStr) then Exit;
 
-  NLineWidth:= Ed.OptUnderlineHtmlColorSize;
-  bColorizeBack:= NLineWidth>=10;
-  bColorizeInBrackets:= NLineWidth=11;
-
-  //avoid background hilite for lines with selection
-  if bColorizeBack then
-    if Ed.Carets.IsLineWithSelection(ALineIndex) then exit;
+  NLineWidth:= Abs(Ed.OptUnderlineHtmlColorSize);
+  bColorizeInBrackets:= Ed.OptUnderlineHtmlColorSize<0;
 
   for i:= 1 to Length(AStr)-3 do
   begin
@@ -1263,24 +1258,9 @@ begin
 
       Y:= AY+ACharSize.Y;
 
-      if bColorizeBack then
-      begin
-        C.Font.Color:= AppContrastColor(NColor);
-        C.Font.Style:= [];
-        C.Brush.Color:= NColor;
-        RectLine:= Rect(X1, AY, X2, Y);
-        {$if defined(LCLGtk2) or defined(LCLGtk3)}
-        //needed only when we use NativeTextout inside CanvasTextOutSimplest
-        CanvasFillRect(C, RectLine, NColor);
-        {$endif}
-        C.TextOut(RectLine.Left, RectLine.Top, Copy(AStr, NStartPos, NColorLen));
-      end
-      else
-      begin
-        CanvasFillRect(C,
-          Rect(X1, Y-NLineWidth, X2, Y),
-          NColor);
-      end;
+      CanvasFillRect(C,
+        Rect(X1, Y-NLineWidth, X2, Y),
+        NColor);
     end;
   end;
 end;
