@@ -5,6 +5,7 @@
 
 1.242.0 (2026/12)
 
++ add: non-Windows: using AI, we could speedup text-renderer by 7%...30%, by grouping text-out of the same-styled lexer 'tokens' (by Alexey T and @slicke)
 + add: Windows: detection of changed files of opened tabs is now event-driven, it uses ReadDirectoryChangesW API instead of polling loop. Folders which reject this API (e.g. some network shares) automatically fall back to old polling. New option "ui_notif_mode" ("auto"/"native"/"poll") to control it; other OSes still use polling (by @badrelmers with AI)
 + add: Python API dirwatch_proc(): plugins can watch folders (or single files) for file changes (by @badrelmers with AI)
 
