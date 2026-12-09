@@ -1324,6 +1324,7 @@ procedure RegisterSignalHandler;
 implementation
 
 uses
+  LowerCanvas_FillRect,
   Markdown.Control,
   proc_mdview_control,
   Emmet,
@@ -1337,8 +1338,7 @@ uses
   qtwidgets,
   ATStringProc_HtmlColor,
   {$endif}
-  ATSynEdit_ClipRecents,
-  ATSynEdit_CanvasProc_FillRect;
+  ATSynEdit_ClipRecents;
 
 {$R *.lfm}
 

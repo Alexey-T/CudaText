@@ -28,7 +28,6 @@ uses
   ATSynEdit_Globals,
   ATSynEdit_Adapter_EControl,
   ATSynEdit_Finder,
-  ATSynEdit_CanvasProc_FillRect,
   ATStringProc,
   ATStringProc_Separator,
   ATStringProc_HtmlColor,
@@ -194,6 +193,9 @@ procedure AppGroups_SetSizes(Gr: TATGroups; const APanelSize: TPoint; const APag
 
 
 implementation
+
+uses
+  LowerCanvas_FillRect;
 
 procedure LexerEnumSublexers(An: TecSyntAnalyzer; List: TStringList);
 var
