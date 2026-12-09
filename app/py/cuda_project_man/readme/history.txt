@@ -1,4 +1,16 @@
 2026.12.09 (@badrelmers)
++ CHANGED: the tree context menu is reorganized for fewer mouse trips.
+  The common commands of the clicked item are flat at the top - the
+  "Project file", "Root nodes", "Selected file" and "Selected folder"
+  submenus are gone. The rare commands live in ONE "More actions"
+  submenu. The panel commands are flat at the bottom: Save project,
+  Refresh, Project sessions, Favorites, Project Manager options. The
+  "Project file" commands (new/open/save-as/backup/close/recent/
+  properties) now live only in the toolbar's [Project file] menu; the
+  tree menu keeps Save project. Every command is still in the Plugins
+  menu. The Add* commands show flat only on the project row, an empty
+  click and the Favorites header - a nested node keeps them out of its
+  menu (they act on the project).
 + CHANGED: the "Folder watcher" dropdown has FOUR modes now. "Default
   (CudaText "ui_notif_mode")" is removed - the plugin no longer follows
   the app option, and its own modes are enough. "Native with poll

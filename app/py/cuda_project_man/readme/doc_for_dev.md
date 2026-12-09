@@ -637,10 +637,14 @@ Current format version: `PROJECT_FORMAT_VERSION = 2`, written as
   When cleaning up "unused" methods, always search the CudaText repo
   for `'cuda_project_man'` string usages first.
 - The panel context menu is built from `Command.menuitems`
-  (caption, parent, node types, action, hotkey); parents: `proj`,
-  `nodes`, `dir`, `file`, `''` (top level). Session menus (toolbar +
-  context submenu + Plugins submenu) are all built by
-  `fill_sessions_menu`.
+  (caption, parent, node types, action, hotkey). It has three floors:
+  flat common commands (parents `nodes`, `dir`, `file`), ONE "More
+  actions" submenu (parents `dir_more`, `file_more`, `extra`, plus
+  `nodes` items that do not apply flat to the clicked node type), and
+  flat panel commands (parent `''`). Parent `proj` is the toolbar's
+  [Project file] menu only - the tree menu keeps just Save project
+  from it. Session menus (toolbar + context submenu + Plugins
+  submenu) are all built by `fill_sessions_menu`.
 - `menu_cfg()` is the toolbar sessions button, NOT the options dialog.
 
 ---
@@ -1062,8 +1066,8 @@ backups") for the user-facing rules; the developer-facing ones:
 - One set per project lives in `resolve_backup_dir(fn_proj, folder)`:
   relative folder values resolve against the project file's dir; both
   `/` and `\` are accepted as separators on every OS.
-- `action_backup_project_now` (menu command, also in the panel
-  context menu under "Project file") is the same code path with
+- `action_backup_project_now` (menu command, in the toolbar's
+  [Project file] menu) is the same code path with
   `force=True`: it rotates even when the stat is unchanged. `force`
   bypasses BOTH gates of the automatic run — the `backup_enabled`
   option is skipped in `_backup_project_file`, and a `backup_count`
@@ -1207,9 +1211,10 @@ result.
   project tree] [Favorites]. The [Project file] button (the old
   [Open project] icon, open.png) shows a popup menu filled by
   `fill_project_file_menu()` - the single source of the "Project
-  file" items, used by the tree's context menu submenu too (the
-  separate [Save project] button is gone; its command lives in that
-  menu). The sync button uses `locate.png`, a crosshair - the
+  file" items, used by the toolbar menu only (the separate [Save
+  project] button is gone; its command lives in that menu, and the
+  tree menu keeps only a flat Save project item built from the same
+  table entry). The sync button uses `locate.png`, a crosshair - the
   standard "locate the current thing" metaphor (the old sync.png was
   a "send/share" arrow).
 - The group separator colorpanels have their y SNAPPED up to a

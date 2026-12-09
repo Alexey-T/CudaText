@@ -154,9 +154,19 @@ readme; the upgrade dialog's "Open documentation" button opens it.
 MENU STRUCTURE
 ------------------------------------------------------------------------------
 
-The context menu (right-click in the panel) is organized into sections.
+The context menu (right-click in the panel) has three floors:
 
-PROJECT FILE
+  - the COMMON commands of the clicked item, flat at the top (no
+    submenu to open);
+  - ONE "More actions" submenu with the rare commands;
+  - the PANEL commands flat at the bottom: Save project, Refresh,
+    Project sessions, Favorites, Project Manager options.
+
+The "Project file" commands (new/open/save/close project, recent
+projects, properties) are NOT in the tree menu: the toolbar's
+[Project file] button shows them (see TOOLBAR).
+
+PROJECT FILE (toolbar [Project file] button only)
   Create new empty project...
       Prompts for a save location, creates an empty .cuda-proj file with
       a session named "session1" inside it, and loads that session. Any
@@ -188,7 +198,8 @@ PROJECT FILE
 
   Save project
       Saves the current project in place (no dialog). Falls back to
-      Save project as... when the project has no file path yet.
+      Save project as... when the project has no file path yet. Also
+      at the bottom of the tree context menu.
 
   Save project as...
       Prompts for a new file location and saves the project there. The
@@ -213,7 +224,7 @@ PROJECT FILE
       Edits project variables (Name=Value pairs, one per line) and the
       main file. Variables can be used in macros via {VarName}.
 
-ROOT NODES
+TOP OF THE MENU - PROJECT / LEVEL-1 NODE
   Add folder... / Add file...
       Adds a folder/file to the project's root list (a browse dialog
       opens).
@@ -224,22 +235,29 @@ ROOT NODES
       groups) / the folder of the current file / the folders of every
       opened tab (all tab groups), skipping duplicates - several tabs
       of one folder add it once.
+      These six Add* items act on the project, not on a nested node:
+      they are flat on the project row, on an empty click and on the
+      Favorites header. A nested file/folder does not show them (they
+      stay in the Plugins menu).
 
   Stop tracking this folder/file
       Removes the selected top-level entry from the project. The actual
       file or folder on disk is NOT deleted - it is simply no longer
       listed in the project. When you right-click a file inside a
-      tracked folder, the command walks up to the folder's root entry.
+      tracked folder, the command walks up to the folder's root entry
+      and lives in "More actions".
 
   Clean up missing paths...
       Removes every root entry whose path no longer exists on disk
-      (e.g. deleted or moved folders), after a confirmation.
+      (e.g. deleted or moved folders), after a confirmation. Flat on
+      the project and on a level-1 node; in "More actions" for a
+      nested node.
 
-SELECTED FOLDER / SELECTED FILE (when a folder/file is right-clicked)
+TOP OF THE MENU - FOLDER / FILE (when a folder/file is right-clicked)
   New file... (Ctrl+N), New folder... (F7)
   Cut / Copy / Paste (Ctrl+X / Ctrl+C / Ctrl+V)
-  Copy path, Copy relative path
-  Rename... (F2), Duplicate...
+  Copy path
+  Rename... (F2)
   Delete (Del)
       Moves the file/folder to the OS trash (never deletes permanently)
       after a confirmation - see "DELETING AND TRASH SAFETY". This item
@@ -251,8 +269,26 @@ SELECTED FOLDER / SELECTED FILE (when a folder/file is right-clicked)
       the item selected. For a path that no longer exists, opens its
       parent folder.
   Open in default application, Set as main file (files only)
+
+MORE ACTIONS (one submenu, the rare commands)
+  Copy relative path
+  Duplicate...
+  Add to ignore folders / Add to ignore files
+      Adds the clicked name to the ignore mask, so it stops appearing
+      in the tree scan.
   Properties... (Alt+Enter)
       Read-only info window (size, dates, ...).
+  Go to main file / Open main file
+      Highlights / opens the project's main file in the editor.
+  Open containing folder
+      Opens the folder of whatever is clicked: the folder of the
+      .cuda-proj file for the project row and an empty click (what
+      "Open project folder" does); the containing folder of a node,
+      file or folder, with the item selected (what "Reveal in file
+      manager" does). Visible for every click target.
+  Stop tracking this folder/file, Clean up missing paths...
+      Only when a NESTED node is clicked: they act on the node's root
+      entry (see "TOP OF THE MENU - PROJECT / LEVEL-1 NODE").
 
 PROJECT SESSIONS (also on the toolbar button)
   Project session: <name>
@@ -296,26 +332,13 @@ PROJECT SESSIONS (also on the toolbar button)
       needed since old-format projects import their session
       automatically on first open.
 
-GENERAL (context menu top level)
+BOTTOM OF THE MENU (panel commands, flat)
+  Save project
+      Same item as the toolbar [Project file] menu (see above);
+      greyed out with no project open.
+
   Refresh (F5)
       Re-reads the project file and refreshes the tree.
-
-  Show current file in project tree
-      Highlights the current editor file in the tree (same as the
-      toolbar button).
-
-  Go to file...
-      Opens a dialog to quickly jump to any file in the project tree.
-
-  Go to main file / Open main file
-      Highlights / opens the project's main file in the editor.
-
-  Open containing folder
-      Opens the folder of whatever is clicked: the folder of the
-      .cuda-proj file for the project row and an empty click (what
-      "Open project folder" does); the containing folder of a node,
-      file or folder, with the item selected (what "Reveal in file
-      manager" does). Visible for every click target.
 
   Project sessions >
       Same items as the toolbar sessions menu.
@@ -339,7 +362,8 @@ The toolbar (top of the panel) has these buttons, left to right:
   [Recent projects]  - shows the recent projects menu
   [Project file]     - shows the "Project file" menu: new/open/save/
                       close project, recent projects, properties (the
-                      same items as the tree's context menu)
+                      only place of these items; the tree context
+                      menu keeps only Save project)
   ---
   [Add folder]       - adds a folder to the project
   [Add file]         - adds a file to the project

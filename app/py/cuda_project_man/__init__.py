@@ -1251,6 +1251,23 @@ class Command:
     title ="Project" # No _() here, the translation is offered in "translation template.ini".
     menuitems = (
         # item_caption, item_parent, item_types, item_action, item_hotkey
+        #
+        # The tree's right-click menu has three floors (see
+        # generate_context_menu):
+        #  - the clicked item's common commands FLAT at the top
+        #    (parents "nodes", "dir", "file");
+        #  - ONE "More actions" submenu for the rare ones (parents
+        #    "dir_more", "file_more", "extra", and "nodes" items
+        #    which do not apply flat to the clicked node type);
+        #  - the panel commands FLAT at the bottom (parent ""):
+        #    Save project, Refresh, Project sessions, Favorites,
+        #    Options.
+        # The "Project file" items (parent "proj") are NOT in the tree
+        # menu any more: the toolbar's [Project file] button menu owns
+        # them (fill_project_file_menu is their single source). Every
+        # command still exists in the Plugins menu.
+
+        # ---- the toolbar's [Project file] menu
         (_("Create new empty project..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_new_project", ""),
         (_("Create new project from open tabs..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_save_session_as_project", ""),
         (_("Open project..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_open_project", ""),
@@ -1264,20 +1281,24 @@ class Command:
         ("-", "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Project properties..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_project_properties", ""),
 
-        # the Add* items are also offered on the tree's 'Favorites'
-        # section header (NODE_FAV): they act on the project, not on
-        # the selection - 'Stop tracking' and 'Clean up' stay away
-        # from it (they would walk up to its level-1, path-less self)
-        (_("Add folder..."), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.action_add_folder", ""),
-        (_("Add file..."), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.action_add_file", ""),
-        (_("Add current file"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_current_file", ""),
-        (_("Add all opened files"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_opened_files", ""),
-        (_("Add folder of current file"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_current_dir", ""),
-        (_("Add folders of all opened files"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_opened_dirs", ""),
+        # ---- flat top: the project / a root node. The Add* items act
+        # on the project, not on a nested node, so they are offered
+        # only on the project and on the Favorites section header
+        # (NODE_FAV). 'Stop tracking' and 'Clean up' are flat on the
+        # project and on a level-1 node; for a nested node they go to
+        # "More actions" (they act on the node's root)
+        (_("Add folder..."), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.action_add_folder", ""),
+        (_("Add file..."), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.action_add_file", ""),
+        (_("Add current file"), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.add_current_file", ""),
+        (_("Add all opened files"), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.add_opened_files", ""),
+        ("-", "nodes", [None, NODE_PROJECT, NODE_FAV], "", ""),
+        (_("Add folder of current file"), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.add_current_dir", ""),
+        (_("Add folders of all opened files"), "nodes", [None, NODE_PROJECT, NODE_FAV], "cuda_project_man.add_opened_dirs", ""),
         ("-", "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Stop tracking this folder/file"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_remove_node", ""),
         (_("Clean up missing paths..."), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_remove_deleted_nodes", ""),
 
+        # ---- flat top: the clicked folder (common verbs only)
         (_("New file..."), "dir", [NODE_DIR], "cuda_project_man.action_new_file", S_CTRL_NAME + "+N"),
         (_("New folder..."), "dir", [NODE_DIR], "cuda_project_man.action_new_directory", "F7"),
         ("-", "dir", [NODE_DIR], "", ""),
@@ -1286,18 +1307,14 @@ class Command:
         (_("Paste"), "dir", [NODE_DIR], "cuda_project_man.action_paste", S_CTRL_NAME + "+V"),
         ("-", "dir", [NODE_DIR], "", ""),
         (_("Copy path"), "dir", [NODE_DIR], "cuda_project_man.action_copy_path", ""),
-        (_("Copy relative path") , "dir", [NODE_DIR], "cuda_project_man.action_copy_relative_path", ""),
         ("-", "dir", [NODE_DIR], "", ""),
         (_("Rename..."), "dir", [NODE_DIR], "cuda_project_man.action_rename", "F2"),
-        (_("Duplicate..."), "dir", [NODE_DIR], "cuda_project_man.action_duplicate", ""),
         (_("Delete"), "dir", [NODE_DIR], "cuda_project_man.action_delete_directory", "Del"),
         ("-", "dir", [NODE_DIR], "", ""),
         (_("Find in folder..."), "dir", [NODE_DIR], "cuda_project_man.action_find_in_directory", ""),
-        (_("Add to ignore folders"), "dir", [NODE_DIR], "cuda_project_man.action_ignore_dir", ""),
-        ("-", "dir", [NODE_DIR], "", ""),
         (_("Reveal in file manager"), "dir", [NODE_DIR], "cuda_project_man.action_focus_in_fileman", ""),
-        (_("Properties..."), "dir", [NODE_DIR], "cuda_project_man.action_get_properties", "Alt+Enter"),
 
+        # ---- flat top: the clicked file (common verbs only)
         (_("Open in default application"), "file", [NODE_FILE], "cuda_project_man.action_open_def", ""),
         (_("Set as main file"), "file", [NODE_FILE], "cuda_project_man.action_set_as_main_file", ""),
         ("-", "file", [NODE_FILE], "", ""),
@@ -1306,29 +1323,33 @@ class Command:
         (_("Paste"), "file", [NODE_FILE], "cuda_project_man.action_paste", S_CTRL_NAME + "+V"),
         ("-", "file", [NODE_FILE], "", ""),
         (_("Copy path"), "file", [NODE_FILE], "cuda_project_man.action_copy_path", ""),
-        (_("Copy relative path"), "file", [NODE_FILE], "cuda_project_man.action_copy_relative_path", ""),
         ("-", "file", [NODE_FILE], "", ""),
         (_("Rename..."), "file", [NODE_FILE], "cuda_project_man.action_rename", "F2"),
-        (_("Duplicate..."), "file", [NODE_FILE], "cuda_project_man.action_duplicate", ""),
         (_("Delete"), "file", [NODE_FILE], "cuda_project_man.action_delete_file", "Del"),
-        (_("Add to ignore files"), "file", [NODE_FILE], "cuda_project_man.action_ignore_file", ""),
         ("-", "file", [NODE_FILE], "", ""),
         (_("Reveal in file manager"), "file", [NODE_FILE], "cuda_project_man.action_focus_in_fileman", ""),
-        (_("Properties..."), "file", [NODE_FILE], "cuda_project_man.action_get_properties", "Alt+Enter"),
 
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
+        # ---- the single "More actions" submenu (rare object verbs)
+        (_("Copy relative path"), "dir_more", [NODE_DIR], "cuda_project_man.action_copy_relative_path", ""),
+        (_("Duplicate..."), "dir_more", [NODE_DIR], "cuda_project_man.action_duplicate", ""),
+        (_("Add to ignore folders"), "dir_more", [NODE_DIR], "cuda_project_man.action_ignore_dir", ""),
+        (_("Properties..."), "dir_more", [NODE_DIR], "cuda_project_man.action_get_properties", "Alt+Enter"),
+
+        (_("Copy relative path"), "file_more", [NODE_FILE], "cuda_project_man.action_copy_relative_path", ""),
+        (_("Duplicate..."), "file_more", [NODE_FILE], "cuda_project_man.action_duplicate", ""),
+        (_("Add to ignore files"), "file_more", [NODE_FILE], "cuda_project_man.action_ignore_file", ""),
+        (_("Properties..."), "file_more", [NODE_FILE], "cuda_project_man.action_get_properties", "Alt+Enter"),
+
+        (_("Go to main file"), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.goto_main", ""),
+        (_("Open main file"), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.open_main", ""),
+        (_("Open containing folder"), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_open_containing_folder", ""),
+
+        # ---- flat bottom: the panel commands (Save project is added
+        # from its "proj" item, so the toolbar menu and the tree menu
+        # share one source)
         (_("Refresh"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_refresh", "F5"),
-        (_("Show current file in project tree"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.sync_to_ed", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
-        (_("Go to file...")  , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_go_to_file", ""),
-        (_("Go to main file"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.goto_main", ""),
-        (_("Open main file"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.open_main", ""),
-        (_("Open containing folder"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_open_containing_folder", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Project sessions"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "sessions_submenu", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Favorites"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "favorites_submenu", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Project Manager options..."), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_config", ""),
     )
 
@@ -3171,8 +3192,8 @@ class Command:
         # calls ClearMultiSelection(True) -> Selected := nil), while
         # Ctrl+click leaves the focus where it was. Without this
         # fallback a Shift+click selection had NO current node at all:
-        # the context menu lost its "Selected file/folder" sections and
-        # every command keyed on the current node was dead. Fall back to
+        # the context menu lost its file/folder commands and every
+        # command keyed on the current node was dead. Fall back to
         # the last node of the multi-selection (the chain is in display
         # order, so this is the bottom node of the range - the clicked
         # node when the range goes downward).
@@ -3224,72 +3245,135 @@ class Command:
 
         menu_all = self.h_menu
         menu_proc(menu_all, MENU_CLEAR)
-        menu_proj = self.add_context_menu_node(menu_all, "0", _("Project file"))
-        menu_nodes = self.add_context_menu_node(menu_all, "0", _("Root nodes"))
-        if node_type == NODE_FILE:
-            menu_file = self.add_context_menu_node(menu_all, "0", _("Selected file"))
-        if node_type == NODE_DIR:
-            menu_dir = self.add_context_menu_node(menu_all, "0", _("Selected folder"))
+        has_items = False
 
-        # the "Project file" items are filled by the single shared
-        # source (the toolbar's [Project file] button uses it too);
-        # the loop below skips them
-        self.fill_project_file_menu(menu_proj)
+        def add_item(parent_menu, item):
+            caption, action, hotkey = item[0], item[3], item[4]
+            if action in ("sessions_submenu", "favorites_submenu"):
+                action = ""
+            mid = self.add_context_menu_node(parent_menu, action, caption)
+            if hotkey:
+                menu_proc(mid, MENU_SET_HOTKEY, hotkey)
+            return mid
 
-        for item in self.menuitems:
-            item_caption = item[0]
-            item_parent = item[1]
-            item_types = item[2]
-            item_action = item[3]
-            item_hotkey = item[4]
-            if node_type not in item_types:
-                continue
-            if item_parent == "proj":
-                continue
+        def add_sep():
+            if has_items:
+                menu_proc(menu_all, MENU_ADD, caption='-')
 
+        def item_ok(item):
+            action = item[3]
             # no disk deletion for top-level nodes - see the comment
             # at sel_is_root_node above; the ignore commands are skipped
             # for them for the same reason: ignore masks filter only
             # the disk enumeration, they cannot hide a root node (which
             # comes from the project's node list - 'Stop tracking' is
             # the command for those)
-            if sel_is_root_node and item_action in (
+            if sel_is_root_node and action in (
                     "cuda_project_man.action_delete_file",
                     "cuda_project_man.action_delete_directory",
                     "cuda_project_man.action_ignore_dir",
                     "cuda_project_man.action_ignore_file"):
-                continue
-            if sel_in_favs and item_action in (
+                return False
+            if sel_in_favs and action in (
                     "cuda_project_man.action_delete_file",
                     "cuda_project_man.action_delete_directory",
                     "cuda_project_man.action_remove_node",
                     "cuda_project_man.action_ignore_dir",
                     "cuda_project_man.action_ignore_file"):
+                return False
+            return True
+
+        def nodes_to_more(action):
+            # 'Stop tracking' / 'Clean up' are the verbs of the project
+            # and of a LEVEL-1 node; a nested node is untracked with
+            # its root, so they are rare there -> More actions
+            if action in ("cuda_project_man.action_remove_node",
+                          "cuda_project_man.action_remove_deleted_nodes"):
+                return not (node_type in (None, NODE_PROJECT)
+                            or sel_is_root_node)
+            return False
+
+        def add_flat_group(parent):
+            # one group per visible run between the table's "-" items;
+            # an empty group (all its items are hidden or moved to
+            # "More actions") adds no separator
+            nonlocal has_items
+            groups = [[]]
+            for item in self.menuitems:
+                if item[1] != parent:
+                    continue
+                if node_type not in item[2]:
+                    continue
+                if item[0] == "-":
+                    if groups[-1]:
+                        groups.append([])
+                    continue
+                if not item_ok(item):
+                    continue
+                if parent == "nodes" and nodes_to_more(item[3]):
+                    continue
+                groups[-1].append(item)
+            for group in groups:
+                if not group:
+                    continue
+                add_sep()
+                for item in group:
+                    add_item(menu_all, item)
+                    has_items = True
+
+        for parent in ("nodes", "dir", "file"):
+            add_flat_group(parent)
+
+        # one "More actions" submenu: the same table, rare parents and
+        # the level-1-only commands of a nested node
+        more_items = []
+        for item in self.menuitems:
+            if node_type not in item[2]:
                 continue
+            if item[0] == "-":
+                continue
+            if not item_ok(item):
+                continue
+            if item[1] == "nodes":
+                if not nodes_to_more(item[3]):
+                    continue
+            elif item[1] not in ("dir_more", "file_more", "extra"):
+                continue
+            more_items.append(item)
 
-            if item_parent == "nodes":
-                menu_use = menu_nodes
-            elif item_parent == "file":
-                menu_use = menu_file
-            elif item_parent == "dir":
-                menu_use = menu_dir
-            else:
-                menu_use = menu_all
+        if more_items:
+            add_sep()
+            menu_more = self.add_context_menu_node(
+                menu_all, "", _("More actions"))
+            for item in more_items:
+                add_item(menu_more, item)
+            has_items = True
 
-            if item_action in ("sessions_submenu", "favorites_submenu"):
-                action = ""
-            else:
-                action = item_action
+        def add_by_action(action, fill=None, enabled=None):
+            nonlocal has_items
+            for item in self.menuitems:
+                if item[3] != action:
+                    continue
+                mid = add_item(menu_all, item)
+                if fill:
+                    fill(mid)
+                if enabled is not None and not enabled:
+                    menu_proc(mid, MENU_SET_ENABLED, command=False)
+                has_items = True
+                return
 
-            menu_added = self.add_context_menu_node(menu_use, action, item_caption)
-
-            if item_hotkey:
-                menu_proc(menu_added, MENU_SET_HOTKEY, item_hotkey)
-
-            if item_action == "sessions_submenu":
-                self.fill_sessions_menu(menu_added)
-            elif item_action == "favorites_submenu":
-                self.fill_favorites_menu(menu_added)
+        # bottom floor: the panel commands, flat
+        add_sep()
+        # 'Save project' is the same item as the toolbar [Project file]
+        # menu uses; greyed out with no project open
+        add_by_action("cuda_project_man.action_save_project",
+                      enabled=bool(self.project_file_path))
+        add_by_action("cuda_project_man.action_refresh")
+        add_sep()
+        add_by_action("sessions_submenu", fill=self.fill_sessions_menu)
+        add_by_action("favorites_submenu", fill=self.fill_favorites_menu)
+        add_sep()
+        add_by_action("cuda_project_man.action_config")
 
     @staticmethod
     def node_ordering(node):
