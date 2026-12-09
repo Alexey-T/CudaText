@@ -1273,7 +1273,7 @@ begin
         //needed only when we use NativeTextout inside CanvasTextOutSimplest
         CanvasFillRect(C, RectLine, NColor);
         {$endif}
-        CanvasTextOutSimplest(C, RectLine.Left, RectLine.Top, Copy(AStr, NStartPos, NColorLen));
+        C.TextOut(RectLine.Left, RectLine.Top, Copy(AStr, NStartPos, NColorLen));
       end
       else
       begin
