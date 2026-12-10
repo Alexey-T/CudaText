@@ -12,7 +12,8 @@ unit proc_str;
 interface
 
 uses
-  ATStringProc;
+  ATStringProc,
+  ATStringProc_Arrays;
 
 const
   AppLexerPrefixRegex = 'regex:';

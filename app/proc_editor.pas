@@ -200,6 +200,7 @@ uses
   StrUtils,
   Dialogs, Forms, Clipbrd,
   LCLType, LCLIntf, LazUTF8,
+  ATStringProc_Arrays,
   ATSynEdit_Globals,
   ATSynEdit_LineParts,
   ATSynEdit_Carets,

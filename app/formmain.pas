@@ -1324,6 +1324,7 @@ procedure RegisterSignalHandler;
 implementation
 
 uses
+  ATStringProc_Arrays,
   LowerCanvas_FillRect,
   Markdown.Control,
   proc_mdview_control,
