@@ -9438,7 +9438,7 @@ var
   NValue: Int64;
   TreeContainer: TAppTreeContainer;
   Sep: TATStringSeparator;
-  CharFrom, CharTo: atChar;
+  CharFrom, CharTo: WideChar;
   Kind: TEditorBracketKind;
   AllowedSymbols: string;
   Distance: integer;
