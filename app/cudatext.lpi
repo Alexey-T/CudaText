@@ -1810,6 +1810,9 @@
       <Item>
         <Name Value="EBadUTF8Text"/>
       </Item>
+      <Item>
+        <Name Value="EStringListError"/>
+      </Item>
     </Exceptions>
   </Debugging>
 </CONFIG>
