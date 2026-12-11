@@ -4303,19 +4303,8 @@ var
   bValue: boolean;
 begin
   ATEditorOptions.RenderSpaceBgAtLineEOL:=         Pos('n', s)=0;
-
-  {$if defined(LCLQt5) or defined(LCLQt6)}
-  ATEditorOptions.PreciseCalculationOfCharWidth:=  true;
-  {$else}
   ATEditorOptions.PreciseCalculationOfCharWidth:=  Pos('w', s)=0;
-  {$endif}
-
-  {$if defined(LCLGtk2) or defined(LCLGtk3)}
-  ATEditorOptions.TextoutNeedsOffsets:=            false;
-  {$else}
   ATEditorOptions.TextoutNeedsOffsets:=            Pos('o', s)>0;
-  {$endif}
-
   ATEditorOptions.CaretTextOverInvertedRect:=      Pos('c', s)>0;
   ATEditorOptions.EnableLigaturesOnLineWithCaret:= Pos('l', s)>0;
   ATEditorOptions.UnprintedWrapArrowAtEdge:=       Pos('W', s)>0;
