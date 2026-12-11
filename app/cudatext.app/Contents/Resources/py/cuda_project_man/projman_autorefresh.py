@@ -367,7 +367,14 @@ def focus_round_folders(cmd):
 
     items = tree_proc(cmd.tree, TREE_ITEM_ENUM_EX, 0) or []
     if items:
-        walk(items[0]['id'])
+        # a FOLDED anchor (the project caption node, items[0]) hides
+        # the whole tree: nothing below it is visible, so nothing is
+        # worth a scan - the same visibility rule the walk applies to
+        # every folder node and desired_folders applies to the anchor
+        # (its unfold schedules the reconcile which re-arms watches)
+        prop = tree_proc(cmd.tree, TREE_ITEM_GET_PROPS, items[0]['id'])
+        if prop and not prop.get('folded', True):
+            walk(items[0]['id'])
     return res
 
 

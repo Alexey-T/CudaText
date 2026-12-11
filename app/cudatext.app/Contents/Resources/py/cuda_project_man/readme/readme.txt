@@ -154,9 +154,25 @@ readme; the upgrade dialog's "Open documentation" button opens it.
 MENU STRUCTURE
 ------------------------------------------------------------------------------
 
-The context menu (right-click in the panel) is organized into sections.
+The context menu (right-click in the panel) has these floors:
 
-PROJECT FILE
+  - on the PROJECT row: the "Project file" submenu and, below it,
+    the "Project sessions" submenu;
+  - the COMMON commands of the clicked item, flat at the top (no
+    submenu to open);
+  - ONE "More actions" submenu with the rare commands;
+  - the PANEL commands flat at the bottom: Refresh, Favorites,
+    Project Manager options, plus Save project on the project row.
+
+When "Show toolbar" is off, the "Project file" and "Project sessions"
+submenus are added to EVERY row: the toolbar buttons are their other
+home, so those commands would be unreachable from the panel.
+
+On the PROJECT row the menu also has two commands that close the tab
+of another project: "Close tabs not belonging to project" and its
+"(no prompt)" variant.
+
+PROJECT FILE (project row submenu and toolbar [Project file] button)
   Create new empty project...
       Prompts for a save location, creates an empty .cuda-proj file with
       a session named "session1" inside it, and loads that session. Any
@@ -188,7 +204,9 @@ PROJECT FILE
 
   Save project
       Saves the current project in place (no dialog). Falls back to
-      Save project as... when the project has no file path yet.
+      Save project as... when the project has no file path yet. Also
+      at the bottom of the tree context menu, on the project row and
+      on an empty click only.
 
   Save project as...
       Prompts for a new file location and saves the project there. The
@@ -213,7 +231,7 @@ PROJECT FILE
       Edits project variables (Name=Value pairs, one per line) and the
       main file. Variables can be used in macros via {VarName}.
 
-ROOT NODES
+TOP OF THE MENU - PROJECT / LEVEL-1 NODE
   Add folder... / Add file...
       Adds a folder/file to the project's root list (a browse dialog
       opens).
@@ -224,22 +242,32 @@ ROOT NODES
       groups) / the folder of the current file / the folders of every
       opened tab (all tab groups), skipping duplicates - several tabs
       of one folder add it once.
+      These six Add* items act on the project, not on a nested node:
+      they are flat on the project row and on an empty click. A nested
+      file/folder does not show them, and the Favorites header does
+      not show them either (they have nothing to do with favorites;
+      they stay in the Plugins menu).
 
   Stop tracking this folder/file
       Removes the selected top-level entry from the project. The actual
       file or folder on disk is NOT deleted - it is simply no longer
       listed in the project. When you right-click a file inside a
-      tracked folder, the command walks up to the folder's root entry.
+      tracked folder, the command walks up to the folder's root entry
+      and lives in "More actions". On a level-1 node it comes AFTER the
+      node's own folder/file commands. It is greyed out on the project
+      row and on an empty click (there is no tracked node to remove).
 
   Clean up missing paths...
       Removes every root entry whose path no longer exists on disk
-      (e.g. deleted or moved folders), after a confirmation.
+      (e.g. deleted or moved folders), after a confirmation. Flat on
+      the project and on a level-1 node; in "More actions" for a
+      nested node. Greyed out while the project has no root entries.
 
-SELECTED FOLDER / SELECTED FILE (when a folder/file is right-clicked)
+TOP OF THE MENU - FOLDER / FILE (when a folder/file is right-clicked)
   New file... (Ctrl+N), New folder... (F7)
   Cut / Copy / Paste (Ctrl+X / Ctrl+C / Ctrl+V)
-  Copy path, Copy relative path
-  Rename... (F2), Duplicate...
+  Copy path
+  Rename... (F2)
   Delete (Del)
       Moves the file/folder to the OS trash (never deletes permanently)
       after a confirmation - see "DELETING AND TRASH SAFETY". This item
@@ -249,10 +277,33 @@ SELECTED FOLDER / SELECTED FILE (when a folder/file is right-clicked)
   Reveal in file manager
       Opens the folder of the clicked item in the OS file manager, with
       the item selected. For a path that no longer exists, opens its
-      parent folder.
+      parent folder. On the project row (and an empty click) it opens
+      the folder of the .cuda-proj file. This is the only command of
+      its kind - the old duplicate "Open containing folder" is gone.
   Open in default application, Set as main file (files only)
+
+  A dead (missing) node shows Copy path, Copy relative path and
+  Reveal in file manager: its path string is still known, so these
+  commands work even when the item is gone from the disk.
+
+MORE ACTIONS (one submenu, the rare commands)
+  The submenu has up to three groups, separated by lines: the root
+  verbs of a nested node, the object verbs, the project-wide verbs.
+  Copy relative path
+  Duplicate...
+  Add to ignore folders / Add to ignore files
+      Adds the clicked name to the ignore mask, so it stops appearing
+      in the tree scan.
   Properties... (Alt+Enter)
       Read-only info window (size, dates, ...).
+  Go to main file / Open main file
+      Highlights / opens the project's main file in the editor.
+  Go to file...
+      Shows the fuzzy-search list of every file in the project and
+      opens the chosen one. Right below "Open main file".
+  Stop tracking this folder/file, Clean up missing paths...
+      Only when a NESTED node is clicked: they act on the node's root
+      entry (see "TOP OF THE MENU - PROJECT / LEVEL-1 NODE").
 
 PROJECT SESSIONS (also on the toolbar button)
   Project session: <name>
@@ -296,29 +347,14 @@ PROJECT SESSIONS (also on the toolbar button)
       needed since old-format projects import their session
       automatically on first open.
 
-GENERAL (context menu top level)
+BOTTOM OF THE MENU (panel commands, flat)
+  Save project
+      Same item as the toolbar [Project file] menu (see above); shown
+      on the project row and on an empty click only, greyed out with
+      no project open.
+
   Refresh (F5)
       Re-reads the project file and refreshes the tree.
-
-  Show current file in project tree
-      Highlights the current editor file in the tree (same as the
-      toolbar button).
-
-  Go to file...
-      Opens a dialog to quickly jump to any file in the project tree.
-
-  Go to main file / Open main file
-      Highlights / opens the project's main file in the editor.
-
-  Open containing folder
-      Opens the folder of whatever is clicked: the folder of the
-      .cuda-proj file for the project row and an empty click (what
-      "Open project folder" does); the containing folder of a node,
-      file or folder, with the item selected (what "Reveal in file
-      manager" does). Visible for every click target.
-
-  Project sessions >
-      Same items as the toolbar sessions menu.
 
   Favorites >
       The bookmarks submenu: "Show Favorites window...", "Find
@@ -338,11 +374,13 @@ The toolbar (top of the panel) has these buttons, left to right:
 
   [Recent projects]  - shows the recent projects menu
   [Project file]     - shows the "Project file" menu: new/open/save/
-                      close project, recent projects, properties (the
-                      same items as the tree's context menu)
+                      close project, recent projects, properties
+                      (also on the project row of the context menu)
   ---
-  [Add folder]       - adds a folder to the project
-  [Add file]         - adds a file to the project
+  [Add to project]   - shows every "Add ..." command (folder, file,
+                      current file, all opened files, folders of the
+                      opened files) - the same items as the project
+                      row of the context menu
   ---
   [Project sessions] - shows the sessions menu
   [Show current file in project tree]
@@ -489,8 +527,8 @@ changed, stacked so that each one covers the gaps of the other:
 1. The LAZY triggers (below): a folder is re-read at the moments
    you interact with the tree. "Auto-refresh while the tree is
    used", zero cost while the tree is untouched.
-2. The FOLDER WATCHER ("Folder watcher", the "Default" mode is
-   on): CudaText's dirwatch API reports real disk changes of the
+2. The FOLDER WATCHER ("Folder watcher", the default "Auto" mode):
+   CudaText's dirwatch API reports real disk changes of the
    tree's OPEN folders the moment they happen - natively on Windows
    (ReadDirectoryChangesW), by the engine's own background poll on
    Linux/macOS and on Windows folders which reject the native API -
@@ -525,38 +563,30 @@ tree re-reads a folder from disk:
   keyboard navigation, app focus. One quick scandir per action;
   costs nothing while the tree is untouched.
 
-  "Folder watcher" - the event-driven half, a DROPDOWN with five
+  "Folder watcher" - the event-driven half, a DROPDOWN with four
   modes (the dirwatch mode API: every mode is served by the
   ENGINE, the plugin runs no watcher code of its own):
-  * "Default (CudaText \"ui_notif_mode\")" - follow the app's own
-    option "ui_notif_mode" (user.json): 'auto' (the app's default)
-    arms the watches with the poll fallback, 'native' arms them
-    native-only, 'poll' arms them polling. The app watches its
-    opened files the same way. The option applies LIVE: after the
-    app's "reload config" command (or an options-dialog Apply) the
-    engine MIGRATES every "Default" watch to the new mode on the
-    fly - no restart needed.
+  * "Auto" (the default) - the best watch available: instant
+    events from the native API on Windows, and the engine's own
+    background polling where that API cannot run - on non-Windows
+    systems (the whole mode runs as polling there) and for a folder
+    which rejects it (some network shares, SMB1 servers, a share
+    which drops offline). The native API is retried whenever the
+    watch is re-STARTed - the folder folded and unfolded again, a
+    watcher option edited - the engine does not probe the share on
+    a timer.
   * "Native only" - ReadDirectoryChangesW or nothing: a folder
     which cannot run the native API (some network shares) is not
     watched at all - it keeps the refresh-on-interaction and is
     retried by every tree change (the share may come back). And on
     non-Windows, where NO folder can run it, the API rejects the
     watch START itself - nothing is watched, and native-only never
-    silently degrades to polling. (A native watch runs even when
-    the app's "ui_notif_mode" is "poll": the watcher engine is
-    always there, whichever way the app watches its own files.)
-  * "Native with poll fallback" - the self-healing choice: a
-    folder which cannot run the native API is still watched, by the
-    engine's own background polling. The native API is retried
-    whenever the watch is re-STARTed - the folder folded and
-    unfolded again, a watcher option edited, or (for "Default"
-    watches) a live ui_notif_mode migration - the engine does not
-    probe the share on a timer.
+    silently degrades to polling.
   * "Poll only" - polling only, and the ENGINE does it: the native
     API is never tried, the engine's own watcher thread polls the
     watched folders at the "Poll interval" below and reports real
-    changes as events. This is also what "Default" resolves to on
-    non-Windows systems.
+    changes as events. On non-Windows this is also what "Auto"
+    gives.
   * "Disabled" - no watcher at all.
 
   "Poll interval, milliseconds" - the interval of the watcher's
@@ -656,7 +686,13 @@ documents' folders); the plugin's cap leaves the app its half.
   rows must not move under a gesture, but the change is real - the
   folder is queued the moment the tree is stable again (at the end
   of the drag, at the end of every applied scan, and at the head
-  of every tree-shape reconcile).
+  of every tree-shape reconcile). The end of a drag is read from
+  the drop event, from the mouse-up of the inner drag&drop (non-
+  Windows) and from the drag timer's "no mouse button" check (a
+  drop into another application, a cancelled drag), and a pump
+  point which still sees a gesture simply retries half a second
+  later - so a change made during a drag is applied when the drag
+  ends, in every watcher mode.
 - MODIFIED events (content saves) are ignored unless the tree is
   sorted by modification time or size - the only sorts a pure
   content save can move a row under (the watches are armed with a
@@ -665,25 +701,21 @@ documents' folders); the plugin's cap leaves the app its half.
   is what is answered.
 - Network folders which reject ReadDirectoryChangesW (SMB1
   servers, some NAS, a share which drops offline) are handled per
-  the watcher MODE: "Native with poll fallback" (and "Default"
-  with the app's ui_notif_mode='auto') lets the engine silently
-  degrade that one folder to its own background poll - the tree
-  keeps following the disk, and when the share comes back the
-  events heal (a reconnect's files arrive as one added-burst);
-  "Native only" drops such a watch instead - the folder keeps
-  the interaction triggers and is retried by every tree change.
+  the watcher MODE: "Auto" lets the engine silently degrade that
+  one folder to its own background poll - the tree keeps following
+  the disk, and when the share comes back the events heal (a
+  reconnect's files arrive as one added-burst); "Native only" drops
+  such a watch instead - the folder keeps the interaction triggers
+  and is retried by every tree change.
 - The watcher MODES are the engine's own watch modes (the dirwatch
-  mode API): "Default" STARTs the watches with DIRWMODE_DEFAULT
-  and the ENGINE resolves the app option "ui_notif_mode"
-  ('auto' is native with fallback, 'native' is native-only, 'poll'
-  is polling; on non-Windows the engine always resolves to
-  polling) - and re-resolves it LIVE: when the option changes at
-  runtime the engine migrates the "Default" watches to the new
-  mode itself, the plugin does nothing; "Native only", "Native with
-  poll fallback" and "Poll only" pass their DIRWMODE_* constant
-  directly, and the engine serves each mode itself. A switched
-  MODE re-STARTs the watches on the next reconcile (a tree change
-  or app focus).
+  mode API): "Auto" STARTs the watches with
+  DIRWMODE_NATIVE_FALLBACK (the engine degrades a folder which
+  rejects the native API to its own poll, and on non-Windows, where
+  the API does not exist, it runs the whole mode as polling);
+  "Native only" and "Poll only" pass DIRWMODE_NATIVE and
+  DIRWMODE_POLL directly, and the engine serves each mode itself.
+  A switched MODE re-STARTs the watches on the next reconcile (a
+  tree change or app focus).
 - A NATIVELY WATCHED folder needs no lazy re-scans: every change
   of the level already arrived as an instant event, so the click
   and keyboard-navigation triggers skip it ("the native skip").
@@ -977,7 +1009,7 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                         works" above. Default: on.
 
 
-  Folder watcher:       A dropdown with five modes. CudaText's
+  Folder watcher:       A dropdown with four modes. CudaText's
                         dirwatch API watches every node the tree
                         shows - the open (unfolded) folder levels
                         (natively on Windows:
@@ -990,23 +1022,20 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                         single-file watches - the Favorites section
                         included - and the plugin refreshes the
                         visible levels the moment the disk changes.
-                        "Default" follows the app option
-                        "ui_notif_mode" - live: after a config
-                        reload the engine migrates the watches to
-                        the new mode, no restart needed;
-                        "Native only" does not
-                        watch folders which reject the native API -
-                        and on non-Windows (where the API rejects
-                        the watch START itself) watches nothing at
-                        all; "Native with poll fallback" lets such
-                        folders be watched by the engine's own
-                        background polling, and retries the native
-                        API the next time the watch is re-armed (a
-                        fold/unfold, an option edit); "Poll only"
-                        never tries the native API - the engine's
-                        watcher thread polls the
-                        watched folders at the "Poll interval"
-                        below; "Disabled" watches nothing.
+                        "Auto" (the default) watches natively on
+                        Windows and falls back to the engine's own
+                        background polling where the native API is
+                        not available - a folder which rejects it,
+                        and every non-Windows system, where the
+                        mode runs as polling; "Native only" does
+                        not watch folders which reject the native
+                        API - and on non-Windows (where the API
+                        rejects the watch START itself) watches
+                        nothing at all; "Poll only" never tries the
+                        native API - the engine's watcher thread
+                        polls the watched folders at the "Poll
+                        interval" below; "Disabled" watches
+                        nothing.
                         Independent of the option above: either one
                         alone refreshes the tree, and the app-focus
                         round (the watcher's healing net) runs
@@ -1017,8 +1046,7 @@ panel context menu (at the bottom), or CudaText's Settings menu.
                         watches are kept (folder levels and
                         standalone files), the shallowest first.
                         See "How the folder auto-refresh works"
-                        above. Default: "Default (CudaText
-                        "ui_notif_mode")".
+                        above. Default: "Auto".
 
   Poll interval,
   milliseconds:         The interval of the watcher's POLL faces:
@@ -1165,7 +1193,7 @@ Startup
 
   - If the session belongs to the most-recent project, the project
     metadata is loaded and CudaText's session restore proceeds
-    normally — CudaText itself restores the last used session (it is
+    normally Â— CudaText itself restores the last used session (it is
     also recorded in the project file, so the project reopens with it
     later). No extra prompts, no session switching.
 
@@ -1185,7 +1213,7 @@ External session switch detection
   loaded or saved. If the app is switched to a session that does not
   belong to the open project (by another session-manager plugin, or a
   manual command), the plugin detaches from the project silently.
-  No tabs are closed, no default session is loaded — the other session
+  No tabs are closed, no default session is loaded Â— the other session
   simply takes over, and the project's saved sessions are protected
   from being overwritten by it. Session switches made by the Project
   Manager itself never trigger this.
@@ -1203,13 +1231,13 @@ Unsaved text when switching sessions or projects
 Old project format (automatic upgrade)
   Project files carry a "version" key (current format version: 2).
   Files created by older plugin versions have no version key. Such a
-  file is upgraded automatically when it is opened — no confirmation
+  file is upgraded automatically when it is opened Â— no confirmation
   is asked, the open is never blocked. First a backup of the original
   file is saved next to it:
-  "<file>.bak" (if that name is already taken, "<file>.<date>.bak" —
+  "<file>.bak" (if that name is already taken, "<file>.<date>.bak" Â—
   an existing backup is never overwritten); then the file is
   rewritten. The upgrade only ADDS missing standard keys ("nodes",
-  "vars", "mainfile", "unfold", "last_session", "version") — no
+  "vars", "mainfile", "unfold", "last_session", "version") Â— no
   existing content is removed. If the project contains sessions but no
   "last_session", the first session is used when it is opened.
 
@@ -1233,8 +1261,8 @@ Old project format (automatic upgrade)
 
   Old external-session workflow (automatic import). When the upgraded
   file has no internal sessions and no project was open before it was
-  opened — the typical situation of the old workflow, where the open
-  tabs belong to an external session like default.cuda-session — the
+  opened Â— the typical situation of the old workflow, where the open
+  tabs belong to an external session like default.cuda-session Â— the
   currently open tabs are saved into the project as its first internal
   session, so the session automatically becomes part of the project
   file. The tabs simply stay open; from now on they load with the
@@ -1248,18 +1276,18 @@ Old project format (automatic upgrade)
   (those tabs belong to that project, not this one) or when no tabs
   are open (an empty "session1" is created, as before). When the
   session cannot be written into the project file (read-only folder,
-  locked file), the empty "session1" is created as before — nothing
+  locked file), the empty "session1" is created as before Â— nothing
   is lost, the state is still saved into the external session file.
 
   Tip for the old external-session workflow: if a
   "<project>.cuda-session" file exists next to the project, a hint is
-  printed in the console panel — use "Import external session..." in
+  printed in the console panel Â— use "Import external session..." in
   the sessions menu to embed it into the project (useful when the
   sibling file holds a DIFFERENT tab set than the session that was
   imported automatically).
 
-  The full story of the v2 change — why it was needed, what bugs it
-  solved, and the breaking changes — is in the separate migration
+  The full story of the v2 change Â— why it was needed, what bugs it
+  solved, and the breaking changes Â— is in the separate migration
   guide upgrade_v2.txt (next to this readme, in the plugin's readme
   folder).
 

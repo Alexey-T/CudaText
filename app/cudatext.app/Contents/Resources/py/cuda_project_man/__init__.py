@@ -1235,10 +1235,43 @@ class Command:
     # events alone (mouse moves, on_drag_over) are not enough, the cursor is
     # often held STILL over a folder - exactly the case which must unfold
     DRAG_HOVER_TIMER_MS = 100
+    # delay of the one-shot retry of the deferred watcher-event pump: when
+    # the tree is STILL mid-gesture at a pump point, the events stay in
+    # _dirwatch_deferred and this timer tries again until the tree is
+    # stable (see _dirwatch_pump_soon). It is ALSO the grace of a drag-out
+    # whose drop event is still in flight (see _drag_out_released): one
+    # timer serves both, there is no second grace timer
+    DIRWATCH_PUMP_RETRY_MS = 500
+    #: time.monotonic() until which a kept dragged-out subject waits for
+    #: its pending drop event (0.0 = no grace). Set by
+    #: _end_drag_gesture(late=True), ended by the pump retry (see
+    #: _drag_out_released)
+    _drag_out_grace_until = 0.0
 
     title ="Project" # No _() here, the translation is offered in "translation template.ini".
     menuitems = (
         # item_caption, item_parent, item_types, item_action, item_hotkey
+        #
+        # The tree's right-click menu has these floors (see
+        # generate_context_menu):
+        #  - the "Project file" and "Project sessions" submenus on the
+        #    PROJECT row (top), and on every row while the toolbar is
+        #    hidden - the toolbar buttons are the other home of those
+        #    commands;
+        #  - the clicked item's common commands FLAT (parents "nodes",
+        #    "dir", "file", "projnode");
+        #  - ONE "More actions" submenu for the rare ones (parents
+        #    "dir_more", "file_more", "extra", and "nodes" items
+        #    which do not apply flat to the clicked node type);
+        #  - the panel commands FLAT at the bottom (parent ""):
+        #    Save project (project row / empty click), Refresh,
+        #    Favorites, Options.
+        # The "Project file" items (parent "proj") feed both the
+        # toolbar's [Project file] button and the context submenu
+        # (fill_project_file_menu is their single source). Every
+        # command still exists in the Plugins menu.
+
+        # ---- the toolbar's [Project file] menu
         (_("Create new empty project..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_new_project", ""),
         (_("Create new project from open tabs..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_save_session_as_project", ""),
         (_("Open project..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_open_project", ""),
@@ -1252,20 +1285,31 @@ class Command:
         ("-", "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Project properties..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_project_properties", ""),
 
-        # the Add* items are also offered on the tree's 'Favorites'
-        # section header (NODE_FAV): they act on the project, not on
-        # the selection - 'Stop tracking' and 'Clean up' stay away
-        # from it (they would walk up to its level-1, path-less self)
-        (_("Add folder..."), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.action_add_folder", ""),
-        (_("Add file..."), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.action_add_file", ""),
-        (_("Add current file"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_current_file", ""),
-        (_("Add all opened files"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_opened_files", ""),
-        (_("Add folder of current file"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_current_dir", ""),
-        (_("Add folders of all opened files"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_opened_dirs", ""),
+        # ---- flat top: the project / a root node. The Add* items act
+        # on the project, not on a nested node, so they are offered
+        # only on the project row and on an empty click - NOT on the
+        # Favorites header (they have nothing to do with favorites)
+        # and not on a nested node. 'Stop tracking' and 'Clean up' are
+        # flat on the project and on a level-1 node; for a nested node
+        # they go to "More actions" (they act on the node's root)
+        (_("Add folder..."), "nodes", [None, NODE_PROJECT], "cuda_project_man.action_add_folder", ""),
+        (_("Add file..."), "nodes", [None, NODE_PROJECT], "cuda_project_man.action_add_file", ""),
+        (_("Add current file"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_current_file", ""),
+        (_("Add all opened files"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_opened_files", ""),
+        ("-", "nodes", [None, NODE_PROJECT], "", ""),
+        (_("Add folder of current file"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_current_dir", ""),
+        (_("Add folders of all opened files"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_opened_dirs", ""),
+        ("-", "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
+        # a dead node has no disk item any more, but its path string is
+        # still known: the path commands work, they open the parent
+        # folder / copy the path
+        (_("Copy path"), "nodes", [NODE_BAD], "cuda_project_man.action_copy_path", ""),
+        (_("Reveal in file manager"), "nodes", [NODE_PROJECT, NODE_BAD], "cuda_project_man.action_focus_in_fileman", ""),
         ("-", "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Stop tracking this folder/file"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_remove_node", ""),
         (_("Clean up missing paths..."), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_remove_deleted_nodes", ""),
 
+        # ---- flat top: the clicked folder (common verbs only)
         (_("New file..."), "dir", [NODE_DIR], "cuda_project_man.action_new_file", S_CTRL_NAME + "+N"),
         (_("New folder..."), "dir", [NODE_DIR], "cuda_project_man.action_new_directory", "F7"),
         ("-", "dir", [NODE_DIR], "", ""),
@@ -1274,18 +1318,14 @@ class Command:
         (_("Paste"), "dir", [NODE_DIR], "cuda_project_man.action_paste", S_CTRL_NAME + "+V"),
         ("-", "dir", [NODE_DIR], "", ""),
         (_("Copy path"), "dir", [NODE_DIR], "cuda_project_man.action_copy_path", ""),
-        (_("Copy relative path") , "dir", [NODE_DIR], "cuda_project_man.action_copy_relative_path", ""),
         ("-", "dir", [NODE_DIR], "", ""),
         (_("Rename..."), "dir", [NODE_DIR], "cuda_project_man.action_rename", "F2"),
-        (_("Duplicate..."), "dir", [NODE_DIR], "cuda_project_man.action_duplicate", ""),
         (_("Delete"), "dir", [NODE_DIR], "cuda_project_man.action_delete_directory", "Del"),
         ("-", "dir", [NODE_DIR], "", ""),
         (_("Find in folder..."), "dir", [NODE_DIR], "cuda_project_man.action_find_in_directory", ""),
-        (_("Add to ignore folders"), "dir", [NODE_DIR], "cuda_project_man.action_ignore_dir", ""),
-        ("-", "dir", [NODE_DIR], "", ""),
         (_("Reveal in file manager"), "dir", [NODE_DIR], "cuda_project_man.action_focus_in_fileman", ""),
-        (_("Properties..."), "dir", [NODE_DIR], "cuda_project_man.action_get_properties", "Alt+Enter"),
 
+        # ---- flat top: the clicked file (common verbs only)
         (_("Open in default application"), "file", [NODE_FILE], "cuda_project_man.action_open_def", ""),
         (_("Set as main file"), "file", [NODE_FILE], "cuda_project_man.action_set_as_main_file", ""),
         ("-", "file", [NODE_FILE], "", ""),
@@ -1294,29 +1334,40 @@ class Command:
         (_("Paste"), "file", [NODE_FILE], "cuda_project_man.action_paste", S_CTRL_NAME + "+V"),
         ("-", "file", [NODE_FILE], "", ""),
         (_("Copy path"), "file", [NODE_FILE], "cuda_project_man.action_copy_path", ""),
-        (_("Copy relative path"), "file", [NODE_FILE], "cuda_project_man.action_copy_relative_path", ""),
         ("-", "file", [NODE_FILE], "", ""),
         (_("Rename..."), "file", [NODE_FILE], "cuda_project_man.action_rename", "F2"),
-        (_("Duplicate..."), "file", [NODE_FILE], "cuda_project_man.action_duplicate", ""),
         (_("Delete"), "file", [NODE_FILE], "cuda_project_man.action_delete_file", "Del"),
-        (_("Add to ignore files"), "file", [NODE_FILE], "cuda_project_man.action_ignore_file", ""),
         ("-", "file", [NODE_FILE], "", ""),
         (_("Reveal in file manager"), "file", [NODE_FILE], "cuda_project_man.action_focus_in_fileman", ""),
-        (_("Properties..."), "file", [NODE_FILE], "cuda_project_man.action_get_properties", "Alt+Enter"),
 
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
+        # ---- the single "More actions" submenu (rare object verbs)
+        (_("Copy relative path"), "dir_more", [NODE_DIR], "cuda_project_man.action_copy_relative_path", ""),
+        (_("Duplicate..."), "dir_more", [NODE_DIR], "cuda_project_man.action_duplicate", ""),
+        (_("Add to ignore folders"), "dir_more", [NODE_DIR], "cuda_project_man.action_ignore_dir", ""),
+        (_("Properties..."), "dir_more", [NODE_DIR], "cuda_project_man.action_get_properties", "Alt+Enter"),
+
+        (_("Copy relative path"), "file_more", [NODE_FILE], "cuda_project_man.action_copy_relative_path", ""),
+        (_("Duplicate..."), "file_more", [NODE_FILE], "cuda_project_man.action_duplicate", ""),
+        (_("Add to ignore files"), "file_more", [NODE_FILE], "cuda_project_man.action_ignore_file", ""),
+        (_("Properties..."), "file_more", [NODE_FILE], "cuda_project_man.action_get_properties", "Alt+Enter"),
+
+        # a dead node's path string is still known (see the flat items
+        # above); its file-type verbs are not
+        (_("Copy relative path"), "dir_more", [NODE_BAD], "cuda_project_man.action_copy_relative_path", ""),
+
+        (_("Go to main file"), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.goto_main", ""),
+        (_("Open main file"), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.open_main", ""),
+        (_("Go to file..."), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.menu_goto", ""),
+
+        # ---- the project row's own commands (flat, project row only)
+        (_("Close tabs not belonging to project"), "projnode", [NODE_PROJECT], "cuda_project_man.close_foreign_tabs", ""),
+        (_("Close tabs not belonging to project (no prompt)"), "projnode", [NODE_PROJECT], "cuda_project_man.close_foreign_tabs_force", ""),
+
+        # ---- flat bottom: the panel commands (Save project is added
+        # from its "proj" item, so the toolbar menu and the tree menu
+        # share one source)
         (_("Refresh"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_refresh", "F5"),
-        (_("Show current file in project tree"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.sync_to_ed", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
-        (_("Go to file...")  , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_go_to_file", ""),
-        (_("Go to main file"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.goto_main", ""),
-        (_("Open main file"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.open_main", ""),
-        (_("Open containing folder"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_open_containing_folder", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
-        (_("Project sessions"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "sessions_submenu", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Favorites"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "favorites_submenu", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Project Manager options..."), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_config", ""),
     )
 
@@ -1374,36 +1425,32 @@ class Command:
         # (with the visible levels re-read) on return; native watches
         # stay armed. The values (a dropdown in the options dialog)
         # map to the API's DIRWMODE_* modes:
-        # - 'default' - DIRWMODE_DEFAULT: the engine resolves the
-        #   app's own "ui_notif_mode" option ('auto' = native with
-        #   poll fallback, 'native' = native only, 'poll' = polling;
-        #   non-Windows always polls - the app itself polls there).
-        #   A LATER edit of the app option applies live: the app
-        #   re-applies it on every config reload (the "reload
-        #   config" command, an options-dialog Apply) and the engine
-        #   MIGRATES the DEFAULT watches to the new mode on the fly
-        #   (MigrateDefaultWatches in proc_dirwatch.pas) - no
-        #   restart, and no plugin action either
+        # - 'native_fallback' (the dropdown's "Auto", the default) -
+        #   DIRWMODE_NATIVE_FALLBACK: native events where the API
+        #   works, and the engine's own background poll where it does
+        #   not - a folder which rejects ReadDirectoryChangesW (some
+        #   network shares, SMB1 servers), and EVERY watch on
+        #   non-Windows, where the engine turns the whole mode into a
+        #   poll watch (the API does not exist there). The native API
+        #   is retried whenever the watch is re-STARTed - a
+        #   fold/unfold, an option edit - the engine does not probe
+        #   the share on a timer. The plugin never reads the app's
+        #   "ui_notif_mode" option.
         # - 'native' - DIRWMODE_NATIVE, native or nothing: on
         #   non-Windows START returns False and nothing is watched;
         #   a Windows folder which rejects ReadDirectoryChangesW
         #   fails the START (or dies with a DIRWEVENT_ERROR event
         #   later) and keeps the interaction triggers until the next
         #   reconcile retries it
-        # - 'native_fallback' - DIRWMODE_NATIVE_FALLBACK, the
-        #   self-healing choice (a folder which cannot run native
-        #   degrades to the engine's own poll; the native API is
-        #   retried whenever the watch is re-STARTed - a
-        #   fold/unfold, an option edit, a live ui_notif_mode
-        #   migration - the engine does not probe the share on a
-        #   timer; non-Windows runs the whole mode as poll)
         # - 'poll' - DIRWMODE_POLL: the engine's watcher thread
         #   time-stamp-polls every watch (a folder level = one
         #   listing per interval, a single-file watch = one quick
         #   query per file), the native API is never tried
         # - 'disabled' - no watcher at all; the lazy interaction
         #   triggers are the whole story
-        "watcher_mode": "default",
+        # Old configs which still say 'default' load as 'Auto'
+        # (projman_dirwatch.mode_of).
+        "watcher_mode": "native_fallback",
         # the interval of the watcher's POLL faces, milliseconds -
         # used wherever watching runs by polling: the 'poll' watcher
         # mode, non-Windows systems, and Windows folders which
@@ -1465,6 +1512,7 @@ class Command:
     h_menu = None
     h_menu_cfg = None
     h_menu_pfile = None
+    h_menu_add = None
     #: (button handle, icon file name) of the toolbar's icon buttons, in
     #: button order; filled in init_form_main, re-filled by
     #: toolbar_icons_load() (also on a UI theme change, when a default
@@ -1654,7 +1702,7 @@ class Command:
         # _tree_drag_press: (x, y, item_handle) of the mouse-down, or None
         # _tree_drag_mode: None | 'inner' ('inner' = inner drag&drop tracked by
         #   mouse events; only used on OS-es without the OLE drag-out)
-        # _tree_drop_target: item handle currently highlighted as drop target
+        # _tree_drop_target: item handle remembered as the drop target
         # _tree_drag_sel: selection to restore when a drag is cancelled
         # _tree_drag_bounds: (w, h) of the tree control, cached at drag start
         # _tree_hover_item/_tree_hover_time: unfold-on-hover state: the node
@@ -1897,9 +1945,11 @@ class Command:
             # separate "Save project" button is gone, both commands
             # live in this menu now
             (_('Project file'), 'cuda_project_man.menu_project_file', 'open.png'),
-            # '-' separator and 'Remove node' (del.png) buttons were here
-            (_('Add folder'), 'cuda_project_man.action_add_folder', 'add-dir.png'),
-            (_('Add file'), 'cuda_project_man.action_add_file', 'add-file.png'),
+            # '-' separator and 'Remove node' (del.png) buttons were here.
+            # ONE "Add" button: its menu holds every "Add ..." command
+            # (the same items as the project row of the tree menu), so
+            # no add command is lost behind a second button
+            (_('Add to project'), 'cuda_project_man.menu_add', 'add-dir.png'),
             (_('Project sessions'), 'cuda_project_man.menu_cfg', 'sessions.png'),
             (_('Show current file in project tree'), 'cuda_project_man.sync_to_ed', 'locate.png'),
             (_('Favorites (bookmarks)'), 'cuda_project_man.favorites_show', 'star.png'),
@@ -2519,7 +2569,7 @@ class Command:
         return bool(props and props.get('data', ''))
 
     def _tree_drag_update(self, x, y):
-        """Inner drag: highlight the drop target under the cursor."""
+        """Inner drag: remember the drop target under the cursor."""
         # feed the unfold-on-hover state machine; its timer checks the
         # hover timeout, so the cursor may also be held still over a folder
         self._drag_hover_move(x, y)
@@ -2530,17 +2580,12 @@ class Command:
         src_item = press[2] if press else None
         target = item if item and src_item and \
             self._drop_kind(src_item, item) else None
-        if target == self._tree_drop_target:
-            return
-
+        # NEVER touch the selection here: the tree is multi-select, so a
+        # select ADDS the hovered row and leaves it painted after the
+        # cursor moved on (user request: no highlight while dragging).
+        # The target is remembered for the drop; the dragged node stays
+        # selected exactly as it was at drag start.
         self._tree_drop_target = target
-        if target:
-            tree_proc(self.tree, TREE_ITEM_SELECT, target)
-        else:
-            # keep the dragged node selected, like OS file managers do
-            sel = src_item if src_item else self._tree_drag_sel
-            if sel:
-                tree_proc(self.tree, TREE_ITEM_SELECT, sel)
 
     #---------------------------------------------------------------------
     # unfold-on-hover during a drag&drop (any drag which hovers the tree:
@@ -2560,6 +2605,76 @@ class Command:
         self._tree_hover_time = time.time()
         timer_proc(TIMER_START, DRAG_HOVER_TIMER_CALLBACK,
                    self.DRAG_HOVER_TIMER_MS, tag='projman_drag_hover')
+
+    def _end_drag_gesture(self, late=False):
+        """The drag&drop gesture is OVER: forget the drag state and
+        queue the watcher events the gesture deferred (see
+        _dirwatch_pump_deferred). The callers are the places where the
+        end of a drag really becomes visible: the drop event
+        (form_drop_files: a drop onto the panel, our own or one from
+        the OS file manager), tree_mouse_up (the mouse-tracked inner
+        drag&drop of non-Windows), and the hover timer's "no mouse
+        button pressed anymore" check (the Windows OLE drag-out
+        delivers no mouse-up to the tree, and a drag dropped into
+        another application delivers no drop event here).
+
+        `late=True` is the hover timer's call: the drop event may still
+        be in flight (the OLE round-trip fires it right after DoDragDrop
+        returns, and a window timer can be dispatched between the button
+        release and that event), so the dragged-out subject is KEPT for
+        one grace window (see _drag_out_released) - clearing it here
+        would make form_drop_files reject its own drag ("dropped paths
+        do not match"). The pump retry timer ends that grace; the pump
+        runs then. So a drop into another application is still applied:
+        the retry clears the stale subject and queues the deferred
+        events."""
+        self._tree_drag_mode = None
+        self._tree_drop_target = None
+        self._tree_drag_sel = None
+        self._drag_hover_end()
+        if late and self._tree_drag_out_item:
+            self._drag_out_grace_until = (time.monotonic()
+                                         + self.DIRWATCH_PUMP_RETRY_MS
+                                         / 1000.0)
+            self._dirwatch_pump_soon()
+            return
+        self._tree_drag_out_item = None
+        self._tree_drag_out_path = ''
+        self._drag_out_grace_until = 0.0
+        self._dirwatch_pump_deferred()
+
+    def _drag_out_settle(self):
+        """Forget the dragged-out subject once it is STALE (see
+        _drag_out_released): the drop event it waited for never came.
+        Called from every place which ASKS whether the tree is
+        blocked, so a stopped or missed pump retry can never leave the
+        subject - and with it the whole auto-refresh - blocked
+        forever."""
+        if self._tree_drag_out_item and self._drag_out_released():
+            self._tree_drag_out_item = None
+            self._tree_drag_out_path = ''
+            self._drag_out_grace_until = 0.0
+
+    def _drag_out_released(self):
+        """True when a kept dragged-out subject is STALE: no drag runs
+        right now, no mouse button is down, and its post-release grace
+        (DIRWATCH_PUMP_RETRY_MS, started by _end_drag_gesture(late=True))
+        passed. This is the path of a node dropped into another
+        application or of a cancelled drag-out: no drop event reaches
+        the panel, so nothing else clears the subject."""
+        if not self._tree_drag_out_item:
+            return False
+        if self._tree_drag_mode or self._drag_hover_kind:
+            return False
+        if time.monotonic() < self._drag_out_grace_until:
+            return False
+        try:
+            state = app_proc(PROC_GET_KEYSTATE, '')
+            if 'L' in state or 'R' in state:
+                return False
+        except Exception:
+            pass
+        return True
 
     def _drag_hover_end(self):
         """End the tracked drag-hover session (drag ended, was dropped,
@@ -2585,9 +2700,9 @@ class Command:
 
     def _drag_hover_tick(self, tag='', info=''):
         """Timer tick of a drag-hover session: runs the unfold-on-hover
-        state machine, and for the Windows inner drag&drop (OLE round-trip
-        of our own drag-out) highlights the drop target under the cursor,
-        like the mouse-tracked inner drag&drop does on other OS-es."""
+        state machine. It never touches the tree SELECTION: no row is
+        highlighted while a drag is in progress, and so no row stays
+        painted after the cursor moved away."""
         kind = self._drag_hover_kind
         if kind is None:
             return
@@ -2603,7 +2718,12 @@ class Command:
             # sessions of drags which never hovered the panel at all)
             state = app_proc(PROC_GET_KEYSTATE, '')
             if 'L' not in state and 'R' not in state:
-                self._drag_hover_end()
+                # the drag is over: dropped somewhere, or cancelled.
+                # This is the only end-of-drag signal a Windows drag-out
+                # gets when nothing accepts the drop (its OLE round-trip
+                # delivers no mouse-up to the tree); `late` keeps the
+                # dragged-out subject for a possible pending drop event
+                self._end_drag_gesture(late=True)
                 return
 
         pos = self._drag_hover_pos
@@ -2614,15 +2734,6 @@ class Command:
         item = tree_proc(self.tree, TREE_FIND_BY_COORD, 0, -1,
                          '{},{}'.format(pos[0], pos[1]))
         item = item if self._hover_item_allowed(item) else None
-
-        # Windows inner drag&drop: highlight the drop target, like
-        # _tree_drag_update does for the mouse-tracked inner drag&drop
-        if kind == 'ole' and self._drag_hover_self and \
-          self._tree_drag_out_item:
-            sel = item if item else self._tree_drag_out_item
-            if tree_proc(self.tree, TREE_ITEM_GET_PROPS, sel) and \
-              tree_proc(self.tree, TREE_ITEM_GET_SELECTED) != sel:
-                tree_proc(self.tree, TREE_ITEM_SELECT, sel)
 
         if item != self._tree_hover_item:
             self._tree_hover_item = item
@@ -2643,7 +2754,7 @@ class Command:
         """Is the hovered node a candidate for the unfold-on-hover?
         - inner drag&drop (mouse-tracked, or the OLE round-trip of our own
           drag-out): only nodes which are a valid drop target for the
-          dragged node (same rule as the drop-target highlighting);
+          dragged node (same rule as the drop-target hit-test);
         - files dragged in from the OS file manager: any node (such a drop
           adds them to the project; the unfold is a navigation preview,
           like in OS file managers)."""
@@ -2917,8 +3028,13 @@ class Command:
         self._drag_hover_self = bool(data.get('self_drag', False))
 
         if x < 0 or y < 0:
-            # the drag left the panel form (OLE DragLeave)
+            # the drag left the panel form (OLE DragLeave): no rows can
+            # move under the cursor here anymore - try the deferred
+            # events (a self drag-out keeps them deferred until its drop
+            # or until the pump retry ends its grace, see
+            # _drag_out_released)
             self._drag_hover_end()
+            self._dirwatch_pump_deferred()
             return
         pos = self._form_to_tree_coord(x, y)
         if pos is None:
@@ -2961,6 +3077,11 @@ class Command:
             return
         # any drop onto the panel ends the tracked drag-hover session
         self._drag_hover_end()
+        # the drop itself runs now (its handlers may show confirmation
+        # dialogs): a pending deferred-event retry must not start a scan
+        # whose rows would move under that dialog - _end_drag_gesture at
+        # the end of the drop pumps the events again
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
 
         if isinstance(data, dict):
             files_str = str(data.get('files', ''))
@@ -2978,6 +3099,7 @@ class Command:
         if not files_str:
             # loud: a drop event without files is a bug, don't ignore it
             msg_status(_('Project Manager: drop event without files'))
+            self._end_drag_gesture()
             return
 
         if self_drag:
@@ -2993,8 +3115,15 @@ class Command:
                 self._tree_drag_out_path = ''
                 msg_status(_('Project Manager: inner drop ignored, dropped paths do not match the dragged node: ') +
                            files_str.replace(chr(1), ', '))
+                # the gesture is over whatever the drop did: queue the
+                # watcher events it deferred
+                self._end_drag_gesture()
                 return
             self._do_panel_self_drop(x, y)
+            # the gesture is over: forget the drag state and queue the
+            # watcher events it deferred (unless the drop ran a full
+            # refresh, which already dropped them - it re-read the tree)
+            self._end_drag_gesture()
             return
 
         added = []
@@ -3031,6 +3160,8 @@ class Command:
             msg_status(_('Cannot add dropped paths to the project') + ': ' +
                        received + detail)
         # a folder opened above keeps its own "Folder opened: ..." status
+        # the drop ended the gesture: queue the events it deferred
+        self._end_drag_gesture()
 
     def _do_panel_self_drop(self, x, y):
         """A node dragged out of the tree was dropped back onto this panel
@@ -3082,8 +3213,8 @@ class Command:
         # calls ClearMultiSelection(True) -> Selected := nil), while
         # Ctrl+click leaves the focus where it was. Without this
         # fallback a Shift+click selection had NO current node at all:
-        # the context menu lost its "Selected file/folder" sections and
-        # every command keyed on the current node was dead. Fall back to
+        # the context menu lost its file/folder commands and every
+        # command keyed on the current node was dead. Fall back to
         # the last node of the multi-selection (the chain is in display
         # order, so this is the bottom node of the range - the clicked
         # node when the range goes downward).
@@ -3135,72 +3266,204 @@ class Command:
 
         menu_all = self.h_menu
         menu_proc(menu_all, MENU_CLEAR)
-        menu_proj = self.add_context_menu_node(menu_all, "0", _("Project file"))
-        menu_nodes = self.add_context_menu_node(menu_all, "0", _("Root nodes"))
-        if node_type == NODE_FILE:
-            menu_file = self.add_context_menu_node(menu_all, "0", _("Selected file"))
-        if node_type == NODE_DIR:
-            menu_dir = self.add_context_menu_node(menu_all, "0", _("Selected folder"))
+        has_items = False
+        last_sep = False
 
-        # the "Project file" items are filled by the single shared
-        # source (the toolbar's [Project file] button uses it too);
-        # the loop below skips them
-        self.fill_project_file_menu(menu_proj)
+        def item_enabled(item):
+            # commands which cannot act on the CURRENT click target are
+            # greyed out (they would print a hint or do nothing at all)
+            action = item[3]
+            if action == "cuda_project_man.action_remove_node":
+                # needs a tracked node: an empty click and the project
+                # row have none (action_remove_node returns silently)
+                return node_type in (NODE_DIR, NODE_FILE, NODE_BAD)
+            if action == "cuda_project_man.action_remove_deleted_nodes":
+                # nothing to clean up while the root list is empty
+                # (no project open, or a project with no nodes yet)
+                return bool(self.project.get('nodes'))
+            if action in ("cuda_project_man.close_foreign_tabs",
+                          "cuda_project_man.close_foreign_tabs_force"):
+                # the commands return at once with no project nodes
+                return bool(self.project.get('nodes'))
+            if action == "cuda_project_man.action_focus_in_fileman" \
+                    and node_type in (None, NODE_PROJECT):
+                # neither an empty click nor the project row has a disk
+                # path: both reveal the PROJECT folder (greyed with no
+                # project)
+                return bool(self.project_file_path)
+            return True
 
-        for item in self.menuitems:
-            item_caption = item[0]
-            item_parent = item[1]
-            item_types = item[2]
-            item_action = item[3]
-            item_hotkey = item[4]
-            if node_type not in item_types:
-                continue
-            if item_parent == "proj":
-                continue
+        def add_item(parent_menu, item):
+            nonlocal last_sep
+            caption, action, hotkey = item[0], item[3], item[4]
+            if action in ("sessions_submenu", "favorites_submenu"):
+                action = ""
+            mid = self.add_context_menu_node(parent_menu, action, caption)
+            if hotkey:
+                menu_proc(mid, MENU_SET_HOTKEY, hotkey)
+            if not item_enabled(item):
+                menu_proc(mid, MENU_SET_ENABLED, command=False)
+            if parent_menu is menu_all:
+                last_sep = False
+            return mid
 
+        def add_sep():
+            nonlocal last_sep
+            if has_items and not last_sep:
+                menu_proc(menu_all, MENU_ADD, caption='-')
+                last_sep = True
+
+        def item_ok(item):
+            action = item[3]
             # no disk deletion for top-level nodes - see the comment
             # at sel_is_root_node above; the ignore commands are skipped
             # for them for the same reason: ignore masks filter only
             # the disk enumeration, they cannot hide a root node (which
             # comes from the project's node list - 'Stop tracking' is
             # the command for those)
-            if sel_is_root_node and item_action in (
+            if sel_is_root_node and action in (
                     "cuda_project_man.action_delete_file",
                     "cuda_project_man.action_delete_directory",
                     "cuda_project_man.action_ignore_dir",
                     "cuda_project_man.action_ignore_file"):
-                continue
-            if sel_in_favs and item_action in (
+                return False
+            if sel_in_favs and action in (
                     "cuda_project_man.action_delete_file",
                     "cuda_project_man.action_delete_directory",
                     "cuda_project_man.action_remove_node",
                     "cuda_project_man.action_ignore_dir",
                     "cuda_project_man.action_ignore_file"):
+                return False
+            return True
+
+        def nodes_to_more(action):
+            # 'Stop tracking' / 'Clean up' are the verbs of the project
+            # and of a LEVEL-1 node; a nested node is untracked with
+            # its root, so they are rare there -> More actions
+            if action in ("cuda_project_man.action_remove_node",
+                          "cuda_project_man.action_remove_deleted_nodes"):
+                return not (node_type in (None, NODE_PROJECT)
+                            or sel_is_root_node)
+            return False
+
+        def add_flat_group(parent):
+            # one group per visible run between the table's "-" items;
+            # an empty group (all its items are hidden or moved to
+            # "More actions") adds no separator
+            nonlocal has_items
+            groups = [[]]
+            for item in self.menuitems:
+                if item[1] != parent:
+                    continue
+                if node_type not in item[2]:
+                    continue
+                if item[0] == "-":
+                    if groups[-1]:
+                        groups.append([])
+                    continue
+                if not item_ok(item):
+                    continue
+                if parent == "nodes" and nodes_to_more(item[3]):
+                    continue
+                groups[-1].append(item)
+            for group in groups:
+                if not group:
+                    continue
+                add_sep()
+                for item in group:
+                    add_item(menu_all, item)
+                    has_items = True
+
+        # top floor: the 'Project file' and 'Project sessions'
+        # submenus. They are always on the PROJECT row; while the
+        # toolbar is hidden they are on EVERY row - the toolbar
+        # [Project file] / [Project sessions] buttons are the other
+        # home of those commands, and without them the commands would
+        # be unreachable from the panel.
+        top_project_menus = (node_type == NODE_PROJECT) \
+            or (not self.options.get('toolbar', True))
+        if top_project_menus:
+            mid = self.add_context_menu_node(menu_all, "", _("Project file"))
+            self.fill_project_file_menu(mid)
+            last_sep = False
+            mid = self.add_context_menu_node(menu_all, "", _("Project sessions"))
+            self.fill_sessions_menu(mid)
+            has_items = True
+            last_sep = False
+
+        # the clicked item's OWN verbs first (dir/file), then the
+        # project-level verbs: for a level-1 node 'Stop tracking' and
+        # 'Clean up' come after the node's folder/file commands, not
+        # above them. The project row and an empty click run no
+        # dir/file group, so they still start with the Add* items.
+        for parent in ("dir", "file", "nodes"):
+            add_flat_group(parent)
+
+        # one "More actions" submenu: the same table, rare parents and
+        # the level-1-only commands of a nested node. Three runs, with
+        # a separator between them (the node's root verbs, the object
+        # verbs, the project-wide ones)
+        more_nodes = []
+        more_obj = []
+        more_extra = []
+        for item in self.menuitems:
+            if node_type not in item[2]:
                 continue
+            if item[0] == "-":
+                continue
+            if not item_ok(item):
+                continue
+            if item[1] == "nodes":
+                if nodes_to_more(item[3]):
+                    more_nodes.append(item)
+            elif item[1] in ("dir_more", "file_more"):
+                more_obj.append(item)
+            elif item[1] == "extra":
+                more_extra.append(item)
 
-            if item_parent == "nodes":
-                menu_use = menu_nodes
-            elif item_parent == "file":
-                menu_use = menu_file
-            elif item_parent == "dir":
-                menu_use = menu_dir
-            else:
-                menu_use = menu_all
+        more_runs = [run for run in (more_nodes, more_obj, more_extra) if run]
 
-            if item_action in ("sessions_submenu", "favorites_submenu"):
-                action = ""
-            else:
-                action = item_action
+        if more_runs:
+            add_sep()
+            menu_more = self.add_context_menu_node(
+                menu_all, "", _("More actions"))
+            for index, run in enumerate(more_runs):
+                if index:
+                    menu_proc(menu_more, MENU_ADD, caption='-')
+                for item in run:
+                    add_item(menu_more, item)
+            has_items = True
+            last_sep = False
 
-            menu_added = self.add_context_menu_node(menu_use, action, item_caption)
+        # the project row's own commands (close the foreign tabs)
+        add_flat_group("projnode")
 
-            if item_hotkey:
-                menu_proc(menu_added, MENU_SET_HOTKEY, item_hotkey)
+        def add_by_action(action, fill=None, enabled=None):
+            nonlocal has_items
+            for item in self.menuitems:
+                if item[3] != action:
+                    continue
+                mid = add_item(menu_all, item)
+                if fill:
+                    fill(mid)
+                if enabled is not None and not enabled:
+                    menu_proc(mid, MENU_SET_ENABLED, command=False)
+                has_items = True
+                return
 
-            if item_action == "sessions_submenu":
-                self.fill_sessions_menu(menu_added)
-            elif item_action == "favorites_submenu":
-                self.fill_favorites_menu(menu_added)
+        # bottom floor: the panel commands, flat. 'Save project' is the
+        # same item as the toolbar [Project file] menu uses; it acts on
+        # the project FILE, so it is offered only on the project row
+        # and on an empty click (greyed with no project open)
+        add_sep()
+        if node_type in (None, NODE_PROJECT):
+            add_by_action("cuda_project_man.action_save_project",
+                          enabled=bool(self.project_file_path))
+        add_by_action("cuda_project_man.action_refresh")
+        add_sep()
+        add_by_action("favorites_submenu", fill=self.fill_favorites_menu)
+        add_sep()
+        add_by_action("cuda_project_man.action_config")
 
     @staticmethod
     def node_ordering(node):
@@ -3355,6 +3618,13 @@ class Command:
             os.spawnvp(os.P_WAIT, 'xdg-open', ('xdg-open', Path(sfn).as_uri()))
 
     def action_focus_in_fileman(self):
+        # the project row and an empty click have no disk item: reveal
+        # the PROJECT folder (what "Open project folder" does). The old
+        # separate "Open containing folder" command did exactly this
+        # routing, it was removed as a duplicate.
+        if self.get_node_type() in (None, NODE_PROJECT):
+            self.action_open_project_folder()
+            return
         fn = self.get_location_by_index(self.selected)
         sfn = str(fn)
         # a path that no longer exists (a dead node) cannot be selected
@@ -3383,20 +3653,6 @@ class Command:
             #Linux and others
             if os.spawnvp(os.P_WAIT, 'dbus-send', ('dbus-send', '--session', '--dest=org.freedesktop.FileManager1', '--type=method_call', '--print-reply', '/org/freedesktop/FileManager1', 'org.freedesktop.FileManager1.ShowItems', 'array:string:'+fn.as_uri(), 'string:')):
                 os.spawnvp(os.P_WAIT, 'xdg-open', ('xdg-open', fn.parent.as_uri()))
-
-    def action_open_containing_folder(self):
-        """Context menu "Open containing folder" (visible for the
-        project, root nodes, files, folders and an empty click):
-        opens the folder that CONTAINS the clicked thing in the OS
-        file manager. The project row (and an empty click) open the
-        folder of the .cuda-proj file - what "Open project folder"
-        does; a node/file/folder reveals itself in its containing
-        folder - what "Reveal in file manager" does."""
-        node_type = self.get_node_type()
-        if node_type in (None, NODE_PROJECT):
-            self.action_open_project_folder()
-        else:
-            self.action_focus_in_fileman()
 
     def action_rename(self):
         location = Path(self.get_location_by_index(self.selected))
@@ -3807,14 +4063,10 @@ class Command:
         self._clip_paths_text(convert)
 
     def action_copy_path(self):
-        def convert(file_path):
-            proj_path = os.path.dirname(self.project_file_path or '')
-            if not proj_path:
-                return ''
-            if file_path.startswith(proj_path+os.sep):
-                file_path = file_path[len(proj_path)+1:]
-            return file_path
-        self._clip_paths_text(convert)
+        # "Copy path" copies the FULL path; the relative form is the
+        # separate "Copy relative path" command. (This used to strip
+        # the project folder, i.e. it was a second relative-path copy.)
+        self._clip_paths_text(str)
 
     def _clip_paths(self):
         """Valid paths of the selection for the clipboard. One path is
@@ -4619,6 +4871,7 @@ class Command:
           rows (_ar_applying) - the tree_on_unfold hook of the
           programmatic unfolds below must not re-refill levels being
           filled."""
+        self._drag_out_settle()
         if not self.tree:
             return True
         if self._tree_drag_mode or self._tree_drag_out_item:
@@ -5350,6 +5603,7 @@ class Command:
         self._ar_breaker = None
         self._ar_scan = None
         self._dirwatch_deferred = None
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
         # a full refresh re-reads every visible level from disk: the
         # suspend gap's changes are covered by its own result, no
         # forced heal round is needed anymore
@@ -5364,11 +5618,10 @@ class Command:
         the CURRENT tree (the event-driven auto-refresh trigger,
         INDEPENDENT of the 'autorefresh' interaction triggers - see
         projman_dirwatch: every mode but 'disabled' arms ENGINE
-        watches through the dir_watch4 mode API - 'default' passes
-        DIRWMODE_DEFAULT and the engine resolves the app's own
-        "ui_notif_mode", 'native'/'native_fallback'/'poll' pass
-        their DIRWMODE_* constant; the engine's watcher thread does
-        every poll, the plugin runs no timer of its own). Runs at
+        watches through the dir_watch4 mode API - 'native_fallback'
+        ("Auto", the default), 'native' and 'poll' pass their
+        DIRWMODE_* constant; the engine's watcher thread does every
+        poll, the plugin runs no timer of its own). Runs at
         every tree shape change (full refresh, fold/unfold
         debounced, options apply, panel init) and at the head of
         every app-focus round - which also makes it the RESUME half
@@ -5447,17 +5700,50 @@ class Command:
         is bypassed, the breaker is respected) at the three points
         where the tree becomes stable again: the head of every stable
         reconcile (shape changes, the app-focus round), the end of a
-        drag (tree_mouse_up), and the end of every applied scan
-        (_autorefresh_pump). While the tree is STILL unstable the
-        set stays deferred - nothing is lost."""
+        drag (_end_drag_gesture: the drop event, tree_mouse_up, and the
+        hover timer's released-button check), and the end of every
+        applied scan (_autorefresh_pump). While the tree is STILL
+        unstable the set stays deferred and a one-shot retry is armed
+        (_dirwatch_pump_soon): nothing is lost, and no pump point has to
+        be perfectly timed."""
+        # a drag-out whose drop event never came would keep the tree
+        # blocked: settle it first (the retry of this pump is its grace)
+        self._drag_out_settle()
         d = self._dirwatch_deferred
         if not d:
             return
         if self._autorefresh_state_blocked():
+            # the tree is not stable: keep the events. A GESTURE gets a
+            # retry timer (the safety net of a drag whose end no code
+            # path of ours saw); a filter session or the applier's own
+            # refill ends in their own pump point, so no timer is armed
+            # for them (a filter left active must not tick forever)
+            if self._tree_drag_mode or self._tree_drag_out_item \
+                    or self._drag_hover_kind:
+                self._dirwatch_pump_soon()
             return
         self._dirwatch_deferred = None
         for p in sorted(d):
             self._autorefresh_queue(p, watcher=True)
+
+    def _dirwatch_pump_soon(self):
+        """(Re)arm the one-shot retry of _dirwatch_pump_deferred: the
+        blocked pump keeps the deferred events and asks for another
+        try, DIRWATCH_PUMP_RETRY_MS later. Re-arming restarts the
+        delay, so a long drag costs one cheap timer tick per retry
+        window, never a burst of them. No retry without a tree: the
+        next stable reconcile pumps the set then (a full refresh
+        re-reads the levels and drops the set)."""
+        if not self.tree:
+            return
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
+        timer_proc(TIMER_START_ONE, self._dirwatch_pump_fire,
+                   self.DIRWATCH_PUMP_RETRY_MS)
+
+    def _dirwatch_pump_fire(self, tag=''):
+        """The deferred-event retry timer fired (see
+        _dirwatch_pump_soon): pump now, or re-arm once more."""
+        self._dirwatch_pump_deferred()
 
     def _dirwatch_stop_all(self):
         """Stop every watch of the folder watcher (the 'disabled'
@@ -5469,6 +5755,7 @@ class Command:
         reconcile (if the watcher comes back on) builds everything
         fresh."""
         timer_proc(TIMER_STOP, self._dirwatch_fire, 0)
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
         self._dirwatch_deferred = None
         self._dirwatch_gap = False
         if self._dirwatch is not None:
@@ -8743,6 +9030,51 @@ class Command:
 
         menu_proc(self.h_menu_cfg, MENU_SHOW)
 
+    def menu_add(self):
+        """Toolbar button "Add to project": show every "Add ..." command
+        of the tree menu - the Add* items of the "nodes" parent of
+        self.menuitems. The parent also holds the untrack/cleanup and
+        the path/reveal items of the tree menu - they are NOT Add
+        commands and must not leak into this menu, so the items are
+        taken by their action, one source for both places."""
+        if self.h_menu_add is None:
+            self.h_menu_add = menu_proc(0, MENU_CREATE)
+        menu_proc(self.h_menu_add, MENU_CLEAR)
+
+        add_actions = (
+            "cuda_project_man.action_add_folder",
+            "cuda_project_man.action_add_file",
+            "cuda_project_man.add_current_file",
+            "cuda_project_man.add_opened_files",
+            "cuda_project_man.add_current_dir",
+            "cuda_project_man.add_opened_dirs",
+        )
+        groups = [[]]
+        for item in self.menuitems:
+            if item[1] != "nodes":
+                continue
+            if item[3] not in add_actions:
+                continue
+            if item[0] == "-":
+                if groups[-1]:
+                    groups.append([])
+                continue
+            groups[-1].append(item)
+
+        first = True
+        for group in groups:
+            if not group:
+                continue
+            if not first:
+                menu_proc(self.h_menu_add, MENU_ADD, caption='-')
+            first = False
+            for caption, _parent, _types, action, hotkey in group:
+                mid = self.add_context_menu_node(self.h_menu_add, action, caption)
+                if hotkey:
+                    menu_proc(mid, MENU_SET_HOTKEY, hotkey)
+
+        menu_proc(self.h_menu_add, MENU_SHOW)
+
     def menu_project_file(self):
         """Toolbar button "Project file" (the open.png icon): show the
         project-file menu - the same items as the tree context menu's
@@ -9319,6 +9651,14 @@ class Command:
         if dialog_config(self.options):
             print(_('Project Manager: saving options'))
             self.save_options()
+
+            # the dialog also edits the STATE key 'recent_projects'
+            # (the "Recent projects" box): save_options() writes the
+            # OPTIONS file only, and the state keys are not in the
+            # class defaults, so they are dropped there by design -
+            # write the state store too, or the edit would be lost at
+            # the next start (the store would still hold the old list)
+            self._save_state()
 
             # the watcher's watches follow the options right now
             # (arm, disarm, or re-interval) - not on the next
@@ -9949,6 +10289,13 @@ class Command:
             return
         info = self.get_info(data)
         path = self.get_location_by_index(data)
+        # the RAW 'data' of the node: '' for the path-less containers
+        # (the project anchor, the Favorites section header). It must
+        # not be taken from str(path): Path('') str()s to '.', which
+        # is truthy and would hide the container case below
+        props = tree_proc(self.tree, TREE_ITEM_GET_PROPS, data) \
+            if data else None
+        path_str = str(props.get('data', '')) if props else ''
 
         if not path.is_dir():
             # a DEAD node is never auto-removed: the user tracks the
@@ -9967,6 +10314,13 @@ class Command:
             return
 
         if info.image != self.ICON_DIR:
+            # a path-less container unfolded (the project anchor, the
+            # Favorites section header - data=''): its subtree just
+            # became visible, the reconcile must arm the levels which
+            # the folded container kept unwatched (desired_folders
+            # skips folded containers exactly like folded folders)
+            if not path_str:
+                self._dirwatch_schedule()
             return
 
         # auto-refresh: the level the expand is about to refill
@@ -10852,7 +11206,7 @@ class Command:
         """Open the folder that contains the project's .cuda-proj file in
         the OS file manager (Windows Explorer, Finder, ...). Added folders
         are not used here — they already have "Reveal in file manager"
-        and "Open containing folder" in their own context menu."""
+        in their own context menu."""
         if not self.project_file_path:
             msg_status(_('No project open'))
             return

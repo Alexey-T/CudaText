@@ -637,10 +637,29 @@ Current format version: `PROJECT_FORMAT_VERSION = 2`, written as
   When cleaning up "unused" methods, always search the CudaText repo
   for `'cuda_project_man'` string usages first.
 - The panel context menu is built from `Command.menuitems`
-  (caption, parent, node types, action, hotkey); parents: `proj`,
-  `nodes`, `dir`, `file`, `''` (top level). Session menus (toolbar +
-  context submenu + Plugins submenu) are all built by
+  (caption, parent, node types, action, hotkey). Floors: the "Project
+  file" and "Project sessions" submenus at the top (project row, and
+  every row while `toolbar` is off), flat common commands (parents
+  `nodes`, `dir`, `file`, `projnode`), ONE "More actions" submenu
+  (parents `dir_more`, `file_more`, `extra`, plus `nodes` items that
+  do not apply flat to the clicked node type), and flat panel commands
+  (parent `''`). Parent `proj` feeds both the toolbar [Project file]
+  menu and the context submenu (`fill_project_file_menu`). Session
+  menus (toolbar + context submenu + Plugins submenu) are all built by
   `fill_sessions_menu`.
+- `generate_context_menu` runs the flat groups in the order `dir`,
+  `file`, `nodes`, then `projnode` on the project row: the clicked
+  item's own verbs come first, the project-level ones (`Stop
+  tracking`, `Clean up`) after them. The project row and an empty
+  click have no dir/file group, so they start with the Add* items.
+  `item_enabled` greys out `Stop tracking` without a selected node,
+  `Clean up` while the root list is empty, the two close-foreign-tabs
+  commands with no nodes, and `Reveal in file manager` on the project
+  row / empty click with no project file. The "More actions" submenu
+  is built as three runs (nested-node root verbs, object verbs,
+  project-wide verbs) with a separator between them. `add_sep()`
+  tracks `last_sep`, so no double separators. `menu_add()` (toolbar
+  [Add to project]) shows the `nodes` Add* items from the same table.
 - `menu_cfg()` is the toolbar sessions button, NOT the options dialog.
 
 ---
@@ -913,13 +932,16 @@ must not start drags itself):
 - move > `TREE_DRAG_THRESHOLD` px, pressed item draggable (has a
   data-path: not the project header, not a 'dummy') → mode `'inner'`;
   selection is saved, the drop target under the cursor is hit-tested
-  and highlighted with `TREE_ITEM_SELECT`.
+  and remembered in `_tree_drop_target`. The SELECTION IS NOT
+  TOUCHED during the drag: the tree is multi-select, so a select
+  would paint the hovered row and leave it painted after the cursor
+  moved away (and the rows must not change under the gesture).
 - `_drop_kind(src, tgt)` decides what a drop means, and doubles as the
-  "is this a valid target" check for the highlight: root→root /
+  "is this a valid target" check: root→root /
   root→header = `reorder` (header = to the end of the list),
   child→folder = `move` (on disk, like Cut+Paste); everything else
   (file targets, self, own subfolder, own parent, root→deeper,
-  child→header) is refused → no highlight, no drop.
+  child→header) is refused → no target, no drop.
 - cursor leaves the tree → cancel the inner drag&drop, restore the
   saved selection.
 - mouse-up: perform `_do_tree_drop` or cancel+restore selection.
@@ -971,8 +993,10 @@ mouse-up (inner), `on_drag_over` with negative coords / `on_drop_files`
 (OLE), and as a safety net by the tick itself when no mouse button is
 held anymore (`PROC_GET_KEYSTATE`). For inner drags only nodes which
 are valid drop targets (`_drop_kind`) unfold — the same nodes the
-drop-target highlight accepts; for file-manager drags any node unfolds
-(navigation preview, like in OS file managers).
+drop-target hit-test accepts; for file-manager drags any node unfolds
+(navigation preview, like in OS file managers). The tick never changes
+the tree selection, so no folder is left highlighted during or after
+the drag.
 
 ## 14. Project file backups
 
@@ -1057,8 +1081,8 @@ backups") for the user-facing rules; the developer-facing ones:
 - One set per project lives in `resolve_backup_dir(fn_proj, folder)`:
   relative folder values resolve against the project file's dir; both
   `/` and `\` are accepted as separators on every OS.
-- `action_backup_project_now` (menu command, also in the panel
-  context menu under "Project file") is the same code path with
+- `action_backup_project_now` (menu command, in the toolbar's
+  [Project file] menu) is the same code path with
   `force=True`: it rotates even when the stat is unchanged. `force`
   bypasses BOTH gates of the automatic run — the `backup_enabled`
   option is skipped in `_backup_project_file`, and a `backup_count`
@@ -1197,14 +1221,16 @@ result.
   value meant exactly "auto", so the migration is
   behavior-preserving, and a `default_16x16` chosen under the NEW
   semantics is never touched again.
-- The toolbar is 7 icon buttons now: [Recent projects] [Project file]
-  [Add folder] [Add file] [Project sessions] [Show current file in
-  project tree] [Favorites]. The [Project file] button (the old
-  [Open project] icon, open.png) shows a popup menu filled by
-  `fill_project_file_menu()` - the single source of the "Project
-  file" items, used by the tree's context menu submenu too (the
-  separate [Save project] button is gone; its command lives in that
-  menu). The sync button uses `locate.png`, a crosshair - the
+- The toolbar is 6 icon buttons now: [Recent projects] [Project file]
+  [Add to project] [Project sessions] [Show current file in project
+  tree] [Favorites]. The [Project file] button (the old [Open project]
+  icon, open.png) shows a popup menu filled by `fill_project_file_menu()`
+  - the single source of the "Project file" items, used by the toolbar
+  menu and the context submenu (the separate [Save project] button is
+  gone; the tree menu shows a flat Save project on the project row and
+  on an empty click, from the same table entry). [Add to project]
+  (add-dir.png) shows every Add* command via `menu_add()`, so no add
+  command is lost. The sync button uses `locate.png`, a crosshair - the
   standard "locate the current thing" metaphor (the old sync.png was
   a "send/share" arrow).
 - The group separator colorpanels have their y SNAPPED up to a
@@ -1369,20 +1395,19 @@ thread does every poll, and only real changes arrive as events).
   first, the Favorites section with the leftover budget, dedup by
   `watch_key`, cap 512 of the engine's global 1024)
   against the armed watches; one cached closure per watch subject
-  STARTs
-  and STOPs its watch (the engine keys a watch by callback string,
-  the cudatext.py wrapper keys that by `str(callable)` - a fresh
-  closure for the same subject would LEAK the old watch, never
-  rebuild closures for live watches). START carries the MODE's
+  STARTs and STOPs its watch (the engine keys a watch by callback
+  string, the cudatext.py wrapper keys that by `str(callable)` - a
+  fresh closure for the same subject would LEAK the old watch,
+  never rebuild closures for live watches). START carries the MODE's
   DIRWMODE_* constant (`engine_mode()`; see below), the
   `poll_interval()` ms (the 'watcher_interval' option, default
   60000; 0 = the app's ui_notif_time; only the poll faces use it)
   and the `notify_filter()` mask (name bits, plus LAST_WRITE under
-  `_dw.MOD_SORTS`) - a filter or interval change
-  re-STARTs the SAME closure, the API moves an already-watching
-  callback to the new params (the engine keys its folder RECORDS
-  by (path, recursive, filter, kind), so the old record dies with
-  the old watch). `DIRWEVENT_ERROR` is the engine
+  `_dw.MOD_SORTS`) - a filter or interval change re-STARTs the
+  SAME closure, the API moves an already-watching callback to the
+  new params (the engine keys its folder RECORDS by (path,
+  recursive, filter, kind), so the old record dies with the old
+  watch). `DIRWEVENT_ERROR` is the engine
   dropping a watch - a native-KINDED watcher which degraded (the
   'native' mode's NORMAL path; impossible for the fallback and
   poll kinds), or a watch dropped by a LIVE MODE MIGRATION which
@@ -1432,24 +1457,22 @@ thread does every poll, and only real changes arrive as events).
 
 THE 'watcher_mode' OPTION (the options-dialog dropdown):
 
-- 'default' - START with DIRWMODE_DEFAULT and let the ENGINE
-  resolve the app's own "ui_notif_mode" option (user.json):
-  'auto' (the app's default) is native with poll fallback,
-  'native' is native-only, 'poll' is polling; on non-Windows it
-  always resolves to polling. The option applies LIVE: the app
-  re-applies it on every config reload and options Apply, and the
-  engine then MIGRATES the DEFAULT watches to the new mode on the
-  fly (MigrateDefaultWatches in proc_dirwatch.pas) - no restart,
-  no plugin action. The plugin does NOT read the option file at
-  all (an earlier revision did, and mislabeled the records after
-  a live edit): the watch's own TAG in the GET_LIST answer is the
-  identification (see `_own_records`), and the record's `mode`
-  field (read per reconcile from GET_LIST) says which face serves
-  the watch right now. The reconcile's
-  staleness check deliberately ignores the app option (the engine
-  migrates the watches itself; a re-START would be pure churn).
-  `mode_suffix` (the ', native' / ', polled' status tail) is
-  answered from the `_native_keys` cache, never by GET_STATE.
+- 'native_fallback' (the dropdown's "Auto", the default) - START
+  with DIRWMODE_NATIVE_FALLBACK: native events where the API works,
+  the engine's own background poll where it does not (a folder
+  which rejects ReadDirectoryChangesW, and every watch on
+  non-Windows, where the engine turns the whole mode into a poll
+  watch - the API does not exist there). The native API is retried
+  whenever the watch is re-STARTed (a fold/unfold, an option edit);
+  the engine does not probe the share on a timer. The old config
+  value 'default' (the removed "Default (CudaText ui_notif_mode)"
+  mode) normalizes to this one (`mode_of`). The plugin does NOT
+  read the app's "ui_notif_mode" option at all: the watch's own TAG
+  in the GET_LIST answer is the identification (see `_own_records`),
+  and the record's `mode` field (read per reconcile from GET_LIST)
+  says which face serves the watch right now. `mode_suffix` (the
+  ', native' / ', polled' status tail) is answered from the
+  `_native_keys` cache, never by GET_STATE.
 - 'native' - START with DIRWMODE_NATIVE: ReadDirectoryChangesW or
   nothing. On non-Windows the START itself returns False (the API
   contract), so NOTHING is watched; a Windows folder which cannot
@@ -1459,11 +1482,6 @@ THE 'watcher_mode' OPTION (the options-dialog dropdown):
   (the share may come back). A native-kinded record is NEVER
   served by polling - the engine kills it with DIRWEVENT_ERROR
   instead - so no plugin-side gate or post-check is needed.
-- 'native_fallback' - START with DIRWMODE_NATIVE_FALLBACK (the
-  self-healing choice: a degraded folder polls; the native API is
-  retried whenever the watch is re-STARTed - a fold/unfold, an
-  option edit, a live ui_notif_mode migration - the engine does
-  not probe the share on a timer).
 - 'poll' - START with DIRWMODE_POLL: the native API is never
   tried, the engine's watcher thread time-stamp-polls every watch
   at `poll_interval()` and delivers real changes as events - the
@@ -1515,10 +1533,38 @@ must not move under a gesture, but the change is real, and a plain
 drop could rely only on the interaction triggers healing it, which
 the native skip took away for natively watched folders. The set is
 pumped (queued with watcher=True - TTL bypassed, breaker kept) at
-the three points where the tree becomes stable again: the head of
-every stable reconcile, the end of a drag (`tree_mouse_up`), and
-the end of every applied scan (`_autorefresh_pump` - which guards
-against the pump having started the next scan already).
+the points where the tree becomes stable again: the head of every
+stable reconcile, the end of a drag, and the end of every applied
+scan (`_autorefresh_pump` - which guards against the pump having
+started the next scan already). The end of a drag has THREE signals,
+because the Windows drag-out is an OLE round-trip which delivers no
+mouse-up to the tree: the drop event (`form_drop_files`: a drop onto
+the panel, our own node or files from the OS file manager),
+`tree_mouse_up` (the mouse-tracked inner drag&drop of non-Windows),
+and the hover timer's "no mouse button pressed anymore" check
+(`_drag_hover_tick`: a drop into another application, a cancelled
+drag). All three end in `_end_drag_gesture`, which forgets the drag
+state and pumps. The timer's call is the `late` one: it keeps the
+dragged-out subject for one grace window, because the OLE drop event
+is fired right after `DoDragDrop` returns and a pending window timer
+can be dispatched between the button release and that event - an
+immediate clear would make `form_drop_files` reject the plugin's own
+drop. ONE timer serves both needs, the pump retry
+(`_dirwatch_pump_soon`, `DIRWATCH_PUMP_RETRY_MS`): every pump point
+which still sees a gesture arms it instead of returning silently, so
+the accumulated folders are never lost to a mistimed pump point
+(`_dirwatch_pump_fire` re-runs the pump; no retry without a tree -
+the next stable reconcile pumps then). The same retry ends the grace:
+`_drag_out_released` says the kept subject is stale when no drag runs,
+no mouse button is down and the grace passed, and the pump then
+forgets it before it queues the events. That is what applies a drop
+into another application - no drop event ever reaches the panel, so
+only the retry clears the stale subject and pumps it. The check runs
+in `_drag_out_settle`, called from `_autorefresh_state_blocked` (the
+question every trigger asks) and from the pump, NOT only from the
+retry timer: `form_drop_files`, `_autorefresh_reset` and
+`_dirwatch_stop_all` stop that timer, and a kept subject whose timer
+was stopped early would block every auto-refresh forever otherwise.
 `_autorefresh_reset` drops the set (a full refresh re-reads every
 visible level, the deferred events' result is produced directly),
 and the 'disabled' mode clears it in `_dirwatch_stop_all`.

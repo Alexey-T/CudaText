@@ -1648,13 +1648,16 @@ def dirwatch_proc(id, callback, path='', tag='', recursive=False,
     started = False
     if callable(callback):
         sid_callback = str(callback)
-        if id == DIRWATCH_STOP:
-            _dirwatch_pins.discard(sid_callback)
-            _pin_release(sid_callback)
-        else:
+        if id == DIRWATCH_START:
             _live[sid_callback] = callback
             _dirwatch_pins.add(sid_callback)
             started = True
+        elif id == DIRWATCH_STOP:
+            _dirwatch_pins.discard(sid_callback)
+            _pin_release(sid_callback)
+        # other ids (GET_STATE, GET_LIST) ignore the callback: no pin
+        # is added - nothing will ever fire through it, and a pin here
+        # would leak (the engine holds no watch to STOP later)
         callback = 'module={};func=_dirwatch_callback_proxy;info="{}";'.format(__name__, sid_callback)
     res = ct.dirwatch_proc(id, callback, path, tag,
                            recursive, mode, interval, filter)
