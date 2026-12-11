@@ -2092,15 +2092,22 @@ procedure TAppNotifThread.SyncWatchedFiles;
 //watcher registers folders for ReadDirectoryChangesW (issue #6328),
 //old polling loop then skips these files (see HandleOneFrame).
 //Also pushes ui_notif_time to the watcher, so its poll fallback interval
-//follows the option live (option change applies without restart)
+//follows the option live (option change applies without restart).
+//In poll mode (ui_notif_mode='poll', or non-Windows) the empty list
+//unregisters all app files from the watcher, so the old polling loop
+//covers them again - the mode change thus applies without restart too
 var
   List: TStringList;
   i: integer;
   Frame: TEditorFrame;
 begin
-  if not DirWatchActiveForApp then exit;
-
   DirWatchSetPollInterval(UiOps.NotificationTimeSeconds*1000);
+
+  if not DirWatchActiveForApp then
+  begin
+    DirWatchSyncAppFiles(nil);
+    exit;
+  end;
 
   List:= TStringList.Create;
   try
@@ -4686,15 +4693,17 @@ begin
   end;
 
   try
+    //file watcher (issue #6328): ReadDirectoryChangesW on Windows,
+    //with automatic poll fallback. Mode and callbacks are set always
+    //(even when ui_notif=false): a plugin watch may start the watcher
+    //thread any time, and the toggle command must not require a restart.
+    //The engine itself starts its thread lazily, on the first watch.
+    DirWatchSetMode(UiOps.NotificationMode);
+    DirWatchSetAppCallback(@DirWatchAppEventCallback);
+    DirWatchSetPluginCallback(@DirWatchPluginEventCallback);
+
     if UiOps.NotificationEnabled then
     begin
-      //file watcher (issue #6328): ReadDirectoryChangesW on Windows,
-      //with automatic poll fallback; callbacks are set first, thread
-      //starts lazily when the first folder is registered
-      DirWatchSetMode(UiOps.NotificationMode);
-      DirWatchSetAppCallback(@DirWatchAppEventCallback);
-      DirWatchSetPluginCallback(@DirWatchPluginEventCallback);
-
       AppNotifThread:= TAppNotifThread.Create(false);
       AppNotifThread.Priority:= tpLower;
     end;

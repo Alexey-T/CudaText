@@ -16,6 +16,7 @@ from .store import (STATE_KEYS, migrate_options_file, store_read,
                     store_update)
 from .projman_backup import ProjectFileBackups, DEFAULT_BACKUP_COUNT, DEFAULT_BACKUP_FOLDER
 from . import projman_autorefresh as _ar
+from . import projman_dirwatch as _dw
 from .projman_os_sort import os_name_key
 from .projman_trash import (send_to_trash, trash_label,
                              trash_supported, delete_permanently)
@@ -299,11 +300,37 @@ def scan_dir_entries(fn, opts):
     # network drive) - the caller skips it
     except OSError:
         return None
-    res = []
-    no_hidden = opts.get("no_hidden", True)
+    res = [e for e in entries if keep_dir_entry(e, opts)]
+    return sort_dir_entries(res, opts)
+
+
+def keep_dir_entry(e, opts):
+    """The per-entry ignore rules of scan_dir_entries, extracted so
+    that ALL the scan paths - the synchronous expand/F5 refill, the
+    background filter worker and the time-sliced main-thread
+    auto-refresh scanner (projman_autorefresh.FolderScanner) - share
+    ONE filtering implementation and the tree rows can never disagree.
+    True = the entry is shown, False = it is ignored."""
+    try:
+        is_dir = e.is_dir()
+    # intentional silence: the entry vanished / is unreadable
+    except OSError:
+        return False
+    if is_dir and e.is_symlink():
+        return False
+    # the opened project's .cuda-proj file never shows in the tree
+    # (issue #6696); 'proj_file' is injected by the callers that
+    # build tree rows (the filter worker, the fallback scan)
+    proj_file = str(opts.get("proj_file", "") or "")
+    if proj_file and path_equals(e.path, proj_file):
+        return False
+    if opts.get("no_hidden", True) and is_hidden_direntry(e):
+        return False
     no_files = str(opts.get("no_files", "") or "")
     no_dirs = str(opts.get("no_dirs", "") or "")
-    proj_file = str(opts.get("proj_file", "") or "")
+    msk = no_dirs if is_dir else no_files
+    if msk and is_mask_listed(e.name, msk):
+        return False
     # the '.gitignore' option: the masks of the ROOT node owning the
     # ENTRY (resolved per entry - the children of the root itself are
     # owned by it too, the scanned folder alone would miss them). The
@@ -311,41 +338,27 @@ def scan_dir_entries(fn, opts):
     # dirs masks), ...], taken once on the UI thread - see
     # Command._gitignore_snapshot)
     gi = opts.get('gitignore') or []
-    for e in entries:
-        try:
-            is_dir = e.is_dir()
-        # intentional silence: the entry vanished / is unreadable
-        except OSError:
-            continue
-        if is_dir and e.is_symlink():
-            continue
-        # the opened project's .cuda-proj file never shows in the tree
-        # (issue #6696); 'proj_file' is injected by the callers that
-        # build tree rows (the filter worker, the fallback scan)
-        if proj_file and path_equals(e.path, proj_file):
-            continue
-        if no_hidden and is_hidden(e.path):
-            continue
-        msk = no_dirs if is_dir else no_files
+    if gi:
+        gi_files, gi_dirs = gitignore_masks_for(e.path, gi)
+        msk = gi_dirs if is_dir else gi_files
         if msk and is_mask_listed(e.name, msk):
-            continue
-        if gi:
-            gi_files, gi_dirs = gitignore_masks_for(e.path, gi)
-            msk = gi_dirs if is_dir else gi_files
-            if msk and is_mask_listed(e.name, msk):
-                continue
-        res.append(e)
+            return False
+    return True
 
+
+def sort_dir_entries(res, opts):
+    """Order a list of os.DirEntry objects the way the tree shows
+    them (the sort half of scan_dir_entries, extracted for the same
+    single-source-of-rules reason as keep_dir_entry)."""
     order = opts.get('sort_order', 'ext')
     if order != '':
         try:
-            res = sorted(res, key=lambda p: _direntry_ordering(p, order))
+            return sorted(res, key=lambda p: _direntry_ordering(p, order))
         # intentional silence: an entry vanished during the sort -
         # keep the unsorted order
         except OSError:
-            pass
-    else:
-        res.sort(key=lambda e: (not e.is_dir(), e.name.upper()))
+            return res
+    res.sort(key=lambda e: (not e.is_dir(), e.name.upper()))
     return res
 
 
@@ -1018,6 +1031,31 @@ def is_hidden(s):
     else:
         return os.path.basename(s).startswith('.')
 
+#: Windows FILE_ATTRIBUTE_HIDDEN (dwFileAttributes bit 0x2), read
+#: from the stat CPython builds out of the scandir find data - see
+#: is_hidden_direntry
+FILE_ATTRIBUTE_HIDDEN = 0x2
+
+def is_hidden_direntry(e):
+    """Hidden test for ONE os.DirEntry, straight from the directory
+    scan data - NO second syscall. On Windows DirEntry.stat(
+    follow_symlinks=False) is served from the scandir's find data
+    (CPython builds it in DirEntry_from_find_data and caches it), so
+    it replaces the old is_hidden(e.path) whose fresh
+    GetFileAttributesW per entry cost more than the whole scan on
+    systems where an AV/filter driver inflates metadata syscalls
+    (observed: 75 s of GetFileAttributesW vs 2 ms for everything
+    else, 467 entries). On a vanished/unreadable entry the answer is
+    'not hidden' - the same answer is_hidden_win32 gave for
+    GetFileAttributesW's INVALID_FILE_ATTRIBUTES."""
+    if IS_WIN:
+        try:
+            st = e.stat(follow_symlinks=False)
+            return bool(st.st_file_attributes & FILE_ATTRIBUTE_HIDDEN)
+        except (OSError, AttributeError, ValueError):
+            return False
+    return e.name.startswith('.')
+
 def is_win_root(s):
     return IS_WIN and s.endswith(':\\')
 
@@ -1197,10 +1235,43 @@ class Command:
     # events alone (mouse moves, on_drag_over) are not enough, the cursor is
     # often held STILL over a folder - exactly the case which must unfold
     DRAG_HOVER_TIMER_MS = 100
+    # delay of the one-shot retry of the deferred watcher-event pump: when
+    # the tree is STILL mid-gesture at a pump point, the events stay in
+    # _dirwatch_deferred and this timer tries again until the tree is
+    # stable (see _dirwatch_pump_soon). It is ALSO the grace of a drag-out
+    # whose drop event is still in flight (see _drag_out_released): one
+    # timer serves both, there is no second grace timer
+    DIRWATCH_PUMP_RETRY_MS = 500
+    #: time.monotonic() until which a kept dragged-out subject waits for
+    #: its pending drop event (0.0 = no grace). Set by
+    #: _end_drag_gesture(late=True), ended by the pump retry (see
+    #: _drag_out_released)
+    _drag_out_grace_until = 0.0
 
     title ="Project" # No _() here, the translation is offered in "translation template.ini".
     menuitems = (
         # item_caption, item_parent, item_types, item_action, item_hotkey
+        #
+        # The tree's right-click menu has these floors (see
+        # generate_context_menu):
+        #  - the "Project file" and "Project sessions" submenus on the
+        #    PROJECT row (top), and on every row while the toolbar is
+        #    hidden - the toolbar buttons are the other home of those
+        #    commands;
+        #  - the clicked item's common commands FLAT (parents "nodes",
+        #    "dir", "file", "projnode");
+        #  - ONE "More actions" submenu for the rare ones (parents
+        #    "dir_more", "file_more", "extra", and "nodes" items
+        #    which do not apply flat to the clicked node type);
+        #  - the panel commands FLAT at the bottom (parent ""):
+        #    Save project (project row / empty click), Refresh,
+        #    Favorites, Options.
+        # The "Project file" items (parent "proj") feed both the
+        # toolbar's [Project file] button and the context submenu
+        # (fill_project_file_menu is their single source). Every
+        # command still exists in the Plugins menu.
+
+        # ---- the toolbar's [Project file] menu
         (_("Create new empty project..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_new_project", ""),
         (_("Create new project from open tabs..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_save_session_as_project", ""),
         (_("Open project..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_open_project", ""),
@@ -1214,20 +1285,31 @@ class Command:
         ("-", "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Project properties..."), "proj", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_project_properties", ""),
 
-        # the Add* items are also offered on the tree's 'Favorites'
-        # section header (NODE_FAV): they act on the project, not on
-        # the selection - 'Stop tracking' and 'Clean up' stay away
-        # from it (they would walk up to its level-1, path-less self)
-        (_("Add folder..."), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.action_add_folder", ""),
-        (_("Add file..."), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.action_add_file", ""),
-        (_("Add current file"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_current_file", ""),
-        (_("Add all opened files"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_opened_files", ""),
-        (_("Add folder of current file"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_current_dir", ""),
-        (_("Add folders of all opened files"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "cuda_project_man.add_opened_dirs", ""),
+        # ---- flat top: the project / a root node. The Add* items act
+        # on the project, not on a nested node, so they are offered
+        # only on the project row and on an empty click - NOT on the
+        # Favorites header (they have nothing to do with favorites)
+        # and not on a nested node. 'Stop tracking' and 'Clean up' are
+        # flat on the project and on a level-1 node; for a nested node
+        # they go to "More actions" (they act on the node's root)
+        (_("Add folder..."), "nodes", [None, NODE_PROJECT], "cuda_project_man.action_add_folder", ""),
+        (_("Add file..."), "nodes", [None, NODE_PROJECT], "cuda_project_man.action_add_file", ""),
+        (_("Add current file"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_current_file", ""),
+        (_("Add all opened files"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_opened_files", ""),
+        ("-", "nodes", [None, NODE_PROJECT], "", ""),
+        (_("Add folder of current file"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_current_dir", ""),
+        (_("Add folders of all opened files"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_opened_dirs", ""),
+        ("-", "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
+        # a dead node has no disk item any more, but its path string is
+        # still known: the path commands work, they open the parent
+        # folder / copy the path
+        (_("Copy path"), "nodes", [NODE_BAD], "cuda_project_man.action_copy_path", ""),
+        (_("Reveal in file manager"), "nodes", [NODE_PROJECT, NODE_BAD], "cuda_project_man.action_focus_in_fileman", ""),
         ("-", "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Stop tracking this folder/file"), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_remove_node", ""),
         (_("Clean up missing paths..."), "nodes", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_remove_deleted_nodes", ""),
 
+        # ---- flat top: the clicked folder (common verbs only)
         (_("New file..."), "dir", [NODE_DIR], "cuda_project_man.action_new_file", S_CTRL_NAME + "+N"),
         (_("New folder..."), "dir", [NODE_DIR], "cuda_project_man.action_new_directory", "F7"),
         ("-", "dir", [NODE_DIR], "", ""),
@@ -1236,18 +1318,14 @@ class Command:
         (_("Paste"), "dir", [NODE_DIR], "cuda_project_man.action_paste", S_CTRL_NAME + "+V"),
         ("-", "dir", [NODE_DIR], "", ""),
         (_("Copy path"), "dir", [NODE_DIR], "cuda_project_man.action_copy_path", ""),
-        (_("Copy relative path") , "dir", [NODE_DIR], "cuda_project_man.action_copy_relative_path", ""),
         ("-", "dir", [NODE_DIR], "", ""),
         (_("Rename..."), "dir", [NODE_DIR], "cuda_project_man.action_rename", "F2"),
-        (_("Duplicate..."), "dir", [NODE_DIR], "cuda_project_man.action_duplicate", ""),
         (_("Delete"), "dir", [NODE_DIR], "cuda_project_man.action_delete_directory", "Del"),
         ("-", "dir", [NODE_DIR], "", ""),
         (_("Find in folder..."), "dir", [NODE_DIR], "cuda_project_man.action_find_in_directory", ""),
-        (_("Add to ignore folders"), "dir", [NODE_DIR], "cuda_project_man.action_ignore_dir", ""),
-        ("-", "dir", [NODE_DIR], "", ""),
         (_("Reveal in file manager"), "dir", [NODE_DIR], "cuda_project_man.action_focus_in_fileman", ""),
-        (_("Properties..."), "dir", [NODE_DIR], "cuda_project_man.action_get_properties", "Alt+Enter"),
 
+        # ---- flat top: the clicked file (common verbs only)
         (_("Open in default application"), "file", [NODE_FILE], "cuda_project_man.action_open_def", ""),
         (_("Set as main file"), "file", [NODE_FILE], "cuda_project_man.action_set_as_main_file", ""),
         ("-", "file", [NODE_FILE], "", ""),
@@ -1256,29 +1334,40 @@ class Command:
         (_("Paste"), "file", [NODE_FILE], "cuda_project_man.action_paste", S_CTRL_NAME + "+V"),
         ("-", "file", [NODE_FILE], "", ""),
         (_("Copy path"), "file", [NODE_FILE], "cuda_project_man.action_copy_path", ""),
-        (_("Copy relative path"), "file", [NODE_FILE], "cuda_project_man.action_copy_relative_path", ""),
         ("-", "file", [NODE_FILE], "", ""),
         (_("Rename..."), "file", [NODE_FILE], "cuda_project_man.action_rename", "F2"),
-        (_("Duplicate..."), "file", [NODE_FILE], "cuda_project_man.action_duplicate", ""),
         (_("Delete"), "file", [NODE_FILE], "cuda_project_man.action_delete_file", "Del"),
-        (_("Add to ignore files"), "file", [NODE_FILE], "cuda_project_man.action_ignore_file", ""),
         ("-", "file", [NODE_FILE], "", ""),
         (_("Reveal in file manager"), "file", [NODE_FILE], "cuda_project_man.action_focus_in_fileman", ""),
-        (_("Properties..."), "file", [NODE_FILE], "cuda_project_man.action_get_properties", "Alt+Enter"),
 
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
+        # ---- the single "More actions" submenu (rare object verbs)
+        (_("Copy relative path"), "dir_more", [NODE_DIR], "cuda_project_man.action_copy_relative_path", ""),
+        (_("Duplicate..."), "dir_more", [NODE_DIR], "cuda_project_man.action_duplicate", ""),
+        (_("Add to ignore folders"), "dir_more", [NODE_DIR], "cuda_project_man.action_ignore_dir", ""),
+        (_("Properties..."), "dir_more", [NODE_DIR], "cuda_project_man.action_get_properties", "Alt+Enter"),
+
+        (_("Copy relative path"), "file_more", [NODE_FILE], "cuda_project_man.action_copy_relative_path", ""),
+        (_("Duplicate..."), "file_more", [NODE_FILE], "cuda_project_man.action_duplicate", ""),
+        (_("Add to ignore files"), "file_more", [NODE_FILE], "cuda_project_man.action_ignore_file", ""),
+        (_("Properties..."), "file_more", [NODE_FILE], "cuda_project_man.action_get_properties", "Alt+Enter"),
+
+        # a dead node's path string is still known (see the flat items
+        # above); its file-type verbs are not
+        (_("Copy relative path"), "dir_more", [NODE_BAD], "cuda_project_man.action_copy_relative_path", ""),
+
+        (_("Go to main file"), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.goto_main", ""),
+        (_("Open main file"), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.open_main", ""),
+        (_("Go to file..."), "extra", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.menu_goto", ""),
+
+        # ---- the project row's own commands (flat, project row only)
+        (_("Close tabs not belonging to project"), "projnode", [NODE_PROJECT], "cuda_project_man.close_foreign_tabs", ""),
+        (_("Close tabs not belonging to project (no prompt)"), "projnode", [NODE_PROJECT], "cuda_project_man.close_foreign_tabs_force", ""),
+
+        # ---- flat bottom: the panel commands (Save project is added
+        # from its "proj" item, so the toolbar menu and the tree menu
+        # share one source)
         (_("Refresh"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_refresh", "F5"),
-        (_("Show current file in project tree"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.sync_to_ed", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
-        (_("Go to file...")  , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_go_to_file", ""),
-        (_("Go to main file"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.goto_main", ""),
-        (_("Open main file"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.open_main", ""),
-        (_("Open containing folder"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_open_containing_folder", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
-        (_("Project sessions"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "sessions_submenu", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Favorites"), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD, NODE_FAV], "favorites_submenu", ""),
-        ("-"   , "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "", ""),
         (_("Project Manager options..."), "", [None, NODE_PROJECT, NODE_DIR, NODE_FILE, NODE_BAD], "cuda_project_man.action_config", ""),
     )
 
@@ -1316,21 +1405,70 @@ class Command:
         "always_sync": False,
         # lazy auto-refresh of the tree (see projman_autorefresh):
         # re-scan the folder under a click / the resting key selection /
-        # the visible unfolded folders on focus return; default on - it
+        # the expanded unfolded folders on focus return; default on - it
         # costs one scandir per user interaction and never rebuilds an
-        # unchanged level
+        # unchanged level. In the watcher's polling modes this option is
+        # the freshness net between the (possibly slow) poll ticks - see
+        # 'watcher_mode' below
         "autorefresh": True,
-        # the lightweight periodic auto-refresh (the timer half of the
-        # 'Auto-refresh of folders' options, together with 'autorefresh'):
-        # a repeating timer (every 'polling_seconds', 60 by default,
-        # min 5) which runs the two cheap halves of the focus round -
-        # the existence pass over the roots and a one-level scandir
-        # of the ROOT FOLDERS of the unfolded nodes. ON by default:
-        # a few file-system stats a minute catch what the interaction
-        # triggers cannot - the passive moments while the tree just
-        # sits open
-        "polling": True,
-        "polling_seconds": 60,
+        # the folder watcher's MODE - the event-driven half of the
+        # 'Auto-refresh of folders' options, INDEPENDENT of
+        # 'autorefresh' (the lazy interaction triggers): CudaText's
+        # dirwatch API reports real disk changes of the tree's open
+        # (unfolded) folders and the plugin refreshes the visible
+        # levels at once - see projman_dirwatch. Every mode but
+        # 'disabled' arms ENGINE watches (the engine's watcher
+        # thread does every poll, the plugin runs no timer of its
+        # own); Project Manager is a builtin of the same builds that
+        # carry the API, so there is no fallback. While the app is
+        # inactive, the polled watches are suspended and re-armed
+        # (with the visible levels re-read) on return; native watches
+        # stay armed. The values (a dropdown in the options dialog)
+        # map to the API's DIRWMODE_* modes:
+        # - 'native_fallback' (the dropdown's "Auto", the default) -
+        #   DIRWMODE_NATIVE_FALLBACK: native events where the API
+        #   works, and the engine's own background poll where it does
+        #   not - a folder which rejects ReadDirectoryChangesW (some
+        #   network shares, SMB1 servers), and EVERY watch on
+        #   non-Windows, where the engine turns the whole mode into a
+        #   poll watch (the API does not exist there). The native API
+        #   is retried whenever the watch is re-STARTed - a
+        #   fold/unfold, an option edit - the engine does not probe
+        #   the share on a timer. The plugin never reads the app's
+        #   "ui_notif_mode" option.
+        # - 'native' - DIRWMODE_NATIVE, native or nothing: on
+        #   non-Windows START returns False and nothing is watched;
+        #   a Windows folder which rejects ReadDirectoryChangesW
+        #   fails the START (or dies with a DIRWEVENT_ERROR event
+        #   later) and keeps the interaction triggers until the next
+        #   reconcile retries it
+        # - 'poll' - DIRWMODE_POLL: the engine's watcher thread
+        #   time-stamp-polls every watch (a folder level = one
+        #   listing per interval, a single-file watch = one quick
+        #   query per file), the native API is never tried
+        # - 'disabled' - no watcher at all; the lazy interaction
+        #   triggers are the whole story
+        # Old configs which still say 'default' load as 'Auto'
+        # (projman_dirwatch.mode_of).
+        "watcher_mode": "native_fallback",
+        # the interval of the watcher's POLL faces, milliseconds -
+        # used wherever watching runs by polling: the 'poll' watcher
+        # mode, non-Windows systems, and Windows folders which
+        # degraded from the native API (native watches ignore it).
+        # Each interval costs one background query per watched
+        # subject in the engine's watcher thread, never on the UI
+        # thread: a folder level is listed, a single-file watch gets
+        # one quick per-file query instead. The default 60 s is
+        # noise even on big trees, and the freshness between ticks
+        # is covered by the 'autorefresh' interaction triggers -
+        # which is exactly why a high value is the sane choice.
+        # 0 means "the app's interval" (ui_notif_time - the same
+        # knob which governs the notices of external changes of
+        # opened tabs, a few seconds), and values below 50 are
+        # raised to 50. Small values are EXPENSIVE where polling is
+        # the only face: each interval costs one query per watched
+        # subject
+        "watcher_interval": 60000,
         "on_start": False,
         "on_start_activate": False,
         "favorites_add_opened_projects": False,
@@ -1374,6 +1512,7 @@ class Command:
     h_menu = None
     h_menu_cfg = None
     h_menu_pfile = None
+    h_menu_add = None
     #: (button handle, icon file name) of the toolbar's icon buttons, in
     #: button order; filled in init_form_main, re-filled by
     #: toolbar_icons_load() (also on a UI theme change, when a default
@@ -1440,12 +1579,16 @@ class Command:
     #: options snapshot of the running/last scan (for the lazy
     #: single-level fallback refill of folders the index does not know)
     _filter_opts = None
-    #: (key, stamp, snapshot) cache of the per-root '.gitignore' masks
-    #: of the 'gitignore' option (see _gitignore_snapshot): the key is
-    #: the roots tuple - any project change re-reads at once; the
-    #: monotonic stamp makes the open/read round of the '.gitignore'
-    #: files run at most once a second (the tree fill asks per entry)
-    _gitignore_cache = (None, 0.0, [])
+    #: (roots, snapshot, per-root) cache of the '.gitignore' masks
+    #: of the 'gitignore' option (see _gitignore_snapshot): 'roots'
+    #: is the project's root tuple - any project change re-validates
+    #: at once; 'per-root' is {root: (stat key, files masks, dirs
+    #: masks)} - a root's '.gitignore' is READ AND PARSED again only
+    #: when its (mtime, size) changed on disk. There is NO time
+    #: component at all: the snapshot is asked for exactly when a
+    #: refresh really happens (a scan start, a filter search, a
+    #: refill), and each ask stats each root's file once
+    _gitignore_cache = (None, [], {})
     #: the live set of the scan whose (finished or cancelled) result is
     #: in _filter_index: the uniform live filter of _filter_rows_for
     #: keeps needing it after the worker object is dropped
@@ -1472,9 +1615,33 @@ class Command:
     #: anchor project-node select then - a restore is pending)
     _refresh_restore_pending = False
 
-    #: True while the optional lightweight polling timer runs (the
-    #: 'polling' option) - started/stopped by _polling_apply_options
-    _polling_timer_on = False
+    #--- native folder watcher (see projman_dirwatch) -----
+    #: the FolderWatcher manager while the engine watcher runs (any
+    #: 'watcher_mode' except 'disabled' - an INDEPENDENT trigger of
+    #: the scan pipeline, not a child of 'autorefresh'; the 'poll'
+    #: mode is an ENGINE mode now too, the dirwatch API polls it)
+    _dirwatch = None
+    #: one status-bar announcement per tree rebuild: the reconcile
+    #: says "folder watcher active" once when it armed the first
+    #: watches, further reconciles stay silent
+    _dirwatch_announced = False
+    #: folder paths of watcher events which arrived while a drag, a
+    #: filter session or the applier's own refill owned the tree: the
+    #: tree must not change mid-gesture, but a REAL disk change is
+    #: never dropped - the set is pumped (queued with watcher=True)
+    #: the moment the tree is stable again, see _dirwatch_pump_deferred
+    _dirwatch_deferred = None
+    #: True when the last app deactivation SUSPENDED poll watches (an
+    #: unwatched gap opened: the re-arm takes a FRESH silent engine
+    #: snapshot, so the gap's changes produce no events ever - the
+    #: ONLY healer is the app-focus content round). The next
+    #: _autorefresh_on_focus runs that round UNTHROTTLED once (the
+    #: normal AUTOREFRESH_FOCUS_MIN_SEC throttle exists for alt-tab
+    #: spam, not for a gap nobody watched) and clears the flag;
+    #: _autorefresh_reset / _dirwatch_stop_all clear it too (a full
+    #: refresh re-reads every visible level, a dead watcher has no
+    #: gap to heal)
+    _dirwatch_gap = False
     #: type-ahead buffer and the time of its last keystroke
     _ta_buf = ''
     _ta_time = 0.0
@@ -1482,9 +1649,12 @@ class Command:
     TYPEAHEAD_TIMEOUT = 1.2
 
     #--- lazy auto-refresh state (see projman_autorefresh) -----
-    #: the running _RescanWorker (one at a time; None = idle)
-    _ar_worker = None
-    #: folder paths queued while the worker runs (a set: one pending
+    #: the running FolderScanner (one at a time; None = idle): a
+    #: main-thread, time-sliced scan - NO background threads anymore
+    #: (the old _RescanWorker pile-up behind wedged mounts, and the
+    #: GIL contention of scan threads, are gone by construction)
+    _ar_scan = None
+    #: folder paths queued while a scan runs (a set: one pending
     #: copy per folder, requests are NEVER dropped)
     _ar_pending = None
     #: {folder path: (name, path, is_dir)[]} cached row snapshot of
@@ -1493,6 +1663,16 @@ class Command:
     #: {folder path: monotonic stamp} of the last accepted scan of the
     #: folder (the per-folder TTL: a scan inside the window is a no-op)
     _ar_scanned_at = None
+    #: {folder path: (fail count, monotonic end of the backoff
+    #: window)} - the per-folder circuit breaker: folders whose scans
+    #: failed or crawled are not re-queued until the window expires
+    #: (exponential, capped - see _ar_breaker_strike)
+    _ar_breaker = None
+    #: True while CudaText is the ACTIVE app (on_app_activate sets
+    #: it, on_app_deactivate clears it): the watcher events of the
+    #: inactive gap are dropped while it is False (the app-focus
+    #: round re-reads the truth on return)
+    _ar_app_active = True
     #: True while the auto-refresh applies its rows to the tree:
     #: blocks its own tree_on_unfold hook (TREE_ITEM_UNFOLD below would
     #: refill the level the applier is filling right now)
@@ -1503,8 +1683,8 @@ class Command:
     #: monotonic stamp of the last focus-triggered rescan round (the
     #: focus throttle: at most one round per AUTOREFRESH_FOCUS_MIN_SEC)
     _ar_focus_stamp = 0.0
-    #: options snapshot handed to the running/next worker (built on the
-    #: UI thread - the worker never touches the plugin state)
+    #: options snapshot handed to the running/next scanner (built
+    #: once so a scan finishes with the rows it began with)
     _ar_opts = None
 
     # "the clipboard content was written by action_cut": paste then
@@ -1522,7 +1702,7 @@ class Command:
         # _tree_drag_press: (x, y, item_handle) of the mouse-down, or None
         # _tree_drag_mode: None | 'inner' ('inner' = inner drag&drop tracked by
         #   mouse events; only used on OS-es without the OLE drag-out)
-        # _tree_drop_target: item handle currently highlighted as drop target
+        # _tree_drop_target: item handle remembered as the drop target
         # _tree_drag_sel: selection to restore when a drag is cancelled
         # _tree_drag_bounds: (w, h) of the tree control, cached at drag start
         # _tree_hover_item/_tree_hover_time: unfold-on-hover state: the node
@@ -1765,9 +1945,11 @@ class Command:
             # separate "Save project" button is gone, both commands
             # live in this menu now
             (_('Project file'), 'cuda_project_man.menu_project_file', 'open.png'),
-            # '-' separator and 'Remove node' (del.png) buttons were here
-            (_('Add folder'), 'cuda_project_man.action_add_folder', 'add-dir.png'),
-            (_('Add file'), 'cuda_project_man.action_add_file', 'add-file.png'),
+            # '-' separator and 'Remove node' (del.png) buttons were here.
+            # ONE "Add" button: its menu holds every "Add ..." command
+            # (the same items as the project row of the tree menu), so
+            # no add command is lost behind a second button
+            (_('Add to project'), 'cuda_project_man.menu_add', 'add-dir.png'),
             (_('Project sessions'), 'cuda_project_man.menu_cfg', 'sessions.png'),
             (_('Show current file in project tree'), 'cuda_project_man.sync_to_ed', 'locate.png'),
             (_('Favorites (bookmarks)'), 'cuda_project_man.favorites_show', 'star.png'),
@@ -2052,6 +2234,7 @@ class Command:
             'tab_order': 0,
             'on_menu': 'cuda_project_man.tree_on_menu',
             'on_unfold': 'cuda_project_man.tree_on_unfold',
+            'on_fold': 'cuda_project_man.tree_on_fold',
             'on_click': 'cuda_project_man.tree_on_click',
             'on_click_dbl': 'cuda_project_man.tree_on_click_dbl',
             'on_mouse_down': self.tree_mouse_down,
@@ -2074,10 +2257,10 @@ class Command:
         self.icon_init()
         self._tree_icon_constants()
 
-        # the optional lightweight polling timer (off by default):
-        # started here and re-started/stopped whenever the options
-        # change (see _polling_apply_options)
-        self._polling_apply_options()
+        # arm the folder watcher's watches for the freshly built
+        # tree (the same reconcile re-arms them whenever the options
+        # or the tree shape change)
+        self._dirwatch_reconcile()
 
         # color the form and the filter field with the current UI theme
         # (the tree and the toolbar are themed by the engine itself)
@@ -2197,6 +2380,13 @@ class Command:
         else:
             ed.cmd(cudatext_cmd.cmd_ShowSidePanelAsIs)
             app_proc(PROC_SIDEPANEL_ACTIVATE, self.title)
+            # the panel just became visible again: run the focus
+            # round - throttled and TTL-deduped, so it is free when
+            # the tree is already fresh (the watcher's events were
+            # applied to the hidden tree), and it heals the visible
+            # levels when they are not (watcher off, or events
+            # dropped while the app was inactive)
+            self._autorefresh_on_focus()
 
     def tree_mouse_down(self, id_dlg, id_ctl, data='', info=''):
         # any stale suppress-flag is for a click which already happened
@@ -2291,6 +2481,12 @@ class Command:
         self._drag_hover_end()
         self._tree_drag_sel = None
         self._tree_press_folded = None
+        # the drag gesture just ended (or was cancelled): the tree is
+        # stable again - the watcher events deferred by the gesture
+        # (see _dirwatch_pump_deferred) are real disk changes, they
+        # are queued right now instead of waiting for the next
+        # reconcile
+        self._dirwatch_pump_deferred()
 
         if mode != 'inner':
             return
@@ -2373,7 +2569,7 @@ class Command:
         return bool(props and props.get('data', ''))
 
     def _tree_drag_update(self, x, y):
-        """Inner drag: highlight the drop target under the cursor."""
+        """Inner drag: remember the drop target under the cursor."""
         # feed the unfold-on-hover state machine; its timer checks the
         # hover timeout, so the cursor may also be held still over a folder
         self._drag_hover_move(x, y)
@@ -2384,17 +2580,12 @@ class Command:
         src_item = press[2] if press else None
         target = item if item and src_item and \
             self._drop_kind(src_item, item) else None
-        if target == self._tree_drop_target:
-            return
-
+        # NEVER touch the selection here: the tree is multi-select, so a
+        # select ADDS the hovered row and leaves it painted after the
+        # cursor moved on (user request: no highlight while dragging).
+        # The target is remembered for the drop; the dragged node stays
+        # selected exactly as it was at drag start.
         self._tree_drop_target = target
-        if target:
-            tree_proc(self.tree, TREE_ITEM_SELECT, target)
-        else:
-            # keep the dragged node selected, like OS file managers do
-            sel = src_item if src_item else self._tree_drag_sel
-            if sel:
-                tree_proc(self.tree, TREE_ITEM_SELECT, sel)
 
     #---------------------------------------------------------------------
     # unfold-on-hover during a drag&drop (any drag which hovers the tree:
@@ -2414,6 +2605,76 @@ class Command:
         self._tree_hover_time = time.time()
         timer_proc(TIMER_START, DRAG_HOVER_TIMER_CALLBACK,
                    self.DRAG_HOVER_TIMER_MS, tag='projman_drag_hover')
+
+    def _end_drag_gesture(self, late=False):
+        """The drag&drop gesture is OVER: forget the drag state and
+        queue the watcher events the gesture deferred (see
+        _dirwatch_pump_deferred). The callers are the places where the
+        end of a drag really becomes visible: the drop event
+        (form_drop_files: a drop onto the panel, our own or one from
+        the OS file manager), tree_mouse_up (the mouse-tracked inner
+        drag&drop of non-Windows), and the hover timer's "no mouse
+        button pressed anymore" check (the Windows OLE drag-out
+        delivers no mouse-up to the tree, and a drag dropped into
+        another application delivers no drop event here).
+
+        `late=True` is the hover timer's call: the drop event may still
+        be in flight (the OLE round-trip fires it right after DoDragDrop
+        returns, and a window timer can be dispatched between the button
+        release and that event), so the dragged-out subject is KEPT for
+        one grace window (see _drag_out_released) - clearing it here
+        would make form_drop_files reject its own drag ("dropped paths
+        do not match"). The pump retry timer ends that grace; the pump
+        runs then. So a drop into another application is still applied:
+        the retry clears the stale subject and queues the deferred
+        events."""
+        self._tree_drag_mode = None
+        self._tree_drop_target = None
+        self._tree_drag_sel = None
+        self._drag_hover_end()
+        if late and self._tree_drag_out_item:
+            self._drag_out_grace_until = (time.monotonic()
+                                         + self.DIRWATCH_PUMP_RETRY_MS
+                                         / 1000.0)
+            self._dirwatch_pump_soon()
+            return
+        self._tree_drag_out_item = None
+        self._tree_drag_out_path = ''
+        self._drag_out_grace_until = 0.0
+        self._dirwatch_pump_deferred()
+
+    def _drag_out_settle(self):
+        """Forget the dragged-out subject once it is STALE (see
+        _drag_out_released): the drop event it waited for never came.
+        Called from every place which ASKS whether the tree is
+        blocked, so a stopped or missed pump retry can never leave the
+        subject - and with it the whole auto-refresh - blocked
+        forever."""
+        if self._tree_drag_out_item and self._drag_out_released():
+            self._tree_drag_out_item = None
+            self._tree_drag_out_path = ''
+            self._drag_out_grace_until = 0.0
+
+    def _drag_out_released(self):
+        """True when a kept dragged-out subject is STALE: no drag runs
+        right now, no mouse button is down, and its post-release grace
+        (DIRWATCH_PUMP_RETRY_MS, started by _end_drag_gesture(late=True))
+        passed. This is the path of a node dropped into another
+        application or of a cancelled drag-out: no drop event reaches
+        the panel, so nothing else clears the subject."""
+        if not self._tree_drag_out_item:
+            return False
+        if self._tree_drag_mode or self._drag_hover_kind:
+            return False
+        if time.monotonic() < self._drag_out_grace_until:
+            return False
+        try:
+            state = app_proc(PROC_GET_KEYSTATE, '')
+            if 'L' in state or 'R' in state:
+                return False
+        except Exception:
+            pass
+        return True
 
     def _drag_hover_end(self):
         """End the tracked drag-hover session (drag ended, was dropped,
@@ -2439,9 +2700,9 @@ class Command:
 
     def _drag_hover_tick(self, tag='', info=''):
         """Timer tick of a drag-hover session: runs the unfold-on-hover
-        state machine, and for the Windows inner drag&drop (OLE round-trip
-        of our own drag-out) highlights the drop target under the cursor,
-        like the mouse-tracked inner drag&drop does on other OS-es."""
+        state machine. It never touches the tree SELECTION: no row is
+        highlighted while a drag is in progress, and so no row stays
+        painted after the cursor moved away."""
         kind = self._drag_hover_kind
         if kind is None:
             return
@@ -2457,7 +2718,12 @@ class Command:
             # sessions of drags which never hovered the panel at all)
             state = app_proc(PROC_GET_KEYSTATE, '')
             if 'L' not in state and 'R' not in state:
-                self._drag_hover_end()
+                # the drag is over: dropped somewhere, or cancelled.
+                # This is the only end-of-drag signal a Windows drag-out
+                # gets when nothing accepts the drop (its OLE round-trip
+                # delivers no mouse-up to the tree); `late` keeps the
+                # dragged-out subject for a possible pending drop event
+                self._end_drag_gesture(late=True)
                 return
 
         pos = self._drag_hover_pos
@@ -2468,15 +2734,6 @@ class Command:
         item = tree_proc(self.tree, TREE_FIND_BY_COORD, 0, -1,
                          '{},{}'.format(pos[0], pos[1]))
         item = item if self._hover_item_allowed(item) else None
-
-        # Windows inner drag&drop: highlight the drop target, like
-        # _tree_drag_update does for the mouse-tracked inner drag&drop
-        if kind == 'ole' and self._drag_hover_self and \
-          self._tree_drag_out_item:
-            sel = item if item else self._tree_drag_out_item
-            if tree_proc(self.tree, TREE_ITEM_GET_PROPS, sel) and \
-              tree_proc(self.tree, TREE_ITEM_GET_SELECTED) != sel:
-                tree_proc(self.tree, TREE_ITEM_SELECT, sel)
 
         if item != self._tree_hover_item:
             self._tree_hover_item = item
@@ -2497,7 +2754,7 @@ class Command:
         """Is the hovered node a candidate for the unfold-on-hover?
         - inner drag&drop (mouse-tracked, or the OLE round-trip of our own
           drag-out): only nodes which are a valid drop target for the
-          dragged node (same rule as the drop-target highlighting);
+          dragged node (same rule as the drop-target hit-test);
         - files dragged in from the OS file manager: any node (such a drop
           adds them to the project; the unfold is a navigation preview,
           like in OS file managers)."""
@@ -2771,8 +3028,13 @@ class Command:
         self._drag_hover_self = bool(data.get('self_drag', False))
 
         if x < 0 or y < 0:
-            # the drag left the panel form (OLE DragLeave)
+            # the drag left the panel form (OLE DragLeave): no rows can
+            # move under the cursor here anymore - try the deferred
+            # events (a self drag-out keeps them deferred until its drop
+            # or until the pump retry ends its grace, see
+            # _drag_out_released)
             self._drag_hover_end()
+            self._dirwatch_pump_deferred()
             return
         pos = self._form_to_tree_coord(x, y)
         if pos is None:
@@ -2815,6 +3077,11 @@ class Command:
             return
         # any drop onto the panel ends the tracked drag-hover session
         self._drag_hover_end()
+        # the drop itself runs now (its handlers may show confirmation
+        # dialogs): a pending deferred-event retry must not start a scan
+        # whose rows would move under that dialog - _end_drag_gesture at
+        # the end of the drop pumps the events again
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
 
         if isinstance(data, dict):
             files_str = str(data.get('files', ''))
@@ -2832,6 +3099,7 @@ class Command:
         if not files_str:
             # loud: a drop event without files is a bug, don't ignore it
             msg_status(_('Project Manager: drop event without files'))
+            self._end_drag_gesture()
             return
 
         if self_drag:
@@ -2847,8 +3115,15 @@ class Command:
                 self._tree_drag_out_path = ''
                 msg_status(_('Project Manager: inner drop ignored, dropped paths do not match the dragged node: ') +
                            files_str.replace(chr(1), ', '))
+                # the gesture is over whatever the drop did: queue the
+                # watcher events it deferred
+                self._end_drag_gesture()
                 return
             self._do_panel_self_drop(x, y)
+            # the gesture is over: forget the drag state and queue the
+            # watcher events it deferred (unless the drop ran a full
+            # refresh, which already dropped them - it re-read the tree)
+            self._end_drag_gesture()
             return
 
         added = []
@@ -2885,6 +3160,8 @@ class Command:
             msg_status(_('Cannot add dropped paths to the project') + ': ' +
                        received + detail)
         # a folder opened above keeps its own "Folder opened: ..." status
+        # the drop ended the gesture: queue the events it deferred
+        self._end_drag_gesture()
 
     def _do_panel_self_drop(self, x, y):
         """A node dragged out of the tree was dropped back onto this panel
@@ -2936,8 +3213,8 @@ class Command:
         # calls ClearMultiSelection(True) -> Selected := nil), while
         # Ctrl+click leaves the focus where it was. Without this
         # fallback a Shift+click selection had NO current node at all:
-        # the context menu lost its "Selected file/folder" sections and
-        # every command keyed on the current node was dead. Fall back to
+        # the context menu lost its file/folder commands and every
+        # command keyed on the current node was dead. Fall back to
         # the last node of the multi-selection (the chain is in display
         # order, so this is the bottom node of the range - the clicked
         # node when the range goes downward).
@@ -2989,72 +3266,204 @@ class Command:
 
         menu_all = self.h_menu
         menu_proc(menu_all, MENU_CLEAR)
-        menu_proj = self.add_context_menu_node(menu_all, "0", _("Project file"))
-        menu_nodes = self.add_context_menu_node(menu_all, "0", _("Root nodes"))
-        if node_type == NODE_FILE:
-            menu_file = self.add_context_menu_node(menu_all, "0", _("Selected file"))
-        if node_type == NODE_DIR:
-            menu_dir = self.add_context_menu_node(menu_all, "0", _("Selected folder"))
+        has_items = False
+        last_sep = False
 
-        # the "Project file" items are filled by the single shared
-        # source (the toolbar's [Project file] button uses it too);
-        # the loop below skips them
-        self.fill_project_file_menu(menu_proj)
+        def item_enabled(item):
+            # commands which cannot act on the CURRENT click target are
+            # greyed out (they would print a hint or do nothing at all)
+            action = item[3]
+            if action == "cuda_project_man.action_remove_node":
+                # needs a tracked node: an empty click and the project
+                # row have none (action_remove_node returns silently)
+                return node_type in (NODE_DIR, NODE_FILE, NODE_BAD)
+            if action == "cuda_project_man.action_remove_deleted_nodes":
+                # nothing to clean up while the root list is empty
+                # (no project open, or a project with no nodes yet)
+                return bool(self.project.get('nodes'))
+            if action in ("cuda_project_man.close_foreign_tabs",
+                          "cuda_project_man.close_foreign_tabs_force"):
+                # the commands return at once with no project nodes
+                return bool(self.project.get('nodes'))
+            if action == "cuda_project_man.action_focus_in_fileman" \
+                    and node_type in (None, NODE_PROJECT):
+                # neither an empty click nor the project row has a disk
+                # path: both reveal the PROJECT folder (greyed with no
+                # project)
+                return bool(self.project_file_path)
+            return True
 
-        for item in self.menuitems:
-            item_caption = item[0]
-            item_parent = item[1]
-            item_types = item[2]
-            item_action = item[3]
-            item_hotkey = item[4]
-            if node_type not in item_types:
-                continue
-            if item_parent == "proj":
-                continue
+        def add_item(parent_menu, item):
+            nonlocal last_sep
+            caption, action, hotkey = item[0], item[3], item[4]
+            if action in ("sessions_submenu", "favorites_submenu"):
+                action = ""
+            mid = self.add_context_menu_node(parent_menu, action, caption)
+            if hotkey:
+                menu_proc(mid, MENU_SET_HOTKEY, hotkey)
+            if not item_enabled(item):
+                menu_proc(mid, MENU_SET_ENABLED, command=False)
+            if parent_menu is menu_all:
+                last_sep = False
+            return mid
 
+        def add_sep():
+            nonlocal last_sep
+            if has_items and not last_sep:
+                menu_proc(menu_all, MENU_ADD, caption='-')
+                last_sep = True
+
+        def item_ok(item):
+            action = item[3]
             # no disk deletion for top-level nodes - see the comment
             # at sel_is_root_node above; the ignore commands are skipped
             # for them for the same reason: ignore masks filter only
             # the disk enumeration, they cannot hide a root node (which
             # comes from the project's node list - 'Stop tracking' is
             # the command for those)
-            if sel_is_root_node and item_action in (
+            if sel_is_root_node and action in (
                     "cuda_project_man.action_delete_file",
                     "cuda_project_man.action_delete_directory",
                     "cuda_project_man.action_ignore_dir",
                     "cuda_project_man.action_ignore_file"):
-                continue
-            if sel_in_favs and item_action in (
+                return False
+            if sel_in_favs and action in (
                     "cuda_project_man.action_delete_file",
                     "cuda_project_man.action_delete_directory",
                     "cuda_project_man.action_remove_node",
                     "cuda_project_man.action_ignore_dir",
                     "cuda_project_man.action_ignore_file"):
+                return False
+            return True
+
+        def nodes_to_more(action):
+            # 'Stop tracking' / 'Clean up' are the verbs of the project
+            # and of a LEVEL-1 node; a nested node is untracked with
+            # its root, so they are rare there -> More actions
+            if action in ("cuda_project_man.action_remove_node",
+                          "cuda_project_man.action_remove_deleted_nodes"):
+                return not (node_type in (None, NODE_PROJECT)
+                            or sel_is_root_node)
+            return False
+
+        def add_flat_group(parent):
+            # one group per visible run between the table's "-" items;
+            # an empty group (all its items are hidden or moved to
+            # "More actions") adds no separator
+            nonlocal has_items
+            groups = [[]]
+            for item in self.menuitems:
+                if item[1] != parent:
+                    continue
+                if node_type not in item[2]:
+                    continue
+                if item[0] == "-":
+                    if groups[-1]:
+                        groups.append([])
+                    continue
+                if not item_ok(item):
+                    continue
+                if parent == "nodes" and nodes_to_more(item[3]):
+                    continue
+                groups[-1].append(item)
+            for group in groups:
+                if not group:
+                    continue
+                add_sep()
+                for item in group:
+                    add_item(menu_all, item)
+                    has_items = True
+
+        # top floor: the 'Project file' and 'Project sessions'
+        # submenus. They are always on the PROJECT row; while the
+        # toolbar is hidden they are on EVERY row - the toolbar
+        # [Project file] / [Project sessions] buttons are the other
+        # home of those commands, and without them the commands would
+        # be unreachable from the panel.
+        top_project_menus = (node_type == NODE_PROJECT) \
+            or (not self.options.get('toolbar', True))
+        if top_project_menus:
+            mid = self.add_context_menu_node(menu_all, "", _("Project file"))
+            self.fill_project_file_menu(mid)
+            last_sep = False
+            mid = self.add_context_menu_node(menu_all, "", _("Project sessions"))
+            self.fill_sessions_menu(mid)
+            has_items = True
+            last_sep = False
+
+        # the clicked item's OWN verbs first (dir/file), then the
+        # project-level verbs: for a level-1 node 'Stop tracking' and
+        # 'Clean up' come after the node's folder/file commands, not
+        # above them. The project row and an empty click run no
+        # dir/file group, so they still start with the Add* items.
+        for parent in ("dir", "file", "nodes"):
+            add_flat_group(parent)
+
+        # one "More actions" submenu: the same table, rare parents and
+        # the level-1-only commands of a nested node. Three runs, with
+        # a separator between them (the node's root verbs, the object
+        # verbs, the project-wide ones)
+        more_nodes = []
+        more_obj = []
+        more_extra = []
+        for item in self.menuitems:
+            if node_type not in item[2]:
                 continue
+            if item[0] == "-":
+                continue
+            if not item_ok(item):
+                continue
+            if item[1] == "nodes":
+                if nodes_to_more(item[3]):
+                    more_nodes.append(item)
+            elif item[1] in ("dir_more", "file_more"):
+                more_obj.append(item)
+            elif item[1] == "extra":
+                more_extra.append(item)
 
-            if item_parent == "nodes":
-                menu_use = menu_nodes
-            elif item_parent == "file":
-                menu_use = menu_file
-            elif item_parent == "dir":
-                menu_use = menu_dir
-            else:
-                menu_use = menu_all
+        more_runs = [run for run in (more_nodes, more_obj, more_extra) if run]
 
-            if item_action in ("sessions_submenu", "favorites_submenu"):
-                action = ""
-            else:
-                action = item_action
+        if more_runs:
+            add_sep()
+            menu_more = self.add_context_menu_node(
+                menu_all, "", _("More actions"))
+            for index, run in enumerate(more_runs):
+                if index:
+                    menu_proc(menu_more, MENU_ADD, caption='-')
+                for item in run:
+                    add_item(menu_more, item)
+            has_items = True
+            last_sep = False
 
-            menu_added = self.add_context_menu_node(menu_use, action, item_caption)
+        # the project row's own commands (close the foreign tabs)
+        add_flat_group("projnode")
 
-            if item_hotkey:
-                menu_proc(menu_added, MENU_SET_HOTKEY, item_hotkey)
+        def add_by_action(action, fill=None, enabled=None):
+            nonlocal has_items
+            for item in self.menuitems:
+                if item[3] != action:
+                    continue
+                mid = add_item(menu_all, item)
+                if fill:
+                    fill(mid)
+                if enabled is not None and not enabled:
+                    menu_proc(mid, MENU_SET_ENABLED, command=False)
+                has_items = True
+                return
 
-            if item_action == "sessions_submenu":
-                self.fill_sessions_menu(menu_added)
-            elif item_action == "favorites_submenu":
-                self.fill_favorites_menu(menu_added)
+        # bottom floor: the panel commands, flat. 'Save project' is the
+        # same item as the toolbar [Project file] menu uses; it acts on
+        # the project FILE, so it is offered only on the project row
+        # and on an empty click (greyed with no project open)
+        add_sep()
+        if node_type in (None, NODE_PROJECT):
+            add_by_action("cuda_project_man.action_save_project",
+                          enabled=bool(self.project_file_path))
+        add_by_action("cuda_project_man.action_refresh")
+        add_sep()
+        add_by_action("favorites_submenu", fill=self.fill_favorites_menu)
+        add_sep()
+        add_by_action("cuda_project_man.action_config")
 
     @staticmethod
     def node_ordering(node):
@@ -3209,6 +3618,13 @@ class Command:
             os.spawnvp(os.P_WAIT, 'xdg-open', ('xdg-open', Path(sfn).as_uri()))
 
     def action_focus_in_fileman(self):
+        # the project row and an empty click have no disk item: reveal
+        # the PROJECT folder (what "Open project folder" does). The old
+        # separate "Open containing folder" command did exactly this
+        # routing, it was removed as a duplicate.
+        if self.get_node_type() in (None, NODE_PROJECT):
+            self.action_open_project_folder()
+            return
         fn = self.get_location_by_index(self.selected)
         sfn = str(fn)
         # a path that no longer exists (a dead node) cannot be selected
@@ -3237,20 +3653,6 @@ class Command:
             #Linux and others
             if os.spawnvp(os.P_WAIT, 'dbus-send', ('dbus-send', '--session', '--dest=org.freedesktop.FileManager1', '--type=method_call', '--print-reply', '/org/freedesktop/FileManager1', 'org.freedesktop.FileManager1.ShowItems', 'array:string:'+fn.as_uri(), 'string:')):
                 os.spawnvp(os.P_WAIT, 'xdg-open', ('xdg-open', fn.parent.as_uri()))
-
-    def action_open_containing_folder(self):
-        """Context menu "Open containing folder" (visible for the
-        project, root nodes, files, folders and an empty click):
-        opens the folder that CONTAINS the clicked thing in the OS
-        file manager. The project row (and an empty click) open the
-        folder of the .cuda-proj file - what "Open project folder"
-        does; a node/file/folder reveals itself in its containing
-        folder - what "Reveal in file manager" does."""
-        node_type = self.get_node_type()
-        if node_type in (None, NODE_PROJECT):
-            self.action_open_project_folder()
-        else:
-            self.action_focus_in_fileman()
 
     def action_rename(self):
         location = Path(self.get_location_by_index(self.selected))
@@ -3661,14 +4063,10 @@ class Command:
         self._clip_paths_text(convert)
 
     def action_copy_path(self):
-        def convert(file_path):
-            proj_path = os.path.dirname(self.project_file_path or '')
-            if not proj_path:
-                return ''
-            if file_path.startswith(proj_path+os.sep):
-                file_path = file_path[len(proj_path)+1:]
-            return file_path
-        self._clip_paths_text(convert)
+        # "Copy path" copies the FULL path; the relative form is the
+        # separate "Copy relative path" command. (This used to strip
+        # the project folder, i.e. it was a second relative-path copy.)
+        self._clip_paths_text(str)
 
     def _clip_paths(self):
         """Valid paths of the selection for the clipboard. One path is
@@ -4229,6 +4627,13 @@ class Command:
         # too: every level was just re-read from disk)
         if parent is None:
             self._autorefresh_reset()
+            # the rebuilt tree has a fresh visible-folders set: match
+            # the native watches to it at once (not debounced - this
+            # is the one shape event which sees the whole settled
+            # tree), and re-arm the one-time 'watcher active' status
+            # hint
+            self._dirwatch_announced = False
+            self._dirwatch_reconcile()
 
         if sel_fn:
             # the context-aware single-select restore: a FOLDER node
@@ -4369,6 +4774,11 @@ class Command:
                           image_index=self._icon_bad_red_index())
                 raise # good to see the error
 
+        # one '.gitignore' ask per refill, not one per node: the
+        # per-node is_filename_ignored below takes the pre-fetched
+        # snapshot (each ask stats every root's file - see
+        # _gitignore_snapshot)
+        gi_snap = self._gitignore_snapshot()
         for path in nodes:
             # DirEntry or Path?
             if isinstance(path, Path):
@@ -4386,7 +4796,7 @@ class Command:
                 pass
             elif self.options.get("no_hidden", True) and is_hidden(spath):
                 continue
-            elif self.is_filename_ignored(spath, is_dir):
+            elif self.is_filename_ignored(spath, is_dir, gi_snap):
                 continue
             elif self.is_opened_project_file(spath):
                 continue
@@ -4442,10 +4852,11 @@ class Command:
 
     #------------- lazy auto-refresh (see projman_autorefresh) ------
 
-    def _autorefresh_blocked(self):
-        """True when NO auto-refresh may run right now. The guards:
+    def _autorefresh_state_blocked(self):
+        """True while the tree is in a state NO auto-refresh trigger
+        may touch - the SHARED guards, checked by every trigger
+        whichever option owns it:
 
-        - the option is off;
         - the panel/tree is not there;
         - a drag&drop is in progress: the inner mouse-tracked drag
           (_tree_drag_mode), the Windows OLE round-trip of our own
@@ -4460,8 +4871,7 @@ class Command:
           rows (_ar_applying) - the tree_on_unfold hook of the
           programmatic unfolds below must not re-refill levels being
           filled."""
-        if not self.options.get('autorefresh', True):
-            return True
+        self._drag_out_settle()
         if not self.tree:
             return True
         if self._tree_drag_mode or self._tree_drag_out_item:
@@ -4474,37 +4884,109 @@ class Command:
             return True
         return False
 
+    def _autorefresh_blocked(self, watcher=False):
+        """True when the given trigger may not run right now: the
+        shared state guards of _autorefresh_state_blocked, plus the
+        OPTION gate of the caller. The two refresh options are
+        INDEPENDENT triggers of one scan pipeline: 'autorefresh'
+        gates the lazy interaction triggers (click, key navigation);
+        'watcher' (watcher=True - any 'watcher_mode' but 'disabled',
+        see projman_dirwatch.available) gates the engine watcher's
+        paths (the reconcile, the events). Either works alone, and
+        the focus round (the watcher's healing net) runs whenever
+        either is on - see _autorefresh_on_focus."""
+        if watcher:
+            if not _dw.available(self):
+                return True
+        elif not self.options.get('autorefresh', True):
+            return True
+        return self._autorefresh_state_blocked()
+
     def _autorefresh_folder_of_item(self, item):
         """Folder path to re-scan for the tree node `item`: the node
-        itself when it is a folder; the node's PARENT when it is a file
-        (a file's rows live in its parent's level); '' when the node
-        must not be re-scanned (path-less nodes: the project root, the
-        'Favorites' section header - data='' would scandir('.') like
-        the same guard in action_refresh_int; Favorites-section nodes
-        - the favorites are their own view, refresh is not their verb;
-        a dead handle)."""
+        itself when it is a folder (a favorite folder included - its
+        rows are on screen exactly like a root's); the node's PARENT
+        LEVEL when it is a file under a folder NODE (a file's rows
+        live in its parent's level); '' when the node must not be
+        re-scanned by the level pipeline (path-less nodes: the
+        project root, the 'Favorites' section header - data=''
+        would scandir('.') like the same guard in action_refresh_int;
+        a STANDALONE file - a file root or a favorite file, whose
+        parent is not a tree node and whose own refresh verb is the
+        cheap existence flip, see _autorefresh_file_flip_item; a
+        dead handle)."""
         if item is None:
             return ''
         prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, item)
         if not prop or not prop.get('data'):
             return ''
         path = str(prop['data'])
-        if self._in_favorites_section(item):
-            return ''
         if prop.get('icon', -1) == self.ICON_DIR:
             return path if os.path.isdir(path) else ''
         # a file node (and a dead node: its parent level still shows
-        # the rows which must go) - the parent folder owns its rows
+        # the rows which must go) - the parent LEVEL owns its rows,
+        # and the TREE parent decides which level that is, not the
+        # disk: a file root's disk parent is not a tree node, and
+        # scanning it would update nothing
         d = os.path.dirname(path)
-        return d if d and os.path.isdir(d) else ''
+        if not d or not os.path.isdir(d):
+            return ''
+        parent = prop.get('parent')
+        if parent:
+            pprop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, parent)
+            if pprop and pprop.get('data') \
+                    and path_equals(str(pprop['data']), d):
+                return d
+        return ''
 
-    def _autorefresh_queue(self, path, fresh=False):
+    def _autorefresh_native_covered(self, path):
+        """True when the folder `path` needs NO interaction trigger:
+        it is watched AND its engine record runs ReadDirectoryChangesW
+        RIGHT NOW (the reconcile's cache, projman_dirwatch:
+        FolderWatcher.is_native) - every disk change of the level
+        already arrives as an instant event, so the lazy click/key-nav
+        re-scan would read a folder the events keep correct (the
+        native skip, see the projman_dirwatch module docstring). Two
+        folders always keep their triggers: one whose watch is
+        missing or poll-faced (poll is slow by design - the interval
+        may be raised BECAUSE the triggers cover the attention
+        between the ticks), and one whose circuit-breaker window is
+        OPEN (the click is the escape hatch which bypasses the
+        breaker - it must stay). The focus round is NEVER skipped:
+        it is the healing net of the events dropped while the app
+        was inactive or a gesture owned the tree."""
+        if not path:
+            return False
+        dw = self._dirwatch
+        if dw is None or not dw.is_native(path):
+            return False
+        breaker = self._ar_breaker
+        if breaker:
+            rec = breaker.get(path)
+            if rec and time.monotonic() < rec[1]:
+                return False
+        return True
+
+    def _autorefresh_queue(self, path, fresh=False, watcher=False):
         """Queue ONE folder for a lazy re-scan. `fresh=True` ignores
-        the per-folder TTL (the click trigger: the user explicitly
-        pointed AT the folder). The TTL (a scan inside
-        AUTOREFRESH_DIR_TTL_MS) makes the repeated triggers free: the
-        app-focus spam of alt-tabbing never re-reads a folder twice
-        inside the window."""
+        the per-folder TTL AND the circuit breaker (the click trigger:
+        the user explicitly pointed AT the folder - it may always be
+        re-read, at the cost of at most one blocked syscall, the same
+        exposure the synchronous expand has always had). The TTL (a
+        scan inside AUTOREFRESH_DIR_TTL_MS) makes the repeated
+        triggers free: the app-focus spam of alt-tabbing never
+        re-reads a folder twice inside the window. `watcher=True`
+        (the native folder watcher reported a REAL disk change)
+        ignores only the TTL - the rows changed after the last scan
+        whenever that ran, so the 2 s window must not swallow the
+        tail of a burst (a scan which ran mid-burst leaves the
+        events after it stale) - but the breaker still guards a
+        sick folder: its events are dropped while the backoff
+        window is open (the engine's poll will not re-report the
+        same change - its snapshot already moved past it; the
+        healing is the app-focus round, which never skips a
+        folder, and an explicit click/F5, which bypasses the
+        breaker)."""
         if not path:
             return
         if self._ar_snapshots is None:
@@ -4513,11 +4995,20 @@ class Command:
             self._ar_scanned_at = {}
         now = time.monotonic()
         if not fresh:
-            stamp = self._ar_scanned_at.get(path)
-            if stamp is not None and (now - stamp) * 1000.0 < _ar.AUTOREFRESH_DIR_TTL_MS:
-                return
+            if not watcher:
+                stamp = self._ar_scanned_at.get(path)
+                if stamp is not None and (now - stamp) * 1000.0 < _ar.AUTOREFRESH_DIR_TTL_MS:
+                    return
+            # the per-folder circuit breaker: a folder whose recent
+            # scans failed or crawled is skipped until its backoff
+            # window expires; a clean fast scan resets it
+            breaker = self._ar_breaker
+            if breaker:
+                rec = breaker.get(path)
+                if rec and now < rec[1]:
+                    return
         self._ar_scanned_at[path] = now
-        if self._ar_worker is not None:
+        if self._ar_scan is not None:
             if self._ar_pending is None:
                 self._ar_pending = set()
             self._ar_pending.add(path)
@@ -4525,11 +5016,14 @@ class Command:
         self._autorefresh_start(path)
 
     def _autorefresh_start(self, path):
-        """Start the ONE background re-scan of `path` (a worker is
-        never started while another runs - the pending set collects
-        the requests instead; they are NEVER dropped). The options are
-        snapshotted HERE on the UI thread: the worker never touches the
-        plugin state (the CudaText API is not thread-safe)."""
+        """Start the ONE main-thread re-scan of `path` - NO threads,
+        the F5/manual-refresh model: the FolderScanner runs in time
+        slices on the UI timer (see _autorefresh_tick), at most
+        SCAN_SLICE_BUDGET_MS of work per tick, so the panel and the
+        whole editor stay responsive; a scanner is never started
+        while another runs - the pending set collects the requests
+        instead (they are NEVER dropped). The options are snapshotted
+        here so a scan finishes with the rows it began with."""
         opts = {
             'no_hidden': bool(self.options.get('no_hidden', True)),
             'no_files': str(self.options.get('no_files', '') or ''),
@@ -4539,55 +5033,113 @@ class Command:
             'proj_file': str(self.project_file_path or ''),
         }
         self._ar_opts = opts
-        w = _ar._RescanWorker(path, opts)
-        w.started = time.monotonic()
-        try:
-            w.start()
-        except Exception:
-            # cannot start a thread (exotic): run the scan INLINE - one
-            # local scandir beats a broken feature
-            log_error('Project Manager: cannot start the '
-                      'auto-refresh thread')
-            w.run()
-            self._autorefresh_apply(w)
-            self._autorefresh_pump()
-            return
-        self._ar_worker = w
+        self._ar_scan = _ar.FolderScanner(path, opts)
         timer_proc(TIMER_START, self._autorefresh_tick,
-                   _ar.AUTOREFRESH_POLL_MS)
+                   _ar.SCAN_SLICE_TIMER_MS)
 
     def _autorefresh_tick(self, tag=''):
-        """Repeating UI timer which polls the running re-scan worker
-        (the _filter_progress_tick pattern). When the worker finished,
-        its rows are applied to the tree, the timer stops, and the
-        requests which piled up meanwhile are pumped.
-
-        The STUCK watchdog: a worker hung on a wedged network mount
-        never sets done - without the bailout below, every later
-        trigger would pile into _ar_pending forever and the feature
-        would look dead. After AUTOREFRESH_STUCK_MS the worker is
-        abandoned (a daemon thread: it dies alone whenever the OS
-        finally answers), its result is discarded when it arrives, and
-        the queue is pumped - ONE folder is the price, the feature
-        lives."""
-        w = self._ar_worker
-        if w is None:
+        """One time slice of the running main-thread re-scan (NO
+        threads): the scanner consumes entries for at most
+        SCAN_SLICE_BUDGET_MS, then this returns to the message loop
+        and the next tick continues - a huge or filter-driver-slowed
+        folder costs a short hiccup per tick, never one long freeze;
+        a folder which fits into one slice behaves exactly like the
+        synchronous manual refresh. When the scanner finishes, its
+        rows are applied to the tree, the timer stops, and the
+        requests which piled up meanwhile are pumped. A slow or
+        failed scan feeds the per-folder circuit breaker."""
+        s = self._ar_scan
+        if s is None:
             self._autorefresh_timer_stop()
             return
-        if not w.done:
-            now = time.monotonic()
-            if now - getattr(w, 'started', now) > \
-                    _ar.AUTOREFRESH_STUCK_MS / 1000.0:
-                log_error('Project Manager: auto-refresh scan of "{}"'
-                          ' seems stuck, abandoning it'.format(w.path))
-                self._ar_worker = None
-                self._autorefresh_timer_stop()
-                self._autorefresh_pump()
+        try:
+            more = s.step(_ar.SCAN_SLICE_BUDGET_MS)
+        except Exception:
+            # a bug in the scan must not kill the timer loop: log it
+            # with the traceback, finish the scanner as failed, go on
+            log_error('Project Manager: auto-refresh scan crashed '
+                      'for "{}"'.format(s.path))
+            s.rows = None
+            s.failed = True
+            s.done = True
+            more = False
+        if more:
             return
-        self._ar_worker = None
+        self._ar_scan = None
         self._autorefresh_timer_stop()
-        self._autorefresh_apply(w)
+        self._autorefresh_done(s)
         self._autorefresh_pump()
+
+    def _autorefresh_done(self, s):
+        """A scanner finished: apply its rows, and feed the per-folder
+        circuit breaker. A scan which failed, or whose accumulated
+        WORK time (the sum of its slices - the idle gaps between
+        ticks are excluded) exceeded SLOW_SCAN_MS, pushes the folder
+        into an exponentially growing backoff window: one sick folder
+        then costs the UI at most one blocked syscall per window
+        instead of hiccuping tick after tick forever. A clean fast
+        scan resets the folder's breaker state; an explicit user
+        action (a click, fresh=True) bypasses the breaker at queue
+        time, so the user can always force a re-read."""
+        if s.failed or s.rows is None:
+            self._ar_breaker_strike(s.path)
+        elif s.work_ms > _ar.SLOW_SCAN_MS:
+            self._ar_breaker_strike(s.path)
+        else:
+            self._ar_breaker_clear(s.path)
+        self._autorefresh_apply(s)
+
+    def _ar_breaker_strike(self, path):
+        """Record one failed/crawling scan of `path` and open its
+        backoff window: BREAKER_BASE_SEC doubling per strike, capped
+        at BREAKER_MAX_SEC, so a permanently sick folder is re-probed
+        at most once per window instead of being dropped forever. The
+        FIRST strike of a folder says so on the status bar once (the
+        red '!' icon already covers the failed case visually);
+        further strikes stay silent."""
+        d = self._ar_breaker
+        if d is None:
+            d = {}
+            self._ar_breaker = d
+        fails = d.get(path, (0, 0.0))[0] + 1
+        until = time.monotonic() + min(
+            _ar.BREAKER_MAX_SEC,
+            _ar.BREAKER_BASE_SEC * (2 ** (fails - 1)))
+        d[path] = (fails, until)
+        if fails == 1:
+            msg_status(_('Project Manager: "%s" refreshes too slowly,'
+                         ' backing off its auto-refresh')
+                       % (os.path.basename(path) or path,))
+
+    def _ar_breaker_clear(self, path):
+        """A clean fast scan of `path`: forget its breaker state."""
+        if self._ar_breaker:
+            self._ar_breaker.pop(path, None)
+
+    def _panel_is_visible(self):
+        """True when the Project Manager panel is really on screen:
+        the side panel AREA must be shown (PROC_SHOW_SIDEPANEL_GET)
+        and the Project panel must be the one active in it
+        (PROC_SIDEPANEL_GET returns the caption of the last active
+        side panel - "Project" here; the same idiom the goto command
+        uses to decide whether the tree needs opening first). The
+        previous probe - DLG_PROP_GET 'vis' on the dialog handle -
+        was worthless for a DOCKED dialog: the form reports itself
+        visible even while the side panel hosting it is hidden, so
+        the guard never once fired. Best-effort BY DESIGN: anything
+        unexpected answers True, so a strange app state can never
+        switch the whole auto-refresh off - the guard only ever
+        SKIPS work nobody can see."""
+        if not self.h_dlg:
+            return False
+        try:
+            if not app_proc(PROC_SHOW_SIDEPANEL_GET, ''):
+                return False
+            return app_proc(PROC_SIDEPANEL_GET, '') == self.title
+        except Exception:
+            # intentional silence: an unreadable app state must
+            # not disable the refresh - assume visible
+            return True
 
     def _autorefresh_timer_stop(self):
         timer_proc(TIMER_STOP, self._autorefresh_tick, 0)
@@ -4703,18 +5255,38 @@ class Command:
             self._filter_select_by_path(sel_path)
 
     def _autorefresh_pump(self):
-        """A worker just finished: start the next queued folder, if any
-        (the pending set is never dropped - see _autorefresh_queue).
+        """A scan just finished: start the next queued folder, if any.
         Takes the queue in a stable order (sorted by path) so repeated
-        rounds visit the folders deterministically."""
+        rounds visit the folders deterministically. Folders whose
+        breaker window opened while they sat in the queue are DROPPED
+        here, not deferred: a sick folder must not eat the queue's
+        turn, and the healing is the app-focus round / an explicit
+        click (the engine's poll will not re-report a change it
+        already reported - its snapshot moved past it).
+        This is also the third pump point of the watcher's DEFERRED
+        events (the applier's own refill blocked them while the scan
+        ran - the tree is stable again here; the deferred pump may
+        itself have started the next scan, which then wins the
+        single-scanner slot)."""
+        self._dirwatch_pump_deferred()
+        if self._ar_scan is not None:
+            # the deferred pump just started the next scan
+            return
         pending = self._ar_pending
         if not pending:
             return
         # one round takes ONE folder: the timer-driven loop keeps the
         # panel responsive between scans
-        path = sorted(pending)[0]
-        pending.discard(path)
-        self._autorefresh_start(path)
+        breaker = self._ar_breaker
+        now = time.monotonic()
+        for path in sorted(pending):
+            pending.discard(path)
+            if breaker:
+                rec = breaker.get(path)
+                if rec and now < rec[1]:
+                    continue
+            self._autorefresh_start(path)
+            return
 
     def _autorefresh_keynav_arm(self):
         """(Re)arm the one-shot keyboard-navigation debounce: the folder
@@ -4739,38 +5311,64 @@ class Command:
         queue the folder under it (a folder node itself, a file node's
         parent folder). Skipped when the selection did not really move
         since the last landing (repeated keys on the same node are not
-        a navigation - nothing new to look at), and when a click already
-        re-scanned the same node (_ar_last_sel is set there too)."""
+        a navigation - nothing new to look at), when a click already
+        re-scanned the same node (_ar_last_sel is set there too), and
+        when a NATIVE watch covers the folder (the native skip: every
+        change already arrived as an event - see
+        _autorefresh_native_covered)."""
         if self._autorefresh_blocked():
             return
         sel = self.selected
         if sel is None or sel == self._ar_last_sel:
             return
         self._ar_last_sel = sel
-        self._autorefresh_queue(self._autorefresh_folder_of_item(sel))
+        folder = self._autorefresh_folder_of_item(sel)
+        if folder:
+            if self._autorefresh_native_covered(folder):
+                return
+            self._autorefresh_queue(folder)
+        else:
+            # a standalone file node (a file root, a favorite file):
+            # the cheap existence flip is its refresh verb
+            self._autorefresh_file_flip_item(sel)
 
     def _autorefresh_on_click(self, item):
         """The click trigger (the agreed #6721 behavior): the clicked
         node's folder is re-scanned FRESH (the TTL is ignored - the
         user explicitly pointed at the node). Multi-selection clicks
         (Ctrl/Shift held) and drag gestures never reach here - the
-        guards below keep them pure selection/move gestures."""
+        guards below keep them pure selection/move gestures. A NATIVE
+        watch skips the re-scan (the native skip: the events already
+        keep the level correct) - except for a breaker-locked folder,
+        whose click is the escape hatch (see
+        _autorefresh_native_covered)."""
         if self._autorefresh_blocked():
             return
         if ('c' in self._tree_press_state) or ('s' in self._tree_press_state):
             return
         if self._tree_suppress_click:
             return
-        self._autorefresh_queue(self._autorefresh_folder_of_item(item),
-                                fresh=True)
+        folder = self._autorefresh_folder_of_item(item)
+        if folder:
+            if self._autorefresh_native_covered(folder):
+                return
+            self._autorefresh_queue(folder, fresh=True)
+        else:
+            # a standalone file node (a file root, a favorite file):
+            # the cheap existence flip is its refresh verb
+            self._autorefresh_file_flip_item(item)
 
     def _autorefresh_on_unfold(self, item):
         """The expand trigger: tree_on_unfold already re-reads the level
         (action_refresh_int), so no scan is needed - only the snapshot
         cache is dropped: the refill placed rows the module did not see,
         and the TTL clock starts now (a click right after the expand
-        must not re-scan the same folder)."""
-        if not self.options.get('autorefresh', True) or not self.tree:
+        must not re-scan the same folder). The hygiene runs whatever
+        the refresh options are set to: the snapshot cache serves the
+        WATCHER's scans too, and a stale snapshot after a refill would
+        make the next watcher diff re-insert rows the refill already
+        placed (the diff would run against the pre-refill rows)."""
+        if not self.tree:
             return
         path = ''
         prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, item) \
@@ -4827,8 +5425,11 @@ class Command:
 
     def _autorefresh_mark_root_alive(self, h):
         """The existence pass's un-mark: a dead-marked root's path came
-        back on disk - the normal folder icon replaces the red one,
-        and the node gets its EXPANDER ARROW back: _node_mark_dead
+        back on disk - the normal icon replaces the red one (a FOLDER
+        root's folder icon, a FILE root's file icon - the old code
+        hardcoded the folder icon, and a revived file root kept
+        looking like a folder), and a revived FOLDER node gets its
+        EXPANDER ARROW back: _node_mark_dead
         deleted every child row of the dead node, and a childless
         node shows no [+]/arrow - the restored folder looked
         unexpandable until a full refresh. The placeholder child
@@ -4838,20 +5439,82 @@ class Command:
         path = str(self.get_location_by_index(h) or '')
         if not self.tree or h is None or not path:
             return
+        is_dir = os.path.isdir(path)
         tree_proc(self.tree, TREE_ITEM_SET_ICON, h,
                   image_index=self._node_icon(path,
                                                os.path.basename(path),
-                                               True))
-        if not os.path.isdir(path):
+                                               is_dir))
+        if not is_dir:
             return
         kids = tree_proc(self.tree, TREE_ITEM_ENUM_EX, h) or []
         if not kids:
             # the empty placeholder child which carries the arrow
             tree_proc(self.tree, TREE_ITEM_ADD, h, -1, '', -1)
 
+    def _file_nodes_mark(self, path, alive):
+        """Flip the dead/alive state of EVERY tree node whose data is
+        `path` - the subject of a single-file watch or of a standalone
+        file node's click (a file root, a favorite file; the same path
+        can sit in the tree twice, both copies flip). `alive` restores
+        the FILE icon of a dead-marked node (never a folder icon: the
+        subject is a file); not-alive marks the shared red '!' (a
+        root node is never auto-removed - see _node_mark_dead)."""
+        if not self.tree or not path:
+            return
+        red = self._icon_bad_red_index()
+        handles = []
+
+        def cb(fn, h):
+            if fn and path_equals(str(fn), path):
+                handles.append(h)
+            return True
+
+        self.enum_all(cb)
+        for h in handles:
+            if alive:
+                prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, h)
+                if prop and prop.get('icon', -1) in (self.ICON_BAD, red):
+                    tree_proc(self.tree, TREE_ITEM_SET_ICON, h,
+                              image_index=self._node_icon(
+                                  path, os.path.basename(path), False))
+            else:
+                self._node_mark_dead(h)
+
+    def _autorefresh_file_flip_item(self, item):
+        """The interaction trigger of a STANDALONE file node - a file
+        root ("Add file..."), a favorite file: the nodes whose parent
+        is not a tree level. There is no folder level to re-scan (the
+        level pipeline owns every other node), so the verb is the
+        CHEAP existence flip of the file's own row - one
+        os.path.exists, the red '!' icon on/off, no scandir at all.
+        Not for folder nodes (their verb is the level scan) and not
+        for dead FOLDER nodes (the focus round's existence pass owns
+        their revival)."""
+        if item is None or not self.tree:
+            return
+        try:
+            prop = tree_proc(self.tree, TREE_ITEM_GET_PROPS, item)
+        except Exception:
+            return
+        if not prop or not prop.get('data'):
+            return
+        if prop.get('icon', -1) == self.ICON_DIR:
+            return
+        path = str(prop['data'])
+        if os.path.isdir(path):
+            # a dead/revived FOLDER node: not a file subject (the
+            # existence pass owns its revival)
+            return
+        self._file_nodes_mark(path, os.path.exists(path))
+
     def _autorefresh_on_focus(self):
-        """The focus trigger (on_app_activate - the user came back to
-        CudaText), two halves:
+        """The focus trigger (on_app_activate, and the panel's
+        re-show - do_show): the round which makes the tree CORRECT
+        after anything it could not see. Its head is the watcher's
+        RESUME: the reconcile re-arms the watches suspended on app
+        deactivation - the engine takes a fresh silent snapshot of
+        each, the events of the inactive gap are swallowed by design
+        - and then two halves:
 
         (a) the EXISTENCE pass over EVERY root node's own path - one
         os.path.exists per root, no scandir: a tracked folder/file
@@ -4866,15 +5529,53 @@ class Command:
         at is worth one scandir each; folded levels are not (the
         expand refreshes them when they are opened).
 
-        Throttled to one round per AUTOREFRESH_FOCUS_MIN_SEC: the
-        alt-tab spam stays free, and the per-folder TTL covers the
-        rest."""
-        if self._autorefresh_blocked():
+        The content round IS the freshness answer for the inactive
+        gap: the tree does not need the watcher's EVENTS, it needs to
+        be CORRECT, and re-reading the visible levels from disk (the
+        truth) achieves that no matter how many events were dropped
+        while CudaText sat in the background. It runs when EITHER
+        refresh option is on (autorefresh: the classic
+        rescan-on-attention; watcher: the healing net of its dropped
+        events), never for a hidden panel - a hidden tree is kept
+        fresh by the watcher's events, which ARE applied to it (see
+        _dirwatch_event), and the panel-show path runs this very
+        round. Throttled to one round per AUTOREFRESH_FOCUS_MIN_SEC
+        (the alt-tab spam stays free, the per-folder TTL covers the
+        rest) - EXCEPT right after a deactivation which SUSPENDED
+        poll watches (the _dirwatch_gap flag): the re-armed watches
+        take a fresh silent snapshot AFTER the gap's changes, so no
+        event can ever report them and this round is their only
+        healer - it runs UNTHROTTLED once (see
+        _dirwatch_suspend_poll)."""
+        # the watcher's resume + safety-net reconcile first: re-arms
+        # the watches suspended on deactivation (fresh silent
+        # snapshots in the engine) and matches whatever tree shape
+        # change slipped past the fold/unfold hooks
+        self._dirwatch_reconcile()
+        if self._autorefresh_state_blocked():
+            return
+        if not (self.options.get('autorefresh', True)
+                or _dw.available(self)):
+            # both refresh options are off: nothing to heal
             return
         now = time.monotonic()
-        if now - self._ar_focus_stamp < _ar.AUTOREFRESH_FOCUS_MIN_SEC:
+        if not self._dirwatch_gap \
+                and now - self._ar_focus_stamp < _ar.AUTOREFRESH_FOCUS_MIN_SEC:
+            return
+        if not self._panel_is_visible():
+            # a hidden panel shows no rows; its tree stays fresh
+            # through the watcher's events (applied to the hidden
+            # tree) - the halves below would be scans nobody sees.
+            # The throttle is NOT consumed: the panel-show round must
+            # not wait behind a hidden skipped one. The SUSPEND GAP
+            # flag also survives: its healing round belongs to the
+            # first round which really runs (the panel's show runs
+            # this very round)
             return
         self._ar_focus_stamp = now
+        # the gap's healing round is running: whatever it re-reads
+        # covers the changes of the unwatched gap
+        self._dirwatch_gap = False
         # (a) the existence pass: cheap, no worker, no queue
         _ar.focus_roots_existence(
             self,
@@ -4885,67 +5586,307 @@ class Command:
         for path in _ar.focus_round_folders(self):
             self._autorefresh_queue(path)
 
-    def _polling_apply_options(self):
-        """(Re)start or stop the optional lightweight POLLING timer
-        after the options changed (panel init, the options dialog's
-        OK, a config apply). The interval is read as SECONDS (the
-        'polling_seconds' option; the default 60, anything below
-        POLLING_MIN_SEC clamps to POLLING_MIN_SEC - the dialog
-        enforces it too, this is the safety net for hand-edited
-        config files)."""
-        want = self.options.get('polling', True)
-        sec = self._polling_seconds()
-        if self._polling_timer_on:
-            timer_proc(TIMER_STOP, self._polling_tick, 0)
-            self._polling_timer_on = False
-        if want and self.tree:
-            timer_proc(TIMER_START, self._polling_tick, sec * 1000)
-            self._polling_timer_on = True
-
-    def _polling_seconds(self):
-        """The polling interval in SECONDS, clamped to the minimum
-        (never below POLLING_MIN_SEC=5; the dialog's note says the
-        same - a faster poll would hammer the disk for nothing this
-        light cannot catch anyway)."""
-        try:
-            sec = int(self.options.get('polling_seconds',
-                                      _ar.POLLING_DEFAULT_SEC))
-        except (TypeError, ValueError):
-            sec = _ar.POLLING_DEFAULT_SEC
-        return max(_ar.POLLING_MIN_SEC, sec)
-
-    def _polling_tick(self, tag=''):
-        """The repeating lightweight POLL (the 'polling' option):
-        exactly the two cheap halves of the focus round, nothing
-        else - the existence pass over every root node (one
-        os.path.exists per root, red '!' on/off + the alive/arrow
-        fixes), then a one-level scandir of the ROOT FOLDERS of the
-        UNFOLDED nodes (see _ar.polling_round_folders) through the
-        normal auto-refresh queue (TTL, worker thread, in-place
-        diff). No watchers, no recursive walks: a few stats a
-        minute. Skipped whenever the interaction-driven triggers
-        are blocked (mid-drag, filter active, dialog applying) -
-        same guards, same safety."""
-        if self._autorefresh_blocked():
-            return
-        _ar.focus_roots_existence(
-            self,
-            self._autorefresh_mark_root_dead,
-            self._autorefresh_mark_root_alive,
-        )
-        for path in _ar.polling_round_folders(self):
-            self._autorefresh_queue(path)
-
     def _autorefresh_reset(self):
         """Drop every auto-refresh state (project switch, full refresh:
-        the snapshots belong to the old tree). Timers and the running
-        worker are left to die out on their own (a worker touches only
-        the disk; its result finds no node and is discarded)."""
+        the snapshots belong to the old tree). A mid-scan scanner is
+        simply dropped - its half-consumed iterator is closed by the
+        garbage collector, there is no thread to abandon anymore. The
+        breaker is dropped too: a full refresh is an explicit user
+        action, the folders deserve a fresh probe. The watcher's
+        DEFERRED events go with it: a full refresh re-reads every
+        visible level from disk, which produces their result directly
+        - queueing them afterwards would be redundant scans."""
         self._ar_snapshots = {}
         self._ar_scanned_at = {}
         self._ar_pending = None
         self._ar_last_sel = None
+        self._ar_breaker = None
+        self._ar_scan = None
+        self._dirwatch_deferred = None
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
+        # a full refresh re-reads every visible level from disk: the
+        # suspend gap's changes are covered by its own result, no
+        # forced heal round is needed anymore
+        self._dirwatch_gap = False
+        timer_proc(TIMER_STOP, self._autorefresh_tick, 0)
         timer_proc(TIMER_STOP, self._autorefresh_keynav_fire, 0)
+
+    #------------- native folder watcher (see projman_dirwatch)
+
+    def _dirwatch_reconcile(self):
+        """Match the folder watcher to the CURRENT 'watcher_mode' and
+        the CURRENT tree (the event-driven auto-refresh trigger,
+        INDEPENDENT of the 'autorefresh' interaction triggers - see
+        projman_dirwatch: every mode but 'disabled' arms ENGINE
+        watches through the dir_watch4 mode API - 'native_fallback'
+        ("Auto", the default), 'native' and 'poll' pass their
+        DIRWMODE_* constant; the engine's watcher thread does every
+        poll, the plugin runs no timer of its own). Runs at
+        every tree shape change (full refresh, fold/unfold
+        debounced, options apply, panel init) and at the head of
+        every app-focus round - which also makes it the RESUME half
+        of the deactivation suspend: a watch stopped by
+        _dirwatch_suspend_poll is simply absent from the
+        bookkeeping, and the diff STARTs it again. A tree
+        mid-gesture (drag, filter, apply) is not a stable state -
+        the reconcile waits for the next chance. 'disabled' stops
+        everything. Announces the watcher once per tree rebuild:
+        "active (N folders, native/polled)" when watches armed - or
+        "off (native watching is not available)" in the 'native'
+        mode where NOTHING could arm (non-Windows: the API contract
+        says START itself returns False there; or the engine's
+        completion port failed to create on Windows) - the
+        interaction triggers and the focus round keep the tree
+        correct either way."""
+        if not _dw.available(self):
+            if self._dirwatch is not None or self._dirwatch_deferred:
+                self._dirwatch_stop_all()
+            return
+        if self._autorefresh_blocked(watcher=True):
+            # no tree / mid-drag / filter active / rows being applied:
+            # the tree is not in a stable state, the watches must not
+            # be recomputed from it - the next shape event or focus
+            # round reconciles
+            return
+        if self._dirwatch is None:
+            self._dirwatch = _dw.FolderWatcher(self)
+        armed, wanted = self._dirwatch.reconcile()
+        if armed and not self._dirwatch_announced:
+            self._dirwatch_announced = True
+            # the suffix tells the user which face of the engine
+            # serves the watches: ', native' (ReadDirectoryChangesW
+            # serves at least one of our watches) or ', polled'
+            # (the engine's background poll serves them all)
+            msg_status(_('Project Manager: folder watcher active'
+                         ' (%d watches%s)')
+                       % (armed, self._dirwatch.mode_suffix()))
+        elif not armed and wanted \
+                and _dw.mode_of(self) == 'native':
+            # the 'native' mode with every START rejected: non-Windows
+            # (START itself returns False there - the API contract),
+            # or the engine's completion port could not be created.
+            # Nothing can run native - say so once; the folders keep
+            # the interaction triggers and the focus round
+            if not self._dirwatch_announced:
+                self._dirwatch_announced = True
+                msg_status(_('Project Manager: folder watcher off '
+                             '(native watching is not available)'))
+        # the tree is stable now: the events which arrived while a
+        # gesture owned it are real disk changes - queue them
+        self._dirwatch_pump_deferred()
+
+    def _dirwatch_schedule(self):
+        """(Re)arm the one-shot reconcile debounce: bursts of shape
+        events (a refresh restoring 50 saved unfold levels fires
+        on_unfold per node) collapse into ONE reconcile, 300 ms after
+        the last of them - the pattern of the keyboard-navigation
+        debounce (_autorefresh_keynav_arm)."""
+        timer_proc(TIMER_STOP, self._dirwatch_fire, 0)
+        timer_proc(TIMER_START_ONE, self._dirwatch_fire,
+                   _dw.DIRWATCH_RECONCILE_MS)
+
+    def _dirwatch_fire(self, tag=''):
+        """The debounced reconcile (see _dirwatch_schedule)."""
+        self._dirwatch_reconcile()
+
+    def _dirwatch_pump_deferred(self):
+        """Queue the watcher events which arrived while a drag, a
+        filter session or the applier's own refill owned the tree
+        (Command._dirwatch_deferred): rows must not move under a
+        gesture, but the change is REAL - a drop could rely only on
+        the interaction triggers healing it, and the native-skip
+        (_autorefresh_native_covered) took exactly those away for
+        natively-watched folders. Pumped with watcher=True (the TTL
+        is bypassed, the breaker is respected) at the three points
+        where the tree becomes stable again: the head of every stable
+        reconcile (shape changes, the app-focus round), the end of a
+        drag (_end_drag_gesture: the drop event, tree_mouse_up, and the
+        hover timer's released-button check), and the end of every
+        applied scan (_autorefresh_pump). While the tree is STILL
+        unstable the set stays deferred and a one-shot retry is armed
+        (_dirwatch_pump_soon): nothing is lost, and no pump point has to
+        be perfectly timed."""
+        # a drag-out whose drop event never came would keep the tree
+        # blocked: settle it first (the retry of this pump is its grace)
+        self._drag_out_settle()
+        d = self._dirwatch_deferred
+        if not d:
+            return
+        if self._autorefresh_state_blocked():
+            # the tree is not stable: keep the events. A GESTURE gets a
+            # retry timer (the safety net of a drag whose end no code
+            # path of ours saw); a filter session or the applier's own
+            # refill ends in their own pump point, so no timer is armed
+            # for them (a filter left active must not tick forever)
+            if self._tree_drag_mode or self._tree_drag_out_item \
+                    or self._drag_hover_kind:
+                self._dirwatch_pump_soon()
+            return
+        self._dirwatch_deferred = None
+        for p in sorted(d):
+            self._autorefresh_queue(p, watcher=True)
+
+    def _dirwatch_pump_soon(self):
+        """(Re)arm the one-shot retry of _dirwatch_pump_deferred: the
+        blocked pump keeps the deferred events and asks for another
+        try, DIRWATCH_PUMP_RETRY_MS later. Re-arming restarts the
+        delay, so a long drag costs one cheap timer tick per retry
+        window, never a burst of them. No retry without a tree: the
+        next stable reconcile pumps the set then (a full refresh
+        re-reads the levels and drops the set)."""
+        if not self.tree:
+            return
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
+        timer_proc(TIMER_START_ONE, self._dirwatch_pump_fire,
+                   self.DIRWATCH_PUMP_RETRY_MS)
+
+    def _dirwatch_pump_fire(self, tag=''):
+        """The deferred-event retry timer fired (see
+        _dirwatch_pump_soon): pump now, or re-arm once more."""
+        self._dirwatch_pump_deferred()
+
+    def _dirwatch_stop_all(self):
+        """Stop every watch of the folder watcher (the 'disabled'
+        mode, app exit): the engine-side watches are released by
+        DIRWATCH_STOP, the reconcile debounce is stopped, the
+        deferred events are dropped (a dead trigger needs no
+        healing), the suspend-gap flag is cleared (a dead watcher
+        has no gap to heal), and the manager is dropped - a later
+        reconcile (if the watcher comes back on) builds everything
+        fresh."""
+        timer_proc(TIMER_STOP, self._dirwatch_fire, 0)
+        timer_proc(TIMER_STOP, self._dirwatch_pump_fire, 0)
+        self._dirwatch_deferred = None
+        self._dirwatch_gap = False
+        if self._dirwatch is not None:
+            self._dirwatch.stop_all()
+            self._dirwatch = None
+
+    def _dirwatch_suspend_poll(self):
+        """App deactivation (on_app_deactivate): stop the watches the
+        engine serves BY POLLING (a poll is a cost which runs
+        whether or not anything changed, one directory listing per
+        watched folder per interval in the engine's watcher thread) -
+        a backgrounded app has nobody looking at the tree, whatever
+        watcher mode armed them ('poll' watches, non-Windows
+        watches, degraded fallback records). The watches served by
+        ReadDirectoryChangesW stay armed: the kernel queues their
+        events, the idle cost is a wakeup per REAL change. Events of
+        the inactive gap are dropped by _dirwatch_event on purpose;
+        the tree does not need them - the app-focus round which
+        follows on_app_activate re-reads the visible levels from
+        disk (the truth), and its head reconcile re-arms these very
+        watches with a fresh silent snapshot (the gap's changes
+        produce no events at all - which is why a suspend which
+        stopped something sets the _dirwatch_gap flag, and the next
+        focus round runs UNTHROTTLED). Never raises."""
+        if self._dirwatch is None:
+            return
+        try:
+            stopped = self._dirwatch.suspend_poll_watches()
+        except Exception as ex:
+            # intentional silence, one console line: the deactivation
+            # path must never break on an engine hiccup - the worst
+            # case is poll watches which keep running while the app
+            # is inactive (the pre-suspend behavior)
+            log_error('Project Manager: cannot suspend the polled '
+                      'folder watches: {}'.format(ex))
+            return
+        if stopped:
+            # an unwatched gap opened: the re-armed watches will take
+            # their fresh snapshot AFTER the gap's changes, so no
+            # event can ever report them - the next focus round's
+            # content half is the only healer and must not be
+            # throttled away (see _autorefresh_on_focus)
+            self._dirwatch_gap = True
+
+    def _dirwatch_event(self, path, filename, action, native):
+        """One event of ONE watched folder, delivered by the core in
+        the MAIN thread (safe to touch everything). The answer is the
+        same every other trigger gives: queue the folder for a
+        re-scan (watcher=True - the TTL is bypassed, the breaker is
+        not). Guards, in order: the watch may be stale (the tree
+        changed after the last reconcile - only folders with a LIVE
+        watch react); DIRWEVENT_ERROR is handled FIRST, before every
+        other guard - it is not a disk change but the engine DROPPING
+        the watch (a native-only watch degraded - the 'native'
+        mode's normal path for a folder which lost
+        ReadDirectoryChangesW; impossible for the fallback and poll
+        kinds), and it must run whatever the audience: a dead watch
+        must not sit in the bookkeeping (reconcile skips the keys it
+        believes armed). Then: a drag/filter/apply owns the tree - the event
+        is DEFERRED, not dropped (see _dirwatch_pump_deferred); the
+        app must be ACTIVE - a background app's events are dropped
+        on purpose, the app-activate content round makes the tree
+        correct again without them. A hidden PANEL does NOT drop the
+        event, unlike the inactive app: the engine already did the
+        disk read, the event carries a real change, and applying it
+        to the hidden tree is CHEAPER than dropping it - a drop would
+        be healed by a full visible-levels rescan when the panel is
+        shown again (do_show runs the very same focus round), the
+        apply already IS that refresh, folder by folder. A MODIFIED
+        event - a pure content save - cannot move a row except
+        under the mtime/size sorts (MOD_SORTS) and is dropped
+        elsewhere (the watches are armed with a matching notify
+        filter, this is the defense in depth).
+        ADDED/REMOVED/RENAMED (and an atomic save's triple) all mean
+        just 'rescan the level' - the diff apply sorts it out. A
+        SINGLE-FILE watch (a file root, a favorite file) is the
+        exception: its events are about the file's own existence and
+        flip the node's red '!' icon instead - see the file branch
+        below."""
+        dw = self._dirwatch
+        if dw is None or not dw.is_watching(path):
+            return
+        if action == _dw.DIRWEVENT_ERROR:
+            # the engine already dropped the watch; the STOP also
+            # releases the cudatext.py wrapper's callback pin, and
+            # the next reconcile retries the folder fresh
+            dw.forget(path)
+            return
+        if dw.is_file_watch(path):
+            # a single-FILE watch (a file root, a favorite file): the
+            # event is about the FILE ITSELF - there is no level to
+            # rescan (the file's parent is not a tree node), the
+            # answer is the cheap icon flip. An icon flip moves no
+            # rows, so the mid-gesture deferral of the level events
+            # does not apply here (the focus round's existence pass
+            # heals whatever the inactive-app drop below skips).
+            # REMOVED: the file is gone - the red '!' (a root node is
+            # never auto-removed). ADDED, and the case-only RENAMED
+            # of the poll face: the file is there - un-mark a
+            # dead-marked node. MODIFIED: a content save, nothing a
+            # file row shows - dropped (the mtime/size sorts reorder
+            # folder LEVELS, this subject has none). A rename to a
+            # DIFFERENT name arrives as REMOVED only: the engine's
+            # filename filter no longer matches the new name, which
+            # is exactly right - the watched file is gone, a file
+            # under the new name is a different subject.
+            if not self._ar_app_active:
+                return
+            if action == _dw.DIRWEVENT_REMOVED:
+                self._file_nodes_mark(str(path), False)
+            elif action in (_dw.DIRWEVENT_ADDED, _dw.DIRWEVENT_RENAMED):
+                self._file_nodes_mark(str(path), True)
+            return
+        if self._autorefresh_state_blocked():
+            # a drag/filter/apply owns the tree: rows must not move
+            # under the gesture, but the change is REAL - defer it,
+            # the pump at the gesture's end queues it (a plain drop
+            # would rely on the interaction triggers healing it,
+            # which the native skip took away for natively watched
+            # folders)
+            if self._dirwatch_deferred is None:
+                self._dirwatch_deferred = set()
+            self._dirwatch_deferred.add(str(path))
+            return
+        if not self._ar_app_active:
+            return
+        if action == _dw.DIRWEVENT_MODIFIED \
+                and self.options.get('sort_order', 'ext') \
+                not in _dw.MOD_SORTS:
+            return
+        self._autorefresh_queue(str(path), watcher=True)
 
     #------------- tree filter (the field above the tree)
 
@@ -5384,6 +6325,9 @@ class Command:
         nodes = map(Path, self.project.get("nodes", []))
         if sort_order != '':
             nodes = sorted(nodes, key=Command.node_ordering_direntry)
+        # one '.gitignore' ask for the whole roots walk (see the fill
+        # side and _gitignore_snapshot)
+        gi_snap = self._gitignore_snapshot()
         for path in nodes:
             spath = str(path)
             sname = path.name
@@ -5392,7 +6336,7 @@ class Command:
                 sname = spath
             elif self.options.get("no_hidden", True) and is_hidden(spath):
                 continue
-            elif self.is_filename_ignored(spath, is_dir):
+            elif self.is_filename_ignored(spath, is_dir, gi_snap):
                 continue
             elif self.is_opened_project_file(spath):
                 continue
@@ -8086,6 +9030,51 @@ class Command:
 
         menu_proc(self.h_menu_cfg, MENU_SHOW)
 
+    def menu_add(self):
+        """Toolbar button "Add to project": show every "Add ..." command
+        of the tree menu - the Add* items of the "nodes" parent of
+        self.menuitems. The parent also holds the untrack/cleanup and
+        the path/reveal items of the tree menu - they are NOT Add
+        commands and must not leak into this menu, so the items are
+        taken by their action, one source for both places."""
+        if self.h_menu_add is None:
+            self.h_menu_add = menu_proc(0, MENU_CREATE)
+        menu_proc(self.h_menu_add, MENU_CLEAR)
+
+        add_actions = (
+            "cuda_project_man.action_add_folder",
+            "cuda_project_man.action_add_file",
+            "cuda_project_man.add_current_file",
+            "cuda_project_man.add_opened_files",
+            "cuda_project_man.add_current_dir",
+            "cuda_project_man.add_opened_dirs",
+        )
+        groups = [[]]
+        for item in self.menuitems:
+            if item[1] != "nodes":
+                continue
+            if item[3] not in add_actions:
+                continue
+            if item[0] == "-":
+                if groups[-1]:
+                    groups.append([])
+                continue
+            groups[-1].append(item)
+
+        first = True
+        for group in groups:
+            if not group:
+                continue
+            if not first:
+                menu_proc(self.h_menu_add, MENU_ADD, caption='-')
+            first = False
+            for caption, _parent, _types, action, hotkey in group:
+                mid = self.add_context_menu_node(self.h_menu_add, action, caption)
+                if hotkey:
+                    menu_proc(mid, MENU_SET_HOTKEY, hotkey)
+
+        menu_proc(self.h_menu_add, MENU_SHOW)
+
     def menu_project_file(self):
         """Toolbar button "Project file" (the open.png icon): show the
         project-file menu - the same items as the tree context menu's
@@ -8611,12 +9600,6 @@ class Command:
             return False #block opening
 
     def on_exit(self, ed_self):
-        # stop the optional polling timer first (intentional silence:
-        # a timer firing during the exit teardown must never break it)
-        try:
-            timer_proc(TIMER_STOP, self._polling_tick, 0)
-        except Exception:
-            pass
         # save the favorites window size now: a window still open at
         # the app exit never runs its on_close, so its last size would
         # be lost for the next start (intentional silence: saving must
@@ -8638,6 +9621,15 @@ class Command:
         # touches the disk and can die out on its own; the timers
         # would fire into a closing panel)
         self._autorefresh_reset()
+        # release the native folder watches too: the core's watcher
+        # service outlives the plugins for a moment (it stops at
+        # DirWatchAppStop), and a watch firing into a closing plugin
+        # is noise (intentional silence: the exit flow must not
+        # break on a stuck engine call)
+        try:
+            self._dirwatch_stop_all()
+        except Exception:
+            pass
         if self.project_file_path:
             self.action_save_project_as(self.project_file_path)
         else:
@@ -8660,9 +9652,18 @@ class Command:
             print(_('Project Manager: saving options'))
             self.save_options()
 
-            # the polling timer follows the option right now (start,
-            # stop, or re-interval) - not on the next restart
-            self._polling_apply_options()
+            # the dialog also edits the STATE key 'recent_projects'
+            # (the "Recent projects" box): save_options() writes the
+            # OPTIONS file only, and the state keys are not in the
+            # class defaults, so they are dropped there by design -
+            # write the state store too, or the edit would be lost at
+            # the next start (the store would still hold the old list)
+            self._save_state()
+
+            # the watcher's watches follow the options right now
+            # (arm, disarm, or re-interval) - not on the next
+            # restart
+            self._dirwatch_reconcile()
 
             # the column options of an open/hidden Favorites window
             # (the attachment columns) follow the saved file right now
@@ -8802,33 +9803,65 @@ class Command:
         '<root>/.gitignore' cannot exist and the open below fails).
         The masks hide files/folders exactly like the 'no_files'/
         'no_dirs' options do (base-name fnmatch, see
-        parse_gitignore_lines). Cached by (roots, 1s): every root's
-        '.gitignore' is read once and re-read when the tree asks again
-        after a second - the fill and the scans ask per entry, so the
-        roots key stays pure string work (no stat per call)."""
+        parse_gitignore_lines).
+
+        The READ is asked for exactly WHEN A REFRESH HAPPENS, and
+        nowhere else: a scan start (the masks decide which rows
+        exist - a diff against a snapshot computed with different
+        masks would be wrong), a filter search, the lazy fallback
+        refill. The plugin has NO periodic asker and NO time-based
+        short-circuit at all (an earlier revision kept a 1-second
+        stamp, which both invited reading it as a timer and could
+        serve one refresh round the previous round's masks); every
+        ask stats each root's '.gitignore' once (one metadata
+        syscall - the callers hoist the ask out of their per-node
+        loops, so one refresh round costs one stat per root) and
+        READS + PARSES the file only when its (mtime_ns, size)
+        changed on disk, the project's roots changed, or it was
+        never read. The APPLY still runs on every scan - against
+        the cached parse, which is pure in-memory string work per
+        entry."""
         if not self.options.get('gitignore', False):
             return []
         roots = tuple(str(n) for n in self.project.get('nodes', []) or [])
-        ckey, stamp, snapshot = self._gitignore_cache
-        now = time.monotonic()
-        if ckey == roots and now - stamp < 1.0:
-            return snapshot
+        ckey, snapshot, per_root = self._gitignore_cache
+        if ckey != roots:
+            # a different project (or the first ask): the per-root
+            # parse cache belongs to other folders - start clean
+            per_root = {}
         snapshot = []
         for root in roots:
+            gi = os.path.join(root, '.gitignore')
             try:
-                with open(os.path.join(root, '.gitignore'),
-                          encoding='utf8', errors='replace') as fin:
-                    fm, dm = parse_gitignore_lines(fin.read())
-            # intentional silence: no '.gitignore', unreadable, or a
-            # foreign encoding - the root contributes no masks
+                st = os.stat(gi)
+                skey = (st.st_mtime_ns, st.st_size)
             except OSError:
+                # no '.gitignore' (or an unreadable path): the root
+                # contributes no masks, and a cached parse of a file
+                # which existed a moment ago must not survive
+                per_root.pop(root, None)
                 continue
+            got = per_root.get(root)
+            if got is not None and got[0] == skey:
+                fm, dm = got[1], got[2]
+            else:
+                # the file is new or changed on disk: read + parse it
+                try:
+                    with open(gi, encoding='utf8',
+                              errors='replace') as fin:
+                        fm, dm = parse_gitignore_lines(fin.read())
+                # intentional silence: unreadable, or a foreign
+                # encoding - the root contributes no masks
+                except OSError:
+                    per_root.pop(root, None)
+                    continue
+                per_root[root] = (skey, fm, dm)
             if fm or dm:
                 snapshot.append((root, fm, dm))
-        self._gitignore_cache = (roots, now, snapshot)
+        self._gitignore_cache = (roots, snapshot, per_root)
         return snapshot
 
-    def is_filename_ignored(self, fn, is_dir):
+    def is_filename_ignored(self, fn, is_dir, gi=None):
         if is_dir:
             msk = self.options.get("no_dirs", "")
         else:
@@ -8837,9 +9870,13 @@ class Command:
             return True
         # the 'gitignore' option: the '.gitignore' masks of every root
         # node owning fn (level-1 folder nodes only - a nested
-        # folder's '.gitignore' is never read)
+        # folder's '.gitignore' is never read). `gi` is the caller's
+        # pre-fetched _gitignore_snapshot() - the per-node loops pass
+        # it so one refresh round asks (and stats) once, not per node
         if self.options.get('gitignore', False):
-            fm, dm = gitignore_masks_for(fn, self._gitignore_snapshot())
+            if gi is None:
+                gi = self._gitignore_snapshot()
+            fm, dm = gitignore_masks_for(fn, gi)
             msk = dm if is_dir else fm
             if msk and is_mask_listed(os.path.basename(fn), msk):
                 return True
@@ -9252,6 +10289,13 @@ class Command:
             return
         info = self.get_info(data)
         path = self.get_location_by_index(data)
+        # the RAW 'data' of the node: '' for the path-less containers
+        # (the project anchor, the Favorites section header). It must
+        # not be taken from str(path): Path('') str()s to '.', which
+        # is truthy and would hide the container case below
+        props = tree_proc(self.tree, TREE_ITEM_GET_PROPS, data) \
+            if data else None
+        path_str = str(props.get('data', '')) if props else ''
 
         if not path.is_dir():
             # a DEAD node is never auto-removed: the user tracks the
@@ -9263,9 +10307,20 @@ class Command:
             # missing paths..." or "Stop tracking" is the explicit way
             # to remove it.
             self._node_mark_dead(data)
+            # the level's rows are gone and the folder is dead: its
+            # watch (if any) is dropped by the next reconcile - which
+            # the debounce below schedules
+            self._dirwatch_schedule()
             return
 
         if info.image != self.ICON_DIR:
+            # a path-less container unfolded (the project anchor, the
+            # Favorites section header - data=''): its subtree just
+            # became visible, the reconcile must arm the levels which
+            # the folded container kept unwatched (desired_folders
+            # skips folded containers exactly like folded folders)
+            if not path_str:
+                self._dirwatch_schedule()
             return
 
         # auto-refresh: the level the expand is about to refill
@@ -9296,6 +10351,22 @@ class Command:
             return
 
         self.action_refresh_int(data) # call _int version, to avoid recursion
+        # a new level just became visible (its rows are on screen
+        # now): schedule the debounced watcher reconcile - bursts of
+        # unfolds (a refresh restoring saved levels) collapse into
+        # one reconcile
+        self._dirwatch_schedule()
+
+    def tree_on_fold(self, id_dlg, id_ctl, data='', info=''):
+        """A tree node was COLLAPSED (the on_fold event - the engine
+        fires it for the user's collapse AND for programmatic
+        TREE_ITEM_FOLD, and its return value gates the fold; None
+        allows it, exactly like tree_on_unfold's contract). A folded
+        folder shows no rows: nothing watches it anymore - schedule
+        the debounced reconcile which drops the stale watch. That is
+        ALL the handler does on purpose: folding must stay cheap and
+        can never block the gesture."""
+        self._dirwatch_schedule()
 
     def tree_on_menu(self, id_dlg, id_ctl, data='', info=''):
 
@@ -10135,7 +11206,7 @@ class Command:
         """Open the folder that contains the project's .cuda-proj file in
         the OS file manager (Windows Explorer, Finder, ...). Added folders
         are not used here — they already have "Reveal in file manager"
-        and "Open containing folder" in their own context menu."""
+        in their own context menu."""
         if not self.project_file_path:
             msg_status(_('No project open'))
             return
@@ -10177,14 +11248,18 @@ class Command:
             elif os.path.isfile(root):
                 files.append(root)
 
+        # one '.gitignore' ask for the whole walk - the per-entry
+        # is_filename_ignored below takes the pre-fetched snapshot
+        # (see _gitignore_snapshot)
+        gi_snap = self._gitignore_snapshot()
         while dirs:
             try:
                 next_dir = dirs.pop(0)
                 for found in os.scandir(next_dir):
                     # Ignoring symlinks prevents infinite loops with cyclic directory layouts
-                    if found.is_dir() and not found.is_symlink() and not self.is_filename_ignored(found.path, True):
+                    if found.is_dir() and not found.is_symlink() and not self.is_filename_ignored(found.path, True, gi_snap):
                         dirs.append(found.path)
-                    elif found.is_file() and not self.is_filename_ignored(found.path, False):
+                    elif found.is_file() and not self.is_filename_ignored(found.path, False, gi_snap):
                         files.append(found.path)
             # intentional silence: permission problem on that folder -
             # not much a scan can do about it
@@ -11003,15 +12078,46 @@ class Command:
         subscription 'on_app_activate~' in install.inf keeps the
         plugin load off a mere alt-tab when it is not loaded yet).
 
-        This is the focus trigger of the lazy folder auto-refresh: the
-        moment the user comes back from the terminal / the OS file
-        manager / the browser is exactly when the tree is stalest -
-        files may have changed while CudaText was in the background.
-        Two throttled halves (see _autorefresh_on_focus): the
-        existence pass over every root node (red icon on/off), then a
-        content round over the visible unfolded folders - alt-tab
-        spam costs nothing, the per-folder TTL covers the rest."""
+        This is the RESUME + focus trigger of the folder refresh:
+        the tree is stalest right now - files may have changed while
+        CudaText sat in the background. _autorefresh_on_focus does
+        the whole job: its head reconcile re-arms the watches
+        suspended on deactivation (a fresh silent snapshot in the
+        engine - the gap's events are not needed, see below), then
+        the existence pass over every root node (red icon on/off)
+        and the content round over the visible unfolded folders
+        re-read the truth from disk, which is what makes the tree
+        CORRECT - the watcher's events of the inactive gap were
+        dropped on purpose (a background app must not burn CPU on
+        tree diffs nobody sees) and nothing was lost: the tree
+        never needed the events, only their RESULT, and this round
+        produces the result directly. When the gap went truly
+        UNWATCHED (the deactivation suspended poll watches - their
+        fresh snapshot swallows the gap's changes silently), the
+        round runs UNTHROTTLED once (_dirwatch_gap). Alt-tab spam
+        stays free (throttled), the per-folder TTL covers the
+        rest."""
+        self._ar_app_active = True
         self._autorefresh_on_focus()
+
+    def on_app_deactivate(self, ed_self):
+        """App de-activation event (the counterpart of
+        on_app_activate, fired by the same core dispatcher with the
+        same ~500 ms debounce - TAppPyEvent.OnAppDeactivate).
+        Two things happen: the audience flag falls (the event
+        handler drops the events of a background app - its tree
+        slices would steal CPU from the user's foreground work),
+        and the watches the engine serves BY POLLING are suspended
+        (_dirwatch_suspend_poll): a poll is a cost which runs
+        whether or not anything changed (one directory listing per
+        watched folder per interval in the engine's watcher thread),
+        and nobody looks at the tree of a backgrounded app -
+        whatever watcher mode armed them. The watches served by
+        ReadDirectoryChangesW stay armed - the kernel queues their
+        events, the idle cost is near zero - and on_app_activate
+        re-reads the visible levels and re-arms the rest."""
+        self._ar_app_active = False
+        self._dirwatch_suspend_poll()
 
     def on_state(self, ed_self, state):
         """App state events.

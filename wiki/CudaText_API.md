@@ -2062,14 +2062,34 @@ class Command:
 dirwatch_proc(id, callback, path="", tag="", recursive=False, mode=DIRWMODE_DEFAULT, interval=0, filter=0)
 ```
 
-Watch a folder (or a single file) for changes, made by any program. Windows: uses ReadDirectoryChangesW API. Other OSes: only polling (time-stamp comparing) is used, it needs to rescan the folder each interval, so don't set very small "interval" for big folders.
+Watch a folder (or a single file) for changes, made by any program. Windows: uses ReadDirectoryChangesW API; a folder which rejects this API (e.g. some network shares) can fall back to polling, see "mode". Other OSes: only polling (time-stamp comparing) is used, it needs to rescan the watched data each interval, so don't set very small "interval" for big folders.
 
 Possible values of "id":
 
 - DIRWATCH_START - Start watching. If this callback already watches something, old watching is stopped and new one is started (with the new params).
 - DIRWATCH_STOP - Stop watching, this callback must be watching before. Returns False both when the callback was not watching and when the engine already dropped the watch itself (e.g. DIRWEVENT_ERROR was sent); treat False as "nothing to stop", not as an error.
-- DIRWATCH_GET_STATE - Get how the watcher works now, result is int: DIRWSTATE_OFF (watcher thread not created, or created but nothing is watched yet), DIRWSTATE_POLL_ONLY (only polling: non-Windows OSes, or all watches use poll), DIRWSTATE_NATIVE (native API handles all watched folders), DIRWSTATE_NATIVE_FALLBACK (native API handles some folders, others use polling).
-- DIRWATCH_GET_LIST - Get the list of all watched folders and app-watched files (snapshot, for troubleshooting). Result is list of dicts: one per watched folder object: {'kind': 'folder', 'path': folder path, 'mode': 'native'|'poll'|'dead', 'watches': modes of plugin watches e.g. 'native+fallback,poll', 'n': number of plugin watches, 'appfiles': number of app-watched files (opened tabs) in it, 'rec': 0/1 recursive, 'filter': notify-filter mask}; and one per app-watched file: {'kind': 'file', 'path': filename, 'watched': 0/1}. 'mode' tells how the folder object detects changes now: 'poll' means polling (non-Windows, poll-mode watches, or native API rejected the folder and watchers allow fallback); 'dead' means: native API rejected it and no watcher allows fallback. All other params are ignored for this id.
+- DIRWATCH_GET_STATE - Get how the watcher works now, result is int, one of:
+    - DIRWSTATE_OFF: watcher thread not created, or created but nothing is watched yet
+    - DIRWSTATE_POLL_ONLY: only polling is used: non-Windows OSes, or all watches use poll
+    - DIRWSTATE_NATIVE: native API handles all watched folders
+    - DIRWSTATE_NATIVE_FALLBACK: native API handles some folders, others use polling
+
+    Note: this describes the dirwatch engine (plugin watches + app-watched files it covers). With option "ui_notif_mode"="poll" (or on non-Windows OSes) app-watched files (opened tabs) are polled by the app's notification thread instead, and that part is not reflected in GET_STATE; use GET_LIST to see which part watches what.
+- DIRWATCH_GET_LIST - Get the list of all watched folders and app-watched files (snapshot, for troubleshooting). Result is list of dicts, all other params are ignored for this id. Two kinds of records:
+    - one per watched folder object:
+        {'kind': 'folder', 'path': folder path, 'mode': 'native'|'poll'|'dead', 'watches': ..., 'tags': ..., 'n': ..., 'appfiles': ..., 'rec': 0/1, 'filter': mask, 'files': ...}
+        - 'mode': how the folder object detects changes now: 'native' (ReadDirectoryChangesW), 'poll' (time-stamp polling: non-Windows OSes, poll-mode watches, or native API rejected the folder and its watchers allow fallback), 'dead' (native API rejected it and no watcher allows fallback, the object is unused)
+        - 'watches': kinds of the plugin watches on the folder, comma-separated, deduped: 'default', 'native', 'native+fallback', 'poll'; 'none' when no plugin watch uses this folder object (app files only)
+        - 'tags': tags of the plugin watches on the folder, comma-separated, same order as the watches, empty tags skipped; several watches can share one folder object, and matching by tag is exact while matching by path is not, so a plugin uses 'tags' to find its own records
+        - 'n': number of plugin watches on the folder
+        - 'appfiles': number of app-watched files (opened tabs) in the folder
+        - 'rec': 0/1, folder watched recursively
+        - 'filter': DIRWFILTER_* mask of the folder record
+        - 'files': names of the single-file subjects watched on this folder object: filename filters of plugin single-file watches plus app-watched filenames, comma-separated, deduped; key is ABSENT when some plugin watch has no filename filter, i.e. the whole folder content is watched - a record with 'files' watches ONLY the named files, a record without it watches everything, and a plugin single-file watch appears as its parent folder's record with the watched name in 'files'; chars ';', '=', ',' inside a name are replaced with spaces, exotic names are shown mangled
+    - and one per app-watched file (opened tab), besides the folder record of its parent folder:
+        {'kind': 'file', 'path': filename, 'watched': 0/1, 'by': 'engine'|'app-poll'}
+        - 'watched': 1 when the engine currently watches the file
+        - 'by': who watches the file: 'engine' (dirwatch engine: native API or its poll fallback) or 'app-poll' (the app's notification-thread polling: non-Windows OSes, option "ui_notif_mode"="poll", or the engine cannot watch that file)
 
 Params for DIRWATCH_START:
 
@@ -2077,17 +2097,30 @@ Params for DIRWATCH_START:
 - "path": Folder to watch. It must exist, watching is not started otherwise. When it names an existing file, the parent folder is watched and only events for that filename are reported, so a plugin can watch a single file instead of the whole folder.
 - "tag": Some string, passed back to callback.
 - "recursive": Watch subfolders too (default is False). Then "filename" param of callback carries the relative subpath, e.g. "subdir\file.txt". On Windows, the whole subtree is watched with a single OS handle, so recursion is cheap; on other OSes polling must rescan the whole tree each interval.
-- "mode": How to detect changes, one of: DIRWMODE_DEFAULT (default) - use what the CudaText option "ui_notif_mode" configures ('auto' = native API with poll fallback); DIRWMODE_NATIVE_FALLBACK - use the native API, and degrade to time-stamp polling when the folder rejects it (e.g. some network shares); DIRWMODE_NATIVE - native API only, when the folder rejects it the watch is dropped and the callback gets one DIRWEVENT_ERROR event (on non-Windows OSes DIRWATCH_START itself returns False, there is no native API); DIRWMODE_POLL - time-stamp polling only, the native API is never tried. The mode is per watch: it works independently of the app option, so with option "ui_notif_mode"="poll" a plugin can still watch natively, and vice versa.
-- "interval": Polling interval in msec, used when watching runs by polling (DIRWMODE_POLL, or the poll fallback of other modes on non-Windows OSes). 0 (default) means "use app option ui_notif_time". Values below 50 are raised to 50.
-- "filter": Bitmask of changes to report, OR-ed values of DIRWFILTER_FILE_NAME, DIRWFILTER_DIR_NAME, DIRWFILTER_ATTRIBUTES, DIRWFILTER_SIZE, DIRWFILTER_LAST_WRITE, DIRWFILTER_LAST_ACCESS, DIRWFILTER_CREATION, DIRWFILTER_SECURITY (they match Windows API constants FILE_NOTIFY_CHANGE_*). 0 = default mask DIRWFILTER_DEFAULT (all except LAST_ACCESS and SECURITY). Polling can detect only: FILE_NAME, DIR_NAME, SIZE, LAST_WRITE; other bits (ATTRIBUTES, CREATION, LAST_ACCESS, SECURITY) need the native API and are silently ignored by polling.
+- "mode": How to detect changes. The mode is per watch: it works independently of the app option, so with option "ui_notif_mode"="poll" a plugin can still watch natively, and vice versa. One of:
+    - DIRWMODE_DEFAULT (default): use what the CudaText option "ui_notif_mode" configures ('auto' = native API with poll fallback); when the option changes at runtime, DEFAULT watches are migrated to the new mode on the fly
+    - DIRWMODE_NATIVE_FALLBACK: use the native API, and degrade to time-stamp polling when the folder rejects it (e.g. some network shares)
+    - DIRWMODE_NATIVE: native API only; when the folder rejects it the watch is dropped and the callback gets one DIRWEVENT_ERROR event (on non-Windows OSes DIRWATCH_START itself returns False, there is no native API there)
+    - DIRWMODE_POLL: time-stamp polling only, the native API is never tried
+- "interval": Polling interval in msec, used when watching runs by polling (DIRWMODE_POLL, or the poll fallback of other modes on any OS). 0 (default) means "use app option ui_notif_time". Values below 50 are raised to 50.
+- "filter": Bitmask of changes to report, OR-ed values of DIRWFILTER_FILE_NAME, DIRWFILTER_DIR_NAME, DIRWFILTER_ATTRIBUTES, DIRWFILTER_SIZE, DIRWFILTER_LAST_WRITE, DIRWFILTER_LAST_ACCESS, DIRWFILTER_CREATION, DIRWFILTER_SECURITY (they match Windows API constants FILE_NOTIFY_CHANGE_*). 0 = default mask DIRWFILTER_DEFAULT (all except LAST_ACCESS and SECURITY).
+    - polling can detect only: FILE_NAME, DIR_NAME, SIZE, LAST_WRITE; other bits (ATTRIBUTES, CREATION, LAST_ACCESS, SECURITY) need the native API and are silently ignored by polling
 
-Result: True/False for DIRWATCH_START (True when watching was started), DIRWATCH_STOP (True when callback was watching), int for DIRWATCH_GET_STATE, list of dicts for DIRWATCH_GET_LIST, None for unknown "id".
+Result:
+
+- DIRWATCH_START: True/False, True when watching was started (path exists, limits not hit)
+- DIRWATCH_STOP: True/False, True when the callback was watching
+- DIRWATCH_GET_STATE: int
+- DIRWATCH_GET_LIST: list of dicts
+- unknown "id": None
 
 Notes:
 
 - Callback runs in the main UI thread, it's safe to use the full API inside it. Detection itself (API waiting and polling scans) runs in a background thread, so polling of big folders doesn't freeze the UI.
 - Watching is not recursive by default; use "recursive=True" for subfolders.
 - One callback watches one folder (one set of params). To watch several folders, use several callbacks (several module-level functions).
+- How polling works: the engine keeps a snapshot of the watched data and rescans it every "interval" msec. A folder watch (a GET_LIST record without 'files') rescans the whole folder content: one OS call returns all names, sizes and timestamps at once. A single-file watch (a record with 'files': every watch on the folder object filters one filename) queries only the watched files, one per-file metadata query, the folder is not rescanned - cheap even in a huge folder. App-watched files (opened tabs) covered by the poll fallback are compared by their file properties, like the app's own polling does.
+- A single-file watch of a name with a wildcard char ('*', '?', '['; such names are possible on Unix, not on Windows) cannot use the per-file query, because the name would be treated as a search mask: the whole folder is rescanned for such watches.
 - Polling cannot detect renames: a rename is reported as two events DIRWEVENT_REMOVED (old name) + DIRWEVENT_ADDED (new name). Native API reports a rename as DIRWEVENT_REMOVED (old name) + DIRWEVENT_RENAMED (new name).
 - Filename comparing uses OS rules: case-insensitive on Windows (watching a "path" with another case still matches, and a case-only rename "Foo.txt"->"foo.txt" is reported as a rename by poll too), case-sensitive on other OSes (on Linux, or on NTFS with per-directory case sensitivity enabled, "Foo.txt" and "foo.txt" are two different files and each gets its own events).
 - Many events can come in one burst (e.g. "git checkout" touches hundreds of files); handle them fast or collect them with a timer.

@@ -4,6 +4,7 @@ from cudatext_keys import *
 from cudax_lib import get_translation
 from .projman_glob import *
 from .projman_backup import DEFAULT_BACKUP_COUNT, DEFAULT_BACKUP_FOLDER
+from .projman_dirwatch import WATCHER_MODES, normalize_mode
 from .utils import (editor_default_metrics, font_row_h, log_error,
                     option_font_size)
 from .favorites import (get_theme_ui_colors, _theme_color, _theme_dict,
@@ -440,6 +441,103 @@ def dialog_config(op):
         ctl('label', 'lab{}'.format(n_lab[0]), p)
         y[0] += 16
 
+    # the measuring state of hint_para: None until the probe label
+    # is calibrated, then True (the engine answers real widths) or
+    # False (fall back to a character budget)
+    _probe_ok = [None]
+
+    def _probe_label_w(cap):
+        """Rendered width of `cap` in the themed label font, in the
+        dialog's design pixels - measured by the dialog engine
+        itself: a label created WITHOUT 'w'/'h' keeps LCL's
+        AutoSize, so its bounds follow the caption and the read-back
+        'w' IS the text width (the same trick the engine's own
+        DoControl_GetAutoHeight uses to measure a label). The probe
+        is deleted right away - it is the LAST control at that
+        moment, so no other control's index shifts (the dialog is
+        not shown yet, an off-screen park paints nothing). None
+        when the engine cannot measure."""
+        try:
+            n = dlg_proc(h, DLG_CTL_ADD, prop='label')
+            if n is None:
+                return None
+            p = {'p': 'scr', 'x': -500, 'y': -500, 'cap': cap}
+            p.update(_theme_props(colors, bg_key='form_bg',
+                                  font_key='label_font'))
+            dlg_proc(h, DLG_CTL_PROP_SET, index=n, prop=p)
+            prop = dlg_proc(h, DLG_CTL_PROP_GET, index=n) or {}
+            dlg_proc(h, DLG_CTL_DELETE, index=n)
+            w = int(prop.get('w') or 0)
+            return w if w > 0 else None
+        except Exception:
+            return None
+
+    def hint_para(cap):
+        """A PARAGRAPH hint: `cap` word-wrapped to the FULL content
+        width (PANEL_W minus the margins) and laid out as one 16px
+        label per wrapped line, with a small gap after the paragraph
+        - the long explanations read as paragraphs, not as one
+        hand-chopped multi-line blob. The wrap is measured with the
+        REAL themed label font (an AutoSize probe label, see
+        _probe_label_w), so the lines fill the window width and can
+        never overflow it into a horizontal scrollbar (both old
+        failure modes: hand-wrapped lines wasted the right half of
+        the window, and a too long line pushed the scrollbox wide).
+        A dead probe (a widgetset which does not auto-size
+        synchronously) falls back to a conservative character budget
+        derived from the same window width."""
+        avail = PANEL_W - 2 * X0 - 8
+        words = str(cap).split()
+        if not words:
+            return
+        if _probe_ok[0] is None:
+            # calibrate once: a healthy autosize label must grow
+            # ~proportionally with the caption
+            w1 = _probe_label_w('MMMM')
+            w2 = _probe_label_w('M' * 40)
+            _probe_ok[0] = bool(w1 and w2 and w2 > w1 * 8)
+        lines = []
+        line = ''
+        if _probe_ok[0]:
+            for wd in words:
+                cand = line + ' ' + wd if line else wd
+                w = _probe_label_w(cand)
+                if w is not None and w <= avail:
+                    line = cand
+                    continue
+                if line:
+                    lines.append(line)
+                # a single word wider than the window gets its own
+                # line (word wrap cannot split it)
+                line = wd
+        else:
+            # unmeasured wrap: a character budget from the same
+            # width (a wide-ish average char keeps it safe)
+            budget = max(40, int(avail / 6.5))
+            for wd in words:
+                cand = line + ' ' + wd if line else wd
+                if len(cand) <= budget:
+                    line = cand
+                    continue
+                if line:
+                    lines.append(line)
+                line = wd
+        if line:
+            lines.append(line)
+        for s in lines:
+            n_lab[0] += 1
+            p = {
+                'p': 'scr',
+                'x': X0 + 8, 'y': y[0],
+                'w': PANEL_W - 2 * X0 - 8, 'h': 16,
+                'cap': s,
+            }
+            p.update(_theme_props(colors, bg_key='form_bg',
+                                  font_key='label_font'))
+            ctl('label', 'lab{}'.format(n_lab[0]), p)
+            y[0] += 16
+        y[0] += 4        # the paragraph gap
+
     def check(name, cap, value):
         """One boolean option = a DRAWN checkbox, the same style as the
         checkbox column of the Favorites window, and NO image files.
@@ -692,33 +790,76 @@ def dialog_config(op):
     hint(_('UI font size: the buttons and the tree/list of the panel and the Favorites window.'))
     hint(_('Edit font size: every field where you type - the filter fields and the edit rows of these dialogs.'))
 
-    #--------- folder auto-refresh: BOTH refresh options in ONE group
-    # (they are the two halves of one feature - WHEN the tree re-scans
-    # folders: while the user works with the tree, and/or on a timer).
-    # The autorefresh check moved here from the 'Project tree' section
-    # (that section is about WHAT is shown - ignore masks; this one is
-    # about WHEN it refreshes). Hints are SHORT SINGLE LINES: a hint
-    # label is one 16px line, a long sentence overflows the scrollbox
-    # and shows a horizontal scrollbar - the text is wrapped by hand
-    # into several hint() rows instead
+    #--------- folder auto-refresh: the refresh options in ONE group
+    # (they are the answers to one question - WHEN the tree re-scans
+    # folders: on interactions, on real disk-change events, or both).
+    # The section's order (request): the watcher MODE dropdown first -
+    # it owns the whole watching machinery - then the poll interval
+    # (the knob of the watcher's polling faces), then the
+    # 'autorefresh' checkbox (the interaction triggers). The long
+    # explanations are hint_para() PARAGRAPHS - word-wrapped to the
+    # full window width by measuring the real themed label font (a
+    # probe AutoSize label), each mode its own "- " item, so the text
+    # fills the window and never runs into a horizontal scrollbar
     sep()
 
     section(_('Auto-refresh of folders'))
+    # the mode set lives in projman_dirwatch (WATCHER_MODES): the
+    # dropdown, the engine and the old-value fallback (an old config
+    # value 'default' shows as "Auto") cannot drift apart
+    items_wmode_str = {
+        'native_fallback': _('Auto'),
+        'native': _('Native only'),
+        'poll': _('Poll only'),
+        'disabled': _('Disabled'),
+    }
+    wmode = normalize_mode(op.get('watcher_mode'))
+    row_combo(_('Folder &watcher:'), 'watcher_mode',
+              [items_wmode_str[m] for m in WATCHER_MODES],
+              WATCHER_MODES.index(wmode))
+    hint_para(_('- Auto: the best watch available. Instant events from the '
+                'native API on Windows, and background polling where that '
+                'API cannot run: on non-Windows systems (the engine runs '
+                'this whole mode as polling there) and for a folder which '
+                'the native API rejects (some network shares). The native '
+                'API is tried again whenever the watch is armed again (the '
+                'folder folded and unfolded again, an option changed). The '
+                'engine does not test the share on a timer.'))
+    hint_para(_('- Native only: instant events, or no watch. On non-Windows '
+                'the native API does not exist, so nothing is watched. A '
+                'folder which the native API rejects (some network shares) '
+                'is not watched either: it keeps the refresh-on-interaction '
+                'below, and every tree change and app focus tries the native '
+                'API again.'))
+    hint_para(_('- Poll only: the native API is never tried. A background '
+                'thread re-checks the expanded folders at the poll interval '
+                'below and reports real changes. On non-Windows this is also '
+                'what Auto gives.'))
+    hint_para(_('- Disabled: no watcher; only the refresh-on-interaction '
+                'below runs.'))
+
+    row_edit(_('Poll &interval, milliseconds:'), 'watcher_interval',
+             str(op.get('watcher_interval', 60000)), edit_w=90)
+    hint_para(_('Used only where watching runs by polling: the "Poll only" '
+                'mode, non-Windows systems, and folders which fell back from '
+                'the native API. Native watching ignores the interval.'))
+    hint_para(_('A low interval costs work: every tick lists every '
+                'expanded folder of the tree - one disk listing per folder, '
+                'in a background thread, never on the UI. A single watched '
+                'file costs one quick query instead, no folder listing. A '
+                'higher interval is fine: the refresh-on-interaction below '
+                're-reads a folder the moment you look at it. 0 = the app '
+                'option "ui_notif_time" (a few seconds); values below 50 '
+                'are raised to 50. Default: 60000 (one minute).'))
+
     check('autorefresh', _('Auto-refresh &while the tree is used'),
           op.get('autorefresh', True))
-    hint(_('Re-reads a folder from disk exactly when you interact with the tree:'))
-    hint(_('on click, on expand, on keyboard navigation, on app focus.'))
-    hint(_('One quick scan per action, no cost while the tree is untouched.'))
-    check('polling', _('Timer auto-refresh (periodic scan)'),
-          op.get('polling', True))
-    row_edit(_('Period, &seconds:'), 'polling_seconds',
-             str(op.get('polling_seconds', 60)), edit_w=90)
-    hint(_("The timer round is lightweight: it checks the root nodes'"))
-    hint(_('existence and reads one level of the root folders of expanded'))
-    hint(_('nodes only - no watchers, no threads, no recursive scans.'))
-    hint(_('Minimum period is 5 seconds.'))
-    hint(_('With the timer off, the first option still refreshes the tree'))
-    hint(_('on every click, key, expand and app focus.'))
+    hint_para(_('Re-reads a folder from disk exactly when you interact with '
+                'the tree: on click, on expand, on keyboard navigation, on '
+                'app focus. One quick scan per action, no cost while the '
+                'tree is untouched. Independent of the watcher above; '
+                'skipped for a folder whose native watch already reports '
+                'every change instantly.'))
 
     #--------- buttons (bottom-right) and the final height
 
@@ -805,13 +946,19 @@ def dialog_config(op):
         op['no_hidden'] = _val_bool(state.get('no_hidden'))
         op['autorefresh'] = _val_bool(state.get('autorefresh'))
 
-        # the optional lightweight polling: on/off plus its interval;
-        # anything below POLLING_MIN_SEC clamps to POLLING_MIN_SEC
-        # (5 s - the note under the field says the same)
-        op['polling'] = _val_bool(state.get('polling'))
-        n_sec = _val_int(state.get('polling_seconds'))
-        if n_sec >= 0:
-            op['polling_seconds'] = max(5, n_sec)
+        # the engine folder watcher's MODE (the dirwatch mode API:
+        # each mode passes its DIRWMODE_* constant - see
+        # projman_dirwatch) and its poll interval: the reconcile in
+        # config() arms/disarms/re-arms everything right after the
+        # options land
+        index = _val_int(state.get('watcher_mode'))
+        if 0 <= index < len(WATCHER_MODES):
+            op['watcher_mode'] = WATCHER_MODES[index]
+        n_ms = _val_int(state.get('watcher_interval'))
+        if n_ms >= 0:
+            # 0 is legal ("the app's ui_notif_time"); negatives and
+            # garbage keep the current value
+            op['watcher_interval'] = n_ms
 
         # the "Recent projects" editor keeps one project per line -
         # plain '\n' lines now (no TAB/chr(3) escaping anymore)

@@ -22,6 +22,8 @@ plugins which don't choose one in dirwatch_proc():
   'auto'   - native API + poll fallback (default)
   'native' - native API only, no poll fallback
   'poll'   - no native API at all, time-stamp polling only
+The option can be changed at runtime (DirWatchSetMode): watches started
+with DIRWMODE_DEFAULT are migrated to the new mode on the fly.
 
 Two kinds of watchers:
 - app itself (editor frames): registers filenames via DirWatchSyncAppFiles();
@@ -78,9 +80,10 @@ type
   TDirWatchPluginEvent = procedure(const ACallback, AUserTag: string;
     const AInfo: TDirWatchInfo) of object;
 
-{ Global mode: 'auto'/'native'/'poll'. Must be called before any watching
-  starts (the app sets it when loading options). Changing it later affects
-  only newly watched folders. }
+{ Global mode: 'auto'/'native'/'poll'. The app sets it when loading
+  options and on every option reload; it can be called at any time:
+  watches which were started with DIRWMODE_DEFAULT are migrated to the
+  new kind on the fly, watches with an explicit mode are not touched. }
 procedure DirWatchSetMode(const AValue: string);
 
 { Poll interval in msec for app-watched files and app folders in poll
@@ -101,16 +104,36 @@ function DirWatchState: integer;
     kind    'folder' or 'file'
     mode    how the folder is watched: 'native', 'poll', 'dead' (native API
             rejected it and no watcher allows fallback)
+    watches kinds of the plugin watches, comma-sep, deduped ('default',
+            'native+fallback', 'native', 'poll'); 'none' when no plugin
+            watch uses the folder (app files only)
+    tags    UserTag of each plugin watch, comma-sep, one entry per watch
+            in request order (empty tags are skipped, so the list can be
+            shorter than 'n'); chars ';', '=', ',' inside a tag are
+            replaced with spaces (they would break the line format and
+            the list separator)
     n       number of plugin watches on the folder (folder only)
     appfiles number of app-watched files in the folder (folder only)
     rec     1 when recursive (folder only)
     filter  notify-filter mask, decimal (folder only)
+    files   names of the single-file subjects watched on the folder
+            object: the filename filters of the plugin watches plus the
+            names of the app-watched files, comma-sep, deduped. The key
+            is MISSING when some plugin watch has no filename filter,
+            i.e. when the whole folder content is watched - so a record
+            with 'files' watches ONLY the named files, and a record
+            without it watches everything. Chars ';', '=', ',' inside a
+            name are replaced with spaces, so exotic names are shown
+            mangled (folder only)
     watched 1 when the watcher covers the file (file only)
     path    folder path (with trailing delimiter) for kind='folder',
             full filename for kind='file'; always the LAST field, so paths
             with ';' inside don't break the parsing
-  The list is a snapshot taken under the lock; it may be slightly out of
-  date the moment it returns. }
+  Note: app-watched files are only registered with the watcher when
+  DirWatchActiveForApp is true; on non-Windows or with option
+  ui_notif_mode='poll' they are polled by the app's notification thread
+  instead, so they don't appear in this list (the Python-level helper
+  adds them there). }
 procedure DirWatchGetList(AList: TStrings);
 
 { Set callbacks (they run in the main thread). Assign both before watching
@@ -120,7 +143,8 @@ procedure DirWatchSetPluginCallback(ACallback: TDirWatchPluginEvent);
 
 { Replaces the whole set of app-watched filenames with the given list.
   Called by TAppNotifThread once per pass. Does nothing (except clearing
-  the set) when DirWatchActiveForApp is false. }
+  the set) when DirWatchActiveForApp is false; AFiles=nil is allowed and
+  unregisters everything. }
 procedure DirWatchSyncAppFiles(AFiles: TStrings);
 
 { True when the filename is currently watched by this unit (native mode or
@@ -291,9 +315,11 @@ type
     fmDead    //native failed and no watcher wants (native-)fallback: dropped
     );
 
-  //per-watch mode, resolved (wkDefault is never stored, it is resolved
-  //to one of the other three when the watch is added)
+  //per-watch mode. wkDefault is only a marker stored in
+  //TDirWatchRequest.WatchKind ("watch was started with DIRWMODE_DEFAULT,
+  //follows the app option"); folder objects always hold a resolved kind
   TDirWatchKind = (
+    wkDefault,         //marker: follows ui_notif_mode (requests only)
     wkNativeFallback, //native API, degrade to polling when it fails
     wkNative,         //native API only, ERROR event when it fails
     wkPoll            //polling only, native API never tried
@@ -357,6 +383,9 @@ type
     Requests: TFPList;     //of TDirWatchRequest
     Snapshot: TSnapMap;    //for poll of plugin watches
     SnapshotInited: boolean;
+    SnapshotFilesOnly: boolean; //last snapshot shape: named files only
+                           //(file-only record) or full folder listing -
+                           //a shape change must re-capture, not diff
     NextPollTick: Int64;
     {$ifdef windows}
     DirHandle: THandle;    //INVALID_HANDLE_VALUE when not native
@@ -394,6 +423,7 @@ type
     procedure DeliverEvents;
     procedure DoPollPass(ANow: Int64);
     procedure ScanFolderSnapshot(AFolder: TDirWatchFolder; ASnap: TSnapMap);
+    procedure ScanFilesSnapshot(AFolder: TDirWatchFolder; ASnap: TSnapMap);
     {$ifdef windows}
     procedure ArmFolder(AFolder: TDirWatchFolder);
     procedure HandleNativeResult(AFolder: TDirWatchFolder; ABytes: DWORD);
@@ -520,6 +550,23 @@ begin
       if SameFileName(AMap.Keys[i], AName) then
         exit(i);
   {$endif}
+end;
+
+function HasWildcardChar(const S: string): boolean;
+//true when S contains a char which FindFirst() treats as a wildcard
+//('*' and '?' on Windows, '*', '?', '[' and the fnmatch escape '\'
+//on Unix). A filename filter with such a char cannot be queried with a
+//single FindFirst(path+name) - the pattern would match other names too
+//or not match at all - so the poll pass must fall back to listing the
+//whole folder for such records. On Windows these chars are illegal in
+//filenames, so the check only ever fires on Unix exotic names.
+var
+  i: integer;
+begin
+  for i:= 1 to Length(S) do
+    if S[i] in ['*', '?', '[', '\'] then
+      exit(true);
+  Result:= false;
 end;
 
 function FindFolderByHandle(AHandle: Int64): TDirWatchFolder;
@@ -847,6 +894,7 @@ var
   NOffset: DWORD;
   bIsDir: boolean;
 begin
+  W:= ''; //init managed local: it reaches SetLength before assignment
   if ABytes=0 then
   begin
     //ERROR_NOTIFY_ENUM_DIR: buffer overflowed, events were lost.
@@ -931,6 +979,64 @@ begin
   ScanLevel('', 0);
 end;
 
+procedure TDirWatchThread.ScanFilesSnapshot(AFolder: TDirWatchFolder; ASnap: TSnapMap);
+//fills ASnap for a "file-only" folder record (every plugin watch on it
+//has a filename filter, i.e. the record's GET_LIST line carries the
+//'files' key): queries each watched filename with a single
+//FindFirst(Folder+Name), no folder listing - the cost is one query per
+//watched file instead of the whole folder content. Same STRATEGY as
+//the app's own polling of its opened files (ui_notif_mode='poll': one
+//targeted query per watched file, never a folder listing) but NOT the
+//same Windows API, and the two differ in metadata freshness: the app
+//stats each file with CreateFileW+GetFileInformationByHandle
+//(TAppFileProps.Init in proc_files.pas - deliberately, to get
+//size/mtime even for a file being updated and not yet closed, like
+//Notepad++), while this snapshot reads the DIRECTORY ENTRY (FindFirst),
+//where size/mtime of such a file can lag until the writer closes or
+//flushes it; on non-Windows the app's poll uses FindFirst too, so
+//there both are literally the same query. For the diff this only
+//delays MODIFIED of a file which is being written right now (the entry
+//catches up on the writer's close); existence - ADDED/REMOVED - is
+//never affected, the directory entry is there the moment the name is.
+//FindFirst returns the on-disk spelling of the name, so the case-only
+//rename detection of the snapshot diff works exactly like with the
+//folder listing. Absent files are simply not added: the diff reports
+//REMOVED for them. Caller holds GLock; runs in watcher thread.
+var
+  j, k: integer;
+  Rec: TSearchRec;
+  Item: TSnapItem;
+  SName: string;
+  bDup: boolean;
+begin
+  for j:= 0 to AFolder.Requests.Count-1 do
+  begin
+    SName:= TDirWatchRequest(AFolder.Requests[j]).FilenameFilter;
+    if SName='' then Continue; //paranoia: the caller checked all filters
+    //several watches can name the same file (case-insensitively on
+    //Windows): query it once
+    bDup:= false;
+    for k:= 0 to ASnap.Count-1 do
+      if SameFileName(ASnap.Keys[k], SName) then
+      begin
+        bDup:= true;
+        break;
+      end;
+    if bDup then Continue;
+
+    if FindFirst(AFolder.Path+SName, faAnyFile, Rec)=0 then
+    try
+      Item.Name:= Rec.Name; //on-disk spelling: case-renames stay visible
+      Item.Size:= Rec.Size;
+      Item.Age:= Rec.TimeStamp;
+      Item.IsDir:= (Rec.Attr and faDirectory)<>0;
+      ASnap.Add(Rec.Name, Item);
+    finally
+      SysUtils.FindClose(Rec); //qualified: Windows unit also has FindClose(handle)
+    end;
+  end;
+end;
+
 procedure TDirWatchThread.DoPollPass(ANow: Int64);
 //poll pass for all folders in fmPoll mode; caller holds GLock.
 //Each folder is polled only when its next-due tick has come, so per-watch
@@ -946,6 +1052,7 @@ var
   Key: string;
   NIdx: integer;
   bNameEvents, bModEvents: boolean;
+  bFilesOnly: boolean;
 begin
   for i:= 0 to GFolders.Count-1 do
   begin
@@ -991,17 +1098,42 @@ begin
       (DIRWFILTER_SIZE or DIRWFILTER_LAST_WRITE))<>0;
     if not (bNameEvents or bModEvents) then Continue;
 
+    //file-only records (every plugin watch has a filename filter - the
+    //same condition GET_LIST uses to add the 'files' key): scan only the
+    //watched names, one FindFirst per file, no folder listing. A name
+    //with a wildcard char cannot be queried this way (FindFirst would
+    //treat it as a mask): full listing for such records
+    bFilesOnly:= true;
+    for j:= 0 to Folder.Requests.Count-1 do
+    begin
+      Key:= TDirWatchRequest(Folder.Requests[j]).FilenameFilter;
+      if (Key='') or HasWildcardChar(Key) then
+      begin
+        bFilesOnly:= false;
+        break;
+      end;
+    end;
+
     SnapNew:= TSnapMap.Create;
     try
-      ScanFolderSnapshot(Folder, SnapNew);
+      if bFilesOnly then
+        ScanFilesSnapshot(Folder, SnapNew)
+      else
+        ScanFolderSnapshot(Folder, SnapNew);
 
-      if not Folder.SnapshotInited then
+      if (not Folder.SnapshotInited) or
+         (Folder.SnapshotFilesOnly<>bFilesOnly) then
       begin
-        //first poll pass: don't report initial listing as ADDED events
+        //first poll pass, or the snapshot shape changed (file-only <->
+        //whole folder, e.g. a filterless watch joined a file-only
+        //record): diffing different-shape snapshots would report a
+        //storm of ADDED/REMOVED events for the untouched files -
+        //re-capture silently instead
         Folder.Snapshot.Clear;
         for j:= 0 to SnapNew.Count-1 do
           Folder.Snapshot.Add(SnapNew.Keys[j], SnapNew.Data[j]);
         Folder.SnapshotInited:= true;
+        Folder.SnapshotFilesOnly:= bFilesOnly;
       end
       else
       begin
@@ -1185,6 +1317,13 @@ var
   bOkVal: boolean;
   {$endif}
 begin
+  {$ifdef windows}
+  //GetQueuedCompletionStatus takes them by var: init to silence the
+  //'does not seem to be initialized' hints
+  NBytes:= 0;
+  PKey:= 0;
+  POver:= nil;
+  {$endif}
   while not Terminated do
   begin
     if GStopEvent.WaitFor(0)=wrSignaled then break;
@@ -1271,11 +1410,23 @@ end;
 
 { Public API }
 
+procedure MigrateDefaultWatches(ANewKind: TDirWatchKind); forward;
+
 procedure DirWatchSetMode(const AValue: string);
 //AValue is the app option ui_notif_mode: 'auto'/'native'/'poll'.
 //It is only the DEFAULT for watches which pass DIRWMODE_DEFAULT; a
 //plugin can always override it per watch, whatever the option says.
+//Can be called at any time: watches which depend on the option are
+//migrated to the new kind, the rest keep their explicit mode.
+{$ifdef windows}
+var
+  NOldKind: TDirWatchKind;
+{$endif}
 begin
+  {$ifdef windows}
+  if GMode=AValue then exit;
+  NOldKind:= GDefaultKind;
+  {$endif}
   GMode:= AValue;
   {$ifdef windows}
   GPollOnly:= (GMode='poll');
@@ -1285,6 +1436,17 @@ begin
     GDefaultKind:= wkPoll
   else
     GDefaultKind:= wkNativeFallback; //'auto' and wrong values
+
+  if (NOldKind<>GDefaultKind) and (GThread<>nil) then
+  begin
+    GLock.Enter;
+    try
+      if not GStopping then
+        MigrateDefaultWatches(GDefaultKind);
+    finally
+      GLock.Leave;
+    end;
+  end;
   {$else}
   GPollOnly:= true;
   GDefaultKind:= wkPoll; //no native API on this OS
@@ -1354,6 +1516,7 @@ end;
 procedure DirWatchGetList(AList: TStrings);
 var
   i: integer;
+  S, SLine: string;
   Folder: TDirWatchFolder;
   FileItem: TDirWatchedFileItem;
 
@@ -1369,6 +1532,7 @@ var
   function KindToStr(K: TDirWatchKind): string;
   begin
     case K of
+      wkDefault: Result:= 'default';
       wkNativeFallback: Result:= 'native+fallback';
       wkNative: Result:= 'native';
       else Result:= 'poll';
@@ -1376,8 +1540,9 @@ var
   end;
 
   function FolderKindsToStr(AFolder: TDirWatchFolder): string;
-  //modes of the plugin watches on this folder object, comma-sep, deduped;
-  //app files always run native with poll fallback
+  //kinds of the plugin watches on this folder object, comma-sep, deduped;
+  //'none' when no plugin watch uses it (app files only) - 'mode' and
+  //'appfiles' already tell how such folders are watched
   var
     j: integer;
     S: string;
@@ -1386,15 +1551,88 @@ var
     for j:= 0 to AFolder.Requests.Count-1 do
     begin
       S:= KindToStr(TDirWatchRequest(AFolder.Requests[j]).WatchKind);
-      if Pos(S, Result)=0 then
+      //dedupe by whole token: a bare Pos() would find 'native' inside
+      //'native+fallback' (not reachable today, the folder kind is part
+      //of the record key, but the exact check costs nothing)
+      if (Result='') or (Pos(','+S+',', ','+Result+',')=0) then
       begin
         if Result<>'' then
           Result:= Result+',';
         Result:= Result+S;
       end;
     end;
-    if (Result='') and (AFolder.AppFiles.Count>0) then
-      Result:= 'native+fallback';
+    if Result='' then
+      Result:= 'none';
+  end;
+
+  function FolderTagsToStr(AFolder: TDirWatchFolder): string;
+  //UserTag values of the plugin watches on this folder object, comma-sep,
+  //one entry per watch in request order (empty tags are skipped, so the
+  //list can be shorter than 'n' - 'watches' is deduped and cannot be
+  //aligned with it); ';' and '=' are replaced (they would break the
+  //key=value;line format), ',' separates tags so it is replaced too
+  var
+    j, k: integer;
+    S: string;
+  begin
+    Result:= '';
+    for j:= 0 to AFolder.Requests.Count-1 do
+    begin
+      S:= TDirWatchRequest(AFolder.Requests[j]).UserTag;
+      if S='' then Continue;
+      for k:= Length(S) downto 1 do
+        if S[k] in [';', '=', ','] then
+          S[k]:= ' ';
+      if Result<>'' then
+        Result:= Result+',';
+      Result:= Result+S;
+    end;
+  end;
+
+  function FolderFilesToStr(AFolder: TDirWatchFolder): string;
+  //names of the single-file subjects watched on this folder object: the
+  //filename filters of the plugin watches plus the app-watched filenames.
+  //Returns '' when some plugin watch has NO filename filter - the whole
+  //folder content is watched then, and the caller omits the 'files' key,
+  //so the key's presence alone answers "whole folder or only some files"
+  var
+    j: integer;
+    SToken: string;
+
+    procedure AddToken(const AName: string);
+    var
+      //for-loop counters must be local to the routine owning the loop:
+      //an outer-routine variable is an 'Illegal counter variable' error
+      k: integer;
+    begin
+      if AName='' then exit;
+      //';', '=' and ',' would break the 'key=value;' line and the list
+      //separator - replaced with spaces (the name is mangled then, but
+      //'files' is debug info; the kind='file' lines carry app-file names
+      //exactly)
+      SToken:= AName;
+      for k:= Length(SToken) downto 1 do
+        if SToken[k] in [';', '=', ','] then
+          SToken[k]:= ' ';
+      //dedupe by whole token: a bare Pos() would find 'a.txt' inside
+      //'a.txt.bak'
+      if (Result='') or (Pos(','+SToken+',', ','+Result+',')=0) then
+      begin
+        if Result<>'' then
+          Result:= Result+',';
+        Result:= Result+SToken;
+      end;
+    end;
+
+  begin
+    Result:= '';
+    for j:= 0 to AFolder.Requests.Count-1 do
+      if TDirWatchRequest(AFolder.Requests[j]).FilenameFilter='' then
+        exit(''); //whole-content watch: no file list
+    for j:= 0 to AFolder.Requests.Count-1 do
+      AddToken(TDirWatchRequest(AFolder.Requests[j]).FilenameFilter);
+    for j:= 0 to AFolder.AppFiles.Count-1 do
+      AddToken(TDirWatchedFileItem(AFolder.AppFiles[j]).NameOnly);
   end;
 
 begin
@@ -1406,16 +1644,21 @@ begin
     for i:= 0 to GFolders.Count-1 do
     begin
       Folder:= TDirWatchFolder(GFolders[i]);
-      AList.Add(
-        'kind=folder'+
+      S:= FolderFilesToStr(Folder);
+      SLine:= 'kind=folder'+
         ';mode='+ModeToStr(Folder.Mode)+
         ';watches='+FolderKindsToStr(Folder)+
+        ';tags='+FolderTagsToStr(Folder)+
         ';n='+IntToStr(Folder.Requests.Count)+
         ';appfiles='+IntToStr(Folder.AppFiles.Count)+
         ';rec='+IntToStr(Ord(Folder.Recursive))+
-        ';filter='+IntToStr(Folder.NotifyFilter)+
-        ';path='+Folder.Path //must be last: paths can contain ';'
-        );
+        ';filter='+IntToStr(Folder.NotifyFilter);
+      //whole-content folders carry no 'files' key: its presence means
+      //"only these names are watched"
+      if S<>'' then
+        SLine+= ';files='+S;
+      SLine+= ';path='+Folder.Path; //must be last: paths can contain ';'
+      AList.Add(SLine);
     end;
 
     for i:= 0 to GFiles.Count-1 do
@@ -1541,6 +1784,59 @@ begin
   {$endif}
 end;
 
+procedure MigrateDefaultWatches(ANewKind: TDirWatchKind);
+//called by DirWatchSetMode when the resolved default kind changed:
+//moves every watch which depends on the option (watches started with
+//DIRWMODE_DEFAULT) from folder objects of the old kind to folder objects
+//of ANewKind. Folder objects are keyed by kind (FolderKeyOf), so emptied
+//old objects are retired/freed, new ones are created. Watches with an
+//explicit mode (NATIVE_FALLBACK/NATIVE/POLL) are not touched - the
+//option only gives the default. A request remembers it was started as
+//DEFAULT in WatchKind=wkDefault, so the check is exact for all mode
+//transitions. App-watched files are NOT touched: they always live on
+//wkNativeFallback folders (fixed kind, poll fallback by design) and are
+//re-registered by the periodic DirWatchSyncAppFiles pass, which also
+//unregisters them in 'poll' mode (DirWatchActiveForApp=false).
+//Caller holds GLock.
+var
+  i, j: integer;
+  Folder, NewFolder: TDirWatchFolder;
+  Request: TDirWatchRequest;
+begin
+  for i:= GFolders.Count-1 downto 0 do
+  begin
+    Folder:= TDirWatchFolder(GFolders[i]);
+    if Folder.Kind=ANewKind then Continue; //already the new kind
+
+    for j:= Folder.Requests.Count-1 downto 0 do
+    begin
+      Request:= TDirWatchRequest(Folder.Requests[j]);
+      if Request.WatchKind<>wkDefault then Continue; //explicit mode
+      //move the request to a folder object of the new kind
+      NewFolder:= EnsureFolder(Folder.Path, Folder.Recursive,
+        Folder.NotifyFilter, ANewKind);
+      if NewFolder=nil then
+      begin
+        //folder limit hit: drop the watch with an ERROR event
+        AddDirectEventLocked(GThread.FEvents, Request.Callback,
+          Request.UserTag, Folder.Path, DIRWEVENT_ERROR);
+        Folder.Requests.Delete(j);
+        Request.Free;
+        Continue;
+      end;
+      Folder.Requests.Delete(j);
+      NewFolder.Requests.Add(Request);
+      NewFolder.NextPollTick:= 0; //poll now (snapshot capture)
+    end;
+
+    //folder with app files or explicit watches stays alive
+    RemoveFolderIfUnused(Folder);
+  end;
+  //note: moved requests keep their filters/interval; a moved folder's
+  //first poll pass captures the snapshot silently (SnapshotInited=false),
+  //so the migration itself fires no events
+end;
+
 procedure DirWatchSyncAppFiles(AFiles: TStrings);
 var
   i, j: integer;
@@ -1557,7 +1853,8 @@ begin
 
     //register files only when native watching is active for the app;
     //otherwise the old TAppNotifThread polling covers everything
-    if DirWatchActiveForApp then
+    //(AFiles=nil is allowed too: it just unregisters everything)
+    if DirWatchActiveForApp and (AFiles<>nil) then
       for i:= 0 to AFiles.Count-1 do
       begin
         SFileName:= RemoveStreamSuffix(AFiles[i]);
@@ -1629,8 +1926,9 @@ begin
 end;
 
 function KindFromMode(AMode: integer): TDirWatchKind;
-//resolves the DIRWMODE_* param to a watch kind; DIRWMODE_DEFAULT uses
-//the app option ui_notif_mode (GDefaultKind)
+//resolves the DIRWMODE_* param to a watch kind; DIRWMODE_DEFAULT is
+//reported as the wkDefault marker (the request follows the app option
+//ui_notif_mode; callers resolve it for folder objects via ResolveKind)
 begin
   case AMode of
     DIRWMODE_NATIVE_FALLBACK:
@@ -1640,8 +1938,17 @@ begin
     DIRWMODE_POLL:
       Result:= wkPoll;
     else
-      Result:= GDefaultKind;
+      Result:= wkDefault;
   end;
+end;
+
+function ResolveKind(AKind: TDirWatchKind): TDirWatchKind;
+//resolves the wkDefault marker to the current default kind
+begin
+  if AKind=wkDefault then
+    Result:= GDefaultKind
+  else
+    Result:= AKind;
 end;
 
 function DirWatchAddFolder(const APath, ACallback, AUserTag: string;
@@ -1662,12 +1969,13 @@ begin
   if SCallback='' then exit(false);
   if APath='' then exit(false);
 
-  Kind:= KindFromMode(AWatchMode);
+  Kind:= KindFromMode(AWatchMode); //may be the wkDefault marker
   {$ifndef windows}
   //native API does not exist on this OS: NATIVE / NATIVE_FALLBACK
   //cannot be honored. DEFAULT falls back to poll here (GDefaultKind is
   //wkPoll on non-Windows). NATIVE is a hard error (the caller asked for
   //something impossible); NATIVE_FALLBACK degrades to poll.
+  Kind:= ResolveKind(Kind);
   if Kind=wkNative then exit(false);
   if Kind=wkNativeFallback then Kind:= wkPoll;
   {$endif}
@@ -1675,6 +1983,18 @@ begin
   GLock.Enter;
   try
     if GStopping then exit(false);
+
+    //resolve the marker under the lock (GDefaultKind may change by
+    //DirWatchSetMode from the main thread); request keeps the marker so
+    //later mode changes migrate it, folder object gets the resolved kind
+    if Kind=wkDefault then
+    begin
+      {$ifndef windows}
+      Kind:= wkPoll; //GDefaultKind is always wkPoll here
+      {$else}
+      Kind:= GDefaultKind;
+      {$endif}
+    end;
 
     //callback already watches something? move it to the new params
     for i:= GFolders.Count-1 downto 0 do
@@ -1722,7 +2042,12 @@ begin
     Request.FilenameFilter:= SFileFilter;
     Request.Recursive:= ARecursive;
     Request.NotifyFilter:= ANotifyFilter;
-    Request.WatchKind:= Kind;
+    //request stores the ORIGINAL wish (wkDefault marker when the plugin
+    //passed DIRWMODE_DEFAULT): mode changes must migrate this watch
+    if KindFromMode(AWatchMode)=wkDefault then
+      Request.WatchKind:= wkDefault
+    else
+      Request.WatchKind:= Kind;
     Request.IntervalMs:= AIntervalMs;
     Folder.Requests.Add(Request);
     Folder.NextPollTick:= 0; //poll now (snapshot capture), then by interval

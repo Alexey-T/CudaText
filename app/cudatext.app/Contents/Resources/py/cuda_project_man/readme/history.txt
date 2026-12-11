@@ -1,3 +1,451 @@
+2026.12.11 (@badrelmers)
++ FIXED: the toolbar's new [Add to project] menu also listed "Copy
+  path" and "Reveal in file manager". The menu is built from the
+  "nodes" items of the menu table, and the third menu-rework commit
+  added those two commands to that same parent - the old filter
+  (which only dropped the untrack/cleanup tail) let them through.
+  The menu is filtered to the Add* commands now, which is what the
+  readme always promised it shows.
++ FIXED: the options dialog lost the edited "Recent projects" list -
+  delete all lines in Options -> "Recent projects" -> OK -> restart
+  CudaText, and the old list was back. OK saved only the options
+  file, but the list is a STATE key which lives in the store file
+  (cuda_project_man_store.json, see store.py) and is not written by
+  save_options() at all. config() saves the state store right after
+  the options file now, so the edit survives the restart.
+
+2026.12.09 (@badrelmers)
++ CHANGED: the tree context menu is reorganized for fewer mouse trips.
+  The common commands of the clicked item are flat at the top; the rare
+  commands live in ONE "More actions" submenu; the panel commands are
+  flat at the bottom. The progress since the first flat menu:
+  - the PROJECT row starts with the "Project file" submenu and, below
+    it, the "Project sessions" submenu. While "Show toolbar" is off,
+    both submenus are added to every row, so no toolbar-only command
+    becomes unreachable;
+  - "Project sessions" was removed from every other row (it stays on
+    the project row and on the toolbar);
+  - the Add* commands no longer show on the Favorites header - they
+    act on the project, not on favorites;
+  - "Save project" shows only on the project row and on an empty click;
+  - "Reveal in file manager" is now the only command of its kind (the
+    duplicate "Open containing folder" is removed). It is flat, and it
+    also works on the project row and on a dead (missing) node;
+  - a dead node also gets "Copy path" and "Copy relative path" - its
+    path string is still known;
+  - "Go to file..." is back in "More actions", right below "Open main
+    file";
+  - the project row has "Close tabs not belonging to project" and its
+    "(no prompt)" variant;
+  - "Copy path" now copies the FULL path; it used to strip the project
+    folder (the relative form has its own command).
+  The toolbar's [Add folder] and [Add file] buttons are replaced by one
+  [Add to project] menu with every Add* command. Every command is still
+  in the Plugins menu.
++ CHANGED: the "Folder watcher" dropdown has FOUR modes now. "Default
+  (CudaText "ui_notif_mode")" is removed - the plugin no longer follows
+  the app option, and its own modes are enough. "Native with poll
+  fallback" is renamed "Auto", it is the first item and the new
+  default. An old config which still says 'default' loads as "Auto"
+  (projman_dirwatch.mode_of). The fallback was checked against
+  proc_dirwatch.pas: DirWatchStart turns DIRWMODE_NATIVE_FALLBACK into
+  a poll watch on non-Windows, so "Auto" really polls there. The hints,
+  readme.txt, doc_for_dev.md and the settings_default/default.json
+  comment for "ui_notif_mode" now say the same.
++ CHANGED: the drag&drop no longer highlights the folder under the
+  cursor. The old code called TREE_ITEM_SELECT on the drop target, and
+  the tree is multi-select: every hovered folder was ADDED to the
+  selection and stayed painted after the cursor left it. The target is
+  now remembered in _tree_drop_target only; the dragged node stays
+  selected as at drag start. The second drag hint paragraph was removed
+  from the options dialog (user request).
++ FIXED: folder watcher events which arrived during a drag&drop stayed
+  deferred after the drag ended, so the tree did not show the change
+  until the next focus round or tree-shape change. The Windows drag-out
+  is an OLE round-trip which sends no mouse-up to the tree, and the
+  deferred pump at tree_mouse_up still saw the drag state - it kept the
+  events (correct) but nothing pumped them later (the bug). Now every
+  end of a drag ends in Command._end_drag_gesture, which forgets the
+  drag state and pumps: the drop event (form_drop_files - our own node
+  or files from the OS file manager), the hover timer's released-button
+  check (a drop into another application, a cancelled drag), and
+  tree_mouse_up (the mouse-tracked inner drag&drop of non-Windows). A
+  pump which still sees a gesture arms a one-shot retry
+  (DIRWATCH_PUMP_RETRY_MS, _dirwatch_pump_soon) instead of returning
+  silently, so accumulated events are never lost to a mistimed pump
+  point. The hover-timer path keeps the dragged-out node for one grace
+  window: the OLE drop event fires right after DoDragDrop returns, and
+  a pending window timer can be dispatched before it - an immediate
+  clear would make the plugin reject its own inner drop ("dropped
+  paths do not match"). One timer serves both jobs, the pump retry:
+  its tick clears the stale subject (_drag_out_released) and pumps, so
+  a node dropped into ANOTHER application still gets the deferred
+  events applied - no drop event reaches the panel in that case. The
+  stale-subject check (_drag_out_settle) runs at every "is the tree
+  blocked" question, not only in the timer: form_drop_files, a full
+  refresh and the 'disabled' mode stop that timer, and a kept subject
+  with a stopped timer would block the auto-refresh forever. An OLE
+  DragLeave off the panel also tries the pump now (an OS file manager
+  drag dropped elsewhere left its events deferred with no pump point
+  at all before).
++ FIXED: a callback pinned by dirwatch_proc() could be released early
+  by another API's auto-release (a one-shot timer firing, a menu item
+  freed, a toolbar button dying): the cudatext.py wrapper's
+  _pin_release now knows about live dirwatch pins, so a watch which
+  shares its callable with any other API keeps receiving its events
+  (Project Manager never shares closures across APIs, but third-party
+  plugins may).
++ CHANGED: the watcher texts were corrected to the engine reality, again
+  after a re-check against proc_dirwatch.pas and cudatext.py. The
+  "Native with poll fallback" hint never said that on non-Windows the
+  mode is the same as "Poll only" (the engine turns it into a poll
+  watch); it does now. The mode and interval hints were rewritten in
+  plainer words ("instant events, or no watch", "the engine does not
+  test the share on a timer"), and the section gained one line about
+  the drag&drop behavior: the tree never moves under the mouse, and
+  changes which arrive during a drag are applied when the drag ends.
+  Every other claim was checked against the engine: DIRWMODE_NATIVE
+  returns False on non-Windows, DIRWMODE_DEFAULT resolves to poll there,
+  0 means the app's ui_notif_time, values 1..49 become 50, and a
+  single-file watch polls with one per-file query.
++ CHANGED: the watcher texts were corrected to the engine reality.
+  The options dialog's mode hints and the config comments said a
+  "Default" watch needs "the next start" to follow a ui_notif_mode
+  edit - it follows LIVE: a config reload ("reload config" command,
+  options-dialog Apply) makes the engine migrate the DEFAULT watches
+  on the fly. "Native with poll fallback" was said to "return to
+  native by itself when the folder accepts it again" - the engine has
+  no timer probe: the native API is retried whenever the watch is
+  re-STARTed (the folder folded and unfolded again, an option edit, a
+  live ui_notif_mode migration for Default watches). The poll
+  interval texts now say what a tick really costs: a folder level is
+  listed, a single watched file gets one quick per-file query - no
+  listing. The watcher chapter of readme.txt was brought up to date
+  the same way (it still claimed "The Favorites section is never
+  watched" - the Favorites have been walked like the project level
+  since the single-file round; the WHAT-is-watched and single-file
+  sections now match the implementation).
++ CHANGED: proc_dirwatch.pas, ScanFilesSnapshot comment: the per-file
+  query is the same STRATEGY as the app's own polling but NOT the
+  same Windows API, and the two differ in metadata freshness: the
+  app stats each opened file with CreateFileW+
+  GetFileInformationByHandle (chosen to see size/mtime of a file
+  being written and not yet closed), this snapshot reads the
+  directory entry with FindFirst, where that metadata can lag until
+  the writer closes the file; on non-Windows both use FindFirst. For
+  the diff only MODIFIED of an actively written file is delayed -
+  existence (ADDED/REMOVED) is never affected.
+
+
+2026.12.07 (@badrelmers)
++ CHANGED: record matching in DIRWATCH_GET_LIST answers is by the
+  watch's own unique TAG now ('projman:<id>:<n>', one per watch,
+  kept across re-STARTs of the same watch) instead of the record
+  path + notify filter + 'watches' kind label. The engine echoes
+  the tags of a record's plugin watches in its 'tags' field, so
+  the match is exact even when another watcher (another plugin,
+  the app's opened-file watching) sits on the very same record
+  with the very same mask and mode, and the tag travels with the
+  request through every re-START and live ui_notif_mode
+  migration. The tag prefix carries the watcher instance's id, so
+  a plugin reload (which leaks the old watches) cannot collide
+  the new instance's tags with the old ones.
++ API: the engine's GET_LIST folder records carry a 'files' field
+  now - the names of the single-file subjects watched on the
+  folder object (the filename filters of single-file plugin
+  watches plus the app-watched filenames), comma-separated. The
+  key is absent when the whole folder content is watched, so a
+  record with 'files' watches ONLY the named files - the
+  single-file watch of a file root / favorite file is visible as
+  such in "Show watches" instead of looking like a whole-folder
+  watch (the app-files-only records - the folders of opened
+  tabs - list their file names too). Also: 'watches' reports
+  'none' for app-files-only records (was the misleading
+  'native+fallback'), and the demo plugin's [OURS] marker in
+  "Show watches" works again (the tag check was comparing
+  'dirwatch_demo' for equality against 'dirwatch_demo:file'-style
+  tags and never matched).
+
+2026.12.07 (@badrelmers)
++ ADDED: every node the tree shows is now watched. File roots
+  ("Add file...") and favorite files get their own SINGLE-FILE
+  watches - the engine's DIRWATCH_START accepts a file path (it
+  watches the file's parent folder and delivers only that
+  filename's events), and those events flip the node's red '!'
+  icon instead of queueing a level rescan. The Favorites section
+  is walked like the project level: an unfolded favorite folder
+  is a watched level like any other, a favorite file gets its
+  single-file watch, and the focus round's existence pass covers
+  the favorites' children too (a deleted favorite file/folder
+  gets its red icon at last). A file under a watched folder
+  level still needs no watch of its own - the level watch
+  already reports its add/remove/rename.
++ FIXED: clicking a file root scanned a folder that is not a tree
+  node (its disk parent) - a wasted scandir which updated
+  nothing; the click/keynav trigger now follows the TREE parent,
+  and a standalone file node's verb is the cheap existence flip
+  of its own row. A dead FILE root revived by the focus
+  existence pass got the FOLDER icon (is_dir was hardcoded) -
+  it now gets its file icon back. Favorite folders now answer
+  the click/keynav triggers like any folder (their levels are on
+  screen), and the focus round's content half walks into the
+  unfolded Favorites section.
++ CHANGED: adapted to the dir_watch4 live-migration engine.
+  GET_LIST's per-record 'watches' field now names the REQUEST
+  markers ('default' for a DIRWMODE_DEFAULT watch) instead of
+  the resolved kind, so the record matching is EXACT (the old
+  kind-learning and the only-one-record ambiguity rule are gone)
+  and works through every runtime ui_notif_mode migration - the
+  deactivation suspend and the native skip follow a live mode
+  switch correctly. DIRWEVENT_ERROR can now also arrive when a
+  migration hits the engine's folder budget (any watch kind) -
+  the existing forget-and-retry handling covers it.
+
+2026.12.07 (@badrelmers)
++ FIXED: a suspend gap could show a stale tree - the deactivation
+  suspend stops the poll-faced watches, and the re-armed watches
+  take a FRESH silent engine snapshot (taken AFTER the gap's
+  changes, so no event can ever report them), which made the
+  app-focus content round their only healer - a round the normal
+  2 s focus throttle could skip after a quick alt-tab back. A
+  suspend which actually stopped something now sets a flag, and
+  the next focus round runs UNTHROTTLED once (the throttle stays
+  for plain alt-tab spam). This is mode-independent - it heals
+  the same way in Default, Native-with-fallback and Poll-only
+  configurations.
++ CHANGED: the plugin no longer reads the app option
+  "ui_notif_mode" itself. The engine resolves DIRWMODE_DEFAULT
+  from the value it read at ITS start (DirWatchSetMode runs at
+  FormShow; a mid-session edit of user.json re-resolves nothing
+  until the next app start), so a plugin-side read of the option
+  file described a different resolution than the one actually
+  serving the watch after any live edit (the records were then
+  mislabeled: the deactivation suspend and the native skip could
+  not find them). The kind of a "Default" watch is now READ BACK
+  from the engine's own GET_LIST record after every arming - the
+  only truthful source; a not-yet-answered watch is matched by
+  path+mask and only when that record is unique (two records on
+  one path+mask are two watchers, and without engine-side request
+  tags they cannot be told apart - the watch is then safely left
+  alone).
++ CHANGED: the '.gitignore' snapshot has no time-based component
+  at all anymore: it is asked for exactly when a refresh really
+  happens (a scan start, a filter search, a refill), each ask
+  stats each root's file once (the per-node loops hoist the ask,
+  so one refresh round costs one stat per root), and a file is
+  re-read + re-parsed only when its (mtime, size) changed. The
+  earlier 1-second stamp could serve one round the previous
+  round's masks.
++ CHANGED: the long hints of the "Auto-refresh of folders"
+  section in the options dialog are PARAGRAPHS now - word-wrapped
+  to the full window width by measuring the real themed label
+  font (a temporary AutoSize probe label, the same trick the
+  dialog engine itself uses to measure control heights), each
+  watcher mode its own "- " item. The old hand-wrapped hint
+  lines wasted the right half of the window, and a hand-edited
+  long line pushed the scrollbox into a horizontal scrollbar.
+
+2026.12.07 (@badrelmers)
++ ADDED: the folder watcher's MODE dropdown ("Folder watcher", in
+  the "Auto-refresh of folders" section) - five modes, every one
+  of them an ENGINE mode through the dirwatch mode API (the
+  plugin passes the mode to DIRWATCH_START and runs no watcher
+  code of its own): "Default" follows CudaText's own option
+  "ui_notif_mode" ('auto' arms native with the poll fallback,
+  'native' arms native-only, 'poll' arms polling - the engine
+  resolves it once, at the app's start, so an edit made while
+  the app runs lands on the next start); "Native only" is
+  ReadDirectoryChangesW or nothing -
+  a folder which rejects it is not watched at all (it keeps the
+  refresh-on-interaction, every tree change retries it), and on
+  non-Windows the API rejects the START itself: nothing is
+  watched, and a native-kinded record is never served by polling
+  - the engine kills it with one ERROR event instead;
+  "Native with poll fallback" is the self-healing choice (a
+  folder which cannot run native is watched by the engine's own
+  background polling until it accepts native again); "Poll only"
+  never tries the native API - the engine's watcher thread polls
+  the watched (expanded) folders at the "Poll interval" option
+  and reports real changes as events; "Disabled" watches
+  nothing. The "Poll interval" option is the interval the
+  watches pass to START: used only by the poll faces, ignored by
+  the native ones. A LOW interval is expensive and should be
+  avoided (every interval, one background folder listing per
+  watched expanded folder, in the engine's watcher thread); a
+  HIGHER interval is safe - the refresh-on-interaction re-reads
+  a folder the moment you look at it (cheap in the background,
+  fresh on attention).
++ CHANGED: the engine's GET_LIST answers (the deactivation
+  suspend, the native-skip cache) are matched by our own RECORD,
+  never by path alone - the dir_watch4 engine keys its folder
+  records by (path, recursive, filter, kind) and each record's
+  'watches' field names the kinds of the watches sitting on it,
+  so another watcher of the same folder (the app's own
+  opened-file watching with its own mask, another plugin's poll
+  watch) is a different record and must not decide our watch's
+  fate.
++ CHANGED: the '.gitignore' files of the root nodes are asked
+  for only when a refresh actually happens - the plugin has NO
+  periodic asker anymore (every watcher mode is served by the
+  engine, only real changes arrive as events), so the snapshot
+  is requested by the scan paths alone. Each root's file is
+  stat-checked once per refresh round and READ + parsed only
+  when its (mtime, size) changed on disk. The masks are still
+  applied on every scan - against the cached parse, pure
+  in-memory work (they decide which rows exist; a diff must use
+  the same rules on both sides).
++ ADDED: the NATIVE SKIP of the lazy interaction triggers - a
+  folder whose watch runs ReadDirectoryChangesW right now needs no
+  click/key-navigation re-scan: every disk change of the level
+  already arrived as an instant event, the re-scan would read a
+  folder the events keep correct. The skip is per folder and
+  two-sided: a folder whose watch is missing, poll-faced or
+  breaker-locked KEEPS its triggers (the poll interval may be
+  raised BECAUSE the triggers cover the attention; a click is the
+  escape hatch which bypasses a sick folder's breaker), and the
+  app-focus round is never skipped - it is the healing net.
++ CHANGED: watcher events which arrive while a drag, a tree filter
+  session or the applier's own refill owns the tree are now
+  DEFERRED instead of dropped (rows must not move under a gesture,
+  but the change is real): the folder is queued the moment the
+  tree is stable again - at the end of the drag, at the end of
+  every applied scan, and at the head of every tree-shape
+  reconcile.
++ FIXED: the expand trigger's cache hygiene now runs whatever the
+  refresh options are - with "Auto-refresh" off and the watcher
+  on, a stale row snapshot after an expand refill could make the
+  next watcher diff re-insert rows the refill had already placed.
++ ADDED: the FOLDER WATCHER (issue #6328) - the event-driven
+  auto-refresh trigger, INDEPENDENT of the lazy interaction
+  triggers. CudaText's dirwatch API (a builtin, like Project
+  Manager itself - the plugin arms its watches unconditionally,
+  there is no API probe and no fallback mode) watches the tree's
+  OPEN folders - every UNFOLDED folder node, deduplicated by
+  path, at most 512 of them walked breadth-first so the shallow
+  levels win (the engine keeps one global budget of 1024 watched
+  folders shared with the watching of opened documents; what does
+  not fit keeps the interactions) - and refreshes the visible
+  levels the moment the disk changes: a file or subfolder
+  added/removed/renamed queues the folder through the SAME
+  pipeline every trigger uses (coalescing queue, breaker,
+  time-sliced main-thread scan, in-place diff). How the events are
+  detected is the ENGINE's business: ReadDirectoryChangesW on
+  Windows (one directory handle per watched folder on one I/O
+  completion port - instant), the engine's own background poll
+  on Linux/macOS and on folders which reject the native API
+  (there is no OS gate in the plugin, the poll face IS the
+  watcher there). Watches are armed per the MODE option (a
+  network folder which rejects the native API - SMB1 servers,
+  some NAS, a share which drops offline - silently degrades to
+  the engine's poll under "Native with poll fallback" and heals
+  back by itself). Expanded-but-EMPTY
+  folders are watched too - the first file landing in an empty
+  folder is exactly the change a tree wants to catch. MODIFIED
+  events (pure content saves) are dropped unless the tree is
+  sorted by mtime or size - a save cannot move a
+  name/extension-sorted row. The watch set is reconciled at every
+  tree shape change (full refresh, fold/unfold debounced into one
+  reconcile - a new on_fold handler exists now, the engine always
+  had the event, options apply) and at the head of every
+  app-focus round; a folded folder stops being watched (its
+  expand re-reads the level). The OS notify filter is narrowed to
+  name changes, plus the last-write bit under the mtime/size
+  sorts (a sort-mode change re-arms the affected watches with the
+  same cached closures). The events are deferred while a
+  drag/filter owns the tree, and dropped while the app is
+  inactive (the app-activate round re-reads the visible levels
+  from disk - the tree needs to be CORRECT, not to have seen
+  every event), but APPLIED to a hidden panel (the engine
+  already did the disk read, a hidden tree might as well take
+  the result); the breaker is respected (a sick folder's backoff
+  is not bypassed - only the TTL is: a real disk change after a
+  scan must not be swallowed by the 2 s window). New "Folder
+  watcher" option (see the MODE dropdown above) and a new "Poll
+  interval, milliseconds" option (default 60000; 0 = the app's
+  "ui_notif_time"; used only by the poll faces - small values
+  are expensive where polling is the only face: every interval,
+  one background folder listing per watched expanded folder, in
+  the engine's watcher thread).
++ ADDED: SUSPEND/RESUME around the app's deactivation: the
+  watches served by POLLING are stopped when CudaText goes to the
+  background (a poll is a cost which runs whether or not anything
+  changed, and nobody looks at the tree of a backgrounded app).
+  Which of OUR watches poll is answered per record by
+  DIRWATCH_GET_LIST - never by GET_STATE, which summarizes the
+  whole engine (other plugins' and the app's records included):
+  only the records matched as our own with mode 'poll' are
+  stopped. The watches served by ReadDirectoryChangesW stay
+  armed (the kernel queues their events, the idle cost is near
+  zero); on activation the app-focus round re-reads the visible
+  levels and its head reconcile re-arms the rest with fresh
+  silent snapshots.
++ REMOVED: the plugin's own TIMER POLL - the engine's own
+  background poll IS the plugin's poll wherever a native watch
+  cannot run, and Project Manager ships with the API as a
+  builtin; a second, main-thread poll would only re-read what the
+  engine just verified. The 'polling'/'polling_seconds' options
+  are gone; the app-focus round (which always ran the two cheap
+  halves) remains, runs whenever EITHER refresh option is on,
+  and now skips its scan halves for a hidden panel. The panel's
+  re-show runs the same round.
+2026.12.07 (@badrelmers)
++ CHANGED: the auto-refresh re-scans run on the MAIN thread now, in
+  time slices - there are no threads at all anymore. The old model
+  (one background _RescanWorker thread, polled by the UI with a
+  120 ms timer) had two failure shapes a threadless design removes
+  by construction: the 20 s "stuck" bailout leaked one daemon
+  thread per trigger behind a wedged network mount (and the pile-up
+  then made every later scan slower - the workers serialized inside
+  the same inflated filter driver), and a thread which could not
+  even start needed an inline fallback. Now FolderScanner.step()
+  consumes scandir entries for at most 40 ms of work per 20 ms
+  timer tick and returns to the message loop in between: a huge or
+  filter-driver-slowed folder costs a short hiccup per tick, never
+  one long freeze; a folder which fits into one slice (the normal
+  local case) behaves EXACTLY like the synchronous manual refresh.
+  One scanner at a time, the coalescing pending queue and the
+  per-folder TTL are unchanged (requests are still never dropped).
++ ADDED: a per-folder CIRCUIT BREAKER - the keeper of the "no
+  threads" price. A folder whose scan failed, or whose accumulated
+  WORK time (the sum of its slices - idle gaps between ticks
+  excluded) exceeded 5 s, is not re-queued for an exponentially
+  growing backoff window (30 s doubling, capped at half an hour):
+  one sick folder then costs the UI at most one blocked syscall per
+  window instead of hiccuping tick after tick. An explicit user
+  action (a click on the node, F5) bypasses the breaker - a re-read
+  can always be forced; a clean fast scan resets it; the first
+  strike says so on the status bar once. With at least 5 folders in
+  the penalty box the periodic poll round skips itself entirely -
+  the environment (a wedged mount, an inflating AV/filter driver),
+  not the tree, is the problem.
++ CHANGED: the periodic poll round runs only for an audience now:
+  CudaText must be the ACTIVE app (a new on_app_deactivate handler
+  clears the flag - the poll of a background app is pure disk
+  noise) and the Project panel must be the one SHOWN (a hidden
+  panel has no rows worth refreshing).
++ FIXED: that "panel is shown" guard never fired - it probed the
+  docked dialog's own 'vis' prop, which reports True even while the
+  side panel hosting it is hidden. The probe is the side-panel
+  state itself now: PROC_SHOW_SIDEPANEL_GET (is the side panel area
+  shown at all) AND PROC_SIDEPANEL_GET == 'Project' (is the Project
+  panel the active one in it) - the same idiom the goto command
+  always used.
++ CHANGED: the scan rules have ONE implementation now:
+  scan_dir_entries is split into keep_dir_entry (the per-entry
+  ignore rules) and sort_dir_entries (the ordering), so the
+  synchronous expand/F5 refill, the filter worker and the sliced
+  auto-refresh scanner all share them and the tree rows can never
+  disagree. On Windows the hidden test reads the scandir's own find
+  data (is_hidden_direntry: DirEntry.stat(follow_symlinks=False) is
+  served from the scan buffer - no second syscall) instead of one
+  fresh GetFileAttributesW per entry - on a system whose AV inflates
+  metadata syscalls that alone was observed to cost 75 s for 467
+  entries.
++ FIXED: utils.log_error called outside an except block printed
+  traceback.format_exc()'s 'NoneType: None' placeholder line, which
+  read like a second error; without an active exception the plain
+  message is the whole output now.
+
 2026.12.07 (@badrelmers)
 + CHANGED: the two folder-refresh options are ONE section now -
   "Auto-refresh of folders" at the end of the options dialog:
