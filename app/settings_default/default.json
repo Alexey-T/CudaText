@@ -109,14 +109,6 @@
   "ui_font_statusbar_size__mac" : 0,
 
   //[Renderer]
-  //Specifies the delay to reduce flickering on editing. [has suffix]
-  //Value 0: feature is disabled.
-  //Value 1...999: it's timer delay in milliseconds. 15...40 seems OK for slow systems.
-  //Value 1000: use special anti-flickering code, works better on some systems.
-  "renderer_anti_flicker": 0,
-  "renderer_anti_flicker__linux": 0,
-  "renderer_anti_flicker__mac": 0,
-
   //Various options of text renderer. [has suffix]
   //Value is a string of several chars:
   //  if 'w' in value: Use simplified calculation of average character width.
