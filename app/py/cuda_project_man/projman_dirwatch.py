@@ -727,9 +727,9 @@ class FolderWatcher:
         unique tag, the engine echoes the tags of a folder record's
         plugin watches in its 'tags' field (comma-sep, one per
         watch), and the request carries its tag through everything -
-        a re-START on changed params, a live ui_notif_mode migration
-        which moves it to another record. So the record whose tags
-        contain our tag is exactly OUR watch's record, whatever
+        a re-START on changed params (the request carries its tag
+        into the new record). So the record whose tags contain our
+        tag is exactly OUR watch's record, whatever
         else sits on the same path: another watcher of the same
         folder with the same mask and mode (the app's opened-file
         watching, another plugin) SHARES the record but contributes

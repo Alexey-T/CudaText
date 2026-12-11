@@ -1287,10 +1287,11 @@ class Command:
 
         # ---- flat top: the project / a root node. The Add* items act
         # on the project, not on a nested node, so they are offered
-        # only on the project and on the Favorites section header
-        # (NODE_FAV). 'Stop tracking' and 'Clean up' are flat on the
-        # project and on a level-1 node; for a nested node they go to
-        # "More actions" (they act on the node's root)
+        # only on the project row and on an empty click - NOT on the
+        # Favorites header (they have nothing to do with favorites)
+        # and not on a nested node. 'Stop tracking' and 'Clean up' are
+        # flat on the project and on a level-1 node; for a nested node
+        # they go to "More actions" (they act on the node's root)
         (_("Add folder..."), "nodes", [None, NODE_PROJECT], "cuda_project_man.action_add_folder", ""),
         (_("Add file..."), "nodes", [None, NODE_PROJECT], "cuda_project_man.action_add_file", ""),
         (_("Add current file"), "nodes", [None, NODE_PROJECT], "cuda_project_man.add_current_file", ""),
@@ -9031,18 +9032,28 @@ class Command:
 
     def menu_add(self):
         """Toolbar button "Add to project": show every "Add ..." command
-        of the tree menu (the "nodes" items of self.menuitems, without
-        the untrack/cleanup tail) - one source for both places."""
+        of the tree menu - the Add* items of the "nodes" parent of
+        self.menuitems. The parent also holds the untrack/cleanup and
+        the path/reveal items of the tree menu - they are NOT Add
+        commands and must not leak into this menu, so the items are
+        taken by their action, one source for both places."""
         if self.h_menu_add is None:
             self.h_menu_add = menu_proc(0, MENU_CREATE)
         menu_proc(self.h_menu_add, MENU_CLEAR)
 
+        add_actions = (
+            "cuda_project_man.action_add_folder",
+            "cuda_project_man.action_add_file",
+            "cuda_project_man.add_current_file",
+            "cuda_project_man.add_opened_files",
+            "cuda_project_man.add_current_dir",
+            "cuda_project_man.add_opened_dirs",
+        )
         groups = [[]]
         for item in self.menuitems:
             if item[1] != "nodes":
                 continue
-            if item[3] in ("cuda_project_man.action_remove_node",
-                           "cuda_project_man.action_remove_deleted_nodes"):
+            if item[3] not in add_actions:
                 continue
             if item[0] == "-":
                 if groups[-1]:
@@ -9640,6 +9651,14 @@ class Command:
         if dialog_config(self.options):
             print(_('Project Manager: saving options'))
             self.save_options()
+
+            # the dialog also edits the STATE key 'recent_projects'
+            # (the "Recent projects" box): save_options() writes the
+            # OPTIONS file only, and the state keys are not in the
+            # class defaults, so they are dropped there by design -
+            # write the state store too, or the edit would be lost at
+            # the next start (the store would still hold the old list)
+            self._save_state()
 
             # the watcher's watches follow the options right now
             # (arm, disarm, or re-interval) - not on the next

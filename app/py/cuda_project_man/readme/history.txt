@@ -1,3 +1,19 @@
+2026.12.11 (@badrelmers)
++ FIXED: the toolbar's new [Add to project] menu also listed "Copy
+  path" and "Reveal in file manager". The menu is built from the
+  "nodes" items of the menu table, and the third menu-rework commit
+  added those two commands to that same parent - the old filter
+  (which only dropped the untrack/cleanup tail) let them through.
+  The menu is filtered to the Add* commands now, which is what the
+  readme always promised it shows.
++ FIXED: the options dialog lost the edited "Recent projects" list -
+  delete all lines in Options -> "Recent projects" -> OK -> restart
+  CudaText, and the old list was back. OK saved only the options
+  file, but the list is a STATE key which lives in the store file
+  (cuda_project_man_store.json, see store.py) and is not written by
+  save_options() at all. config() saves the state store right after
+  the options file now, so the edit survives the restart.
+
 2026.12.09 (@badrelmers)
 + CHANGED: the tree context menu is reorganized for fewer mouse trips.
   The common commands of the clicked item are flat at the top; the rare
