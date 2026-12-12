@@ -193,12 +193,12 @@ Supported flags:
 - -verbose: Copy Python messages from Console panel to stdout (Linux-only).
 - -id=name: Set a "group" for single-instance mode, so that an instance of "group1" will not interfere with instances of "group2". The default id is "cudatext.0". Note: this switch is not supported on Windows.
 - -w=left|top|width|height: Set the position/size of the main window. Up to 4 numbers can be specified, and any number can be skipped to keep its previous value.
-- -c=cuda_module,method_name: Run the specified command plugin on startup. The command plugin is only applied to the currently active editor tab, so make sure you don't pass multiple filenames in the command line, and that the current session doesn't have multiple files. It is often used along with the "-n" and/or "-ns" flags. Need to learn the name of a "cuda_module"? It is the name of subfolder under the "py" folder. Likewise, to discover the "method_name" look for the value of the "method=" key in the "py/cuda_module/install.inf" file.
-- -p=cuda_module#param1#param2...: Run the specified plugin, and pass to its "on_cli" event the specified param strings. The number of params must be expected by the plugin, e.g. the Differ plugin supports "on_cli" and expects two filenames. If params contain spaces, you must double-quote that entire command-line flag beginning with -p, as in "-p=...".
+- -c=cuda_module,method_name: Run the specified command plugin on startup. The command plugin is only applied to the currently active editor tab, so make sure you don't pass multiple filenames in the command line, and that the current session doesn't have multiple files. It is often used along with the "-n" and/or "-nsl" flags. Need to learn the name of a "cuda_module"? It is the name of subfolder under the "py" folder. Likewise, to discover the "method_name" look for the value of the "method=" key in the "py/cuda_module/install.inf" file.
+- -p=cuda_module#param1#param2...: Run the specified plugin, and pass to its "on_cli" event the specified param strings. The number of params must be expected by the plugin, e.g. the Differ plugin supports "on_cli" and expects two filenames. If params contain spaces, you must double-quote that entire command-line flag beginning with "-p", as in "-p=...".
 
 Notes:
 
-- Filenames can be passed with suffix (at the end of each filename) specifying the line/column numbers for the initial placement of the caret: |@line or @line@column
+- Filenames can be passed with suffix (at the end of each filename) specifying the line/column numbers for the initial placement of the caret: "@line" or "@line@column".
 - Folders can be specified too, they will be opened as a "project" in the Project Manager.
 - Project files "*.cuda-proj" can be loaded from the command line.
 - Non-existing filename can be specified, CudaText will ask if you wish to create the file.
