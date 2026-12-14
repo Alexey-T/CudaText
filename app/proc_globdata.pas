@@ -259,7 +259,7 @@ type
     //Sleep() delay used when plugin calls Editor.cmd() (for the same list of commands).
     PyCommandSleepInterval: integer;
 
-    PyLibrary: UnicodeString;
+    PyLibrary: string;
     PyCaretSlow: integer;
     PyChangeSlow: integer;
     PyChangeSlowMaxSeconds: integer;
