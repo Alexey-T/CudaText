@@ -2674,12 +2674,12 @@ end;
 procedure EditorSetAllTextFromAPI(Ed: TATSynEdit; const AStr: string);
 var
   Strs: TATStrings;
-  Ends: TATLineEnds;
+  OldEnds: TATLineEnds;
 begin
   Strs:= Ed.Strings;
   Strs.EnabledChangeEvents:= false;
   Strs.SetNewCommandMark;
-  Ends:= Strs.Endings;
+  OldEnds:= Strs.Endings;
 
   //don't keep Undo, not needed in set_text_all
   Ed.LastCommand:= -1;
@@ -2687,7 +2687,7 @@ begin
   Ed.Markers.Clear;
   Ed.Attribs.Clear;
   Strs.LoadFromString(AStr);
-  Strs.Endings:= Ends;
+  Strs.Endings:= OldEnds;
 
   Ed.DoCaretsFixIncorrectPos(false);
   Strs.ActionSaveLastEditionPos(0, 0);
