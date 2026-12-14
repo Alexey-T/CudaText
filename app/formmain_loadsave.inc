@@ -1426,6 +1426,8 @@ begin
   if UiOps.PyLibrary='' then
     UiOps.PyLibrary:= InitPyLibraryPath;
 
+  OptFastParsing:= cfg.GetValue('ui_fast_edit', OptFastParsing);
+
   Application.{%H-}MainFormOnTaskBar:= cfg.GetValue('ui_taskbar_mode'+cOptionSystemSuffix, Application.{%H-}MainFormOnTaskBar);
 
   N:= cfg.GetValue('ui_scale'+cOptionSystemSuffix, -1);

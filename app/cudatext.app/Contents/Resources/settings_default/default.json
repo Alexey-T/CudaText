@@ -1474,6 +1474,12 @@
   //Layer 2 overrides layer 1 if "ui_lexer_themes" is true.
   "ui_lexer_themes": true,
 
+  //Enables fast-edit mode for EControl lexers: when editing is in the single line,
+  //with single caret, and it cannot break folding (or folding is totally disabled by
+  //option "lexer_folding_max_lines" in the current document) - parsing will be much
+  //faster, only single line is re-parsed (and without parser thread).
+  "ui_fast_edit": true,
+
   //[View/Web]
   //Underline HTML color codes, like #008080 / #0a0 / rgb(100, 0, 50).
   //Option should be used in lexer-specific config.
