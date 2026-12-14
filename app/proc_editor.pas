@@ -2629,6 +2629,7 @@ var
 begin
   Strs:= Ed.Strings;
   Strs.SetNewCommandMark;
+  Strs.EnabledChangeEvents:= false;
   Ed.LastCommand:= -1;
 
   {
@@ -2641,6 +2642,7 @@ begin
 
   if (AIndex=-1) or (AIndex=-2) then
   begin
+    //append line
     NLastIndex:= Strs.Count-1;
     Strs.LineAdd(AStr);
     //fix old last line not having the EOL mark
@@ -2655,14 +2657,16 @@ begin
   else
   if Strs.IsIndexValid(AIndex) then
   begin
+    //change line AIndex
     Strs.Lines[AIndex]:= AStr;
     if AIndex<Strs.Count-1 then
       if Strs.LinesEnds[AIndex]=TATLineEnds.None then
         Strs.LinesEnds[AIndex]:= Strs.Endings;
   end;
 
-  //Ed.DoEventChange(AIndex); //seems it is redundant, because Lines[AIndex]:=AStr already calls the event
+  Strs.EnabledChangeEvents:= true;
   Strs.ActionSaveLastEditionPos(0, AIndex);
+  Ed.DoEventChange(AIndex);
   Ed.UpdateWrapInfo(true); //fixing #4173
   Ed.Update(true);
 end;
@@ -2703,6 +2707,7 @@ var
 begin
   Strs:= Ed.Strings;
   Strs.SetNewCommandMark;
+  Strs.EnabledChangeEvents:= false;
   Ed.LastCommand:= -1;
 
   Strs.TextDeleteRange(X1, Y1, X2, Y2, Shift);
@@ -2719,6 +2724,7 @@ begin
   //jumps the caret to that stale position
   Strs.ActionSaveLastEditionPos(X1, Y1);
 
+  Strs.EnabledChangeEvents:= true;
   Ed.DoEventChange(Y1);
   Ed.Update(true);
 end;
@@ -2733,6 +2739,7 @@ begin
   Strs.SetNewCommandMark;
   APosAfter:= Point(AX, AY);
   if AY<0 then exit(false);
+  Strs.EnabledChangeEvents:= false;
   Ed.LastCommand:= -1;
 
   //too big index: do append
@@ -2758,6 +2765,7 @@ begin
     Strs.ActionSaveLastEditionPos(AX, AY);
   end;
 
+  Strs.EnabledChangeEvents:= true;
   Ed.DoEventChange(AY);
   Ed.UpdateWrapInfo(true); //fixing #4173
   Ed.Update(true);

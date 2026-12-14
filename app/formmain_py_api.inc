@@ -1938,7 +1938,9 @@ begin
       StrText:= string(PtrText);
       if Ed.ModeReadOnly then
         exit(ReturnNone);
+
       Strs:= Ed.Strings;
+      Strs.EnabledChangeEvents:= false;
       Strs.SetNewCommandMark;
 
       bAllText:= (X1=0) and (Y1=0) and (X2=0) and (Y2>=Strs.Count);
@@ -1963,6 +1965,7 @@ begin
       if bAllText then
         EditorResetHorizontalScrollbarMax(Ed);
 
+      Strs.EnabledChangeEvents:= true;
       Ed.LastCommand:= -1;
       Ed.DoEventChange(Y1);
       Ed.UpdateWrapInfo(true); //fixing #4173
@@ -1992,7 +1995,9 @@ begin
       Ed:= PyHelper_EditorFromHandle(H);
       if Ed.ModeReadOnly then
         exit(ReturnNone);
+
       Strs:= Ed.Strings;
+      Strs.EnabledChangeEvents:= false;
       Strs.SetNewCommandMark;
       NCount:= 0;
 
@@ -2020,6 +2025,7 @@ begin
         //jumps the caret to that stale position
         Strs.ActionSaveLastEditionPos(0, Y1);
 
+        Strs.EnabledChangeEvents:= true;
         Ed.DoEventChange(Y1);
 
         //2026.09.12 (perf): update word-wrap info at API time, like api_ed_replace
