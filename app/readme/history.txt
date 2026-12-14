@@ -3,9 +3,9 @@
   - fixed
   * changed
 
-1.242.0 (2026/12)
+1.242.1 (2026/12)
 
-+ add: option "ui_fast_edit"; it makes sense to disable it only if fast-edit-mode has known bugs
++ add: option "ui_fast_edit"; it makes sense to disable it only if fast-edit mode exposes a bug
 + add: non-Windows: using AI, we could speedup text-renderer by 7%...30%, by grouping text-out of the same-styled lexer 'tokens' (by Alexey T and @slicke)
 + add: Windows: detection of changed files of opened tabs is now event-driven, it uses ReadDirectoryChangesW API instead of polling loop. Folders which reject this API (e.g. some network shares) automatically fall back to old polling. New option "ui_notif_mode" ("auto"/"native"/"poll") to control it; other OSes still use polling (by @badrelmers with AI)
 + add: Python API dirwatch_proc(): plugins can watch folders (or single files) for file changes (by @badrelmers with AI)
@@ -22,6 +22,7 @@
 - fix: file editings which make document shorter, did not auto-cleanup these items near end-of-document: fold-ranges, bookmarks, gutter decors (thanks @Wandered-again)
 - fix: file reopening resets renamed tab-caption (thanks @king.midas)
 - fix: resetting of code-tree folded-states on switching tabs, when code-tree-filter is not empty (thanks @mix-7)
+- fix: Comments plugin: index-error on commenting stream block
 
 1.241.1 (2026/12)
 
