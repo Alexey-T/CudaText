@@ -2661,7 +2661,7 @@ begin
         Strs.LinesEnds[AIndex]:= Strs.Endings;
   end;
 
-  Ed.DoEventChange(AIndex);
+  //Ed.DoEventChange(AIndex); //seems it is redundant, because Lines[AIndex]:=AStr already calls the event
   Strs.ActionSaveLastEditionPos(0, AIndex);
   Ed.UpdateWrapInfo(true); //fixing #4173
   Ed.Update(true);
