@@ -470,8 +470,14 @@ class Command:
             elif do_uncmt:
                 # UnComment
                 if selTx.endswith(end_sgn):
-                    trail_space = ed.get_text_line(rTx2)[cTx2-len(end_sgn)-1]==' '
-                    lead_space = ed.get_text_line(rTx1)[cTx1+len(bgn_sgn)]==' '
+                    s = ed.get_text_line(rTx2)
+                    ch_pos = cTx2-len(end_sgn)-1
+                    trail_space = (0 <= ch_pos < len(s)) and (s[ch_pos]==' ')
+
+                    s = ed.get_text_line(rTx1)
+                    ch_pos = cTx1+len(bgn_sgn)
+                    lead_space = (0 <= ch_pos < len(s)) and (s[ch_pos]==' ')
+
                     ed.delete(cTx2-len(end_sgn)-(1 if trail_space else 0), rTx2, cTx2, rTx2)
                     ed.delete(cTx1, rTx1, cTx1+len(bgn_sgn)+(1 if lead_space else 0), rTx1)
                     if False:pass
