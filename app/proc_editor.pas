@@ -2677,6 +2677,7 @@ var
   Ends: TATLineEnds;
 begin
   Strs:= Ed.Strings;
+  Strs.EnabledChangeEvents:= false;
   Strs.SetNewCommandMark;
   Ends:= Strs.Endings;
 
@@ -2689,11 +2690,11 @@ begin
   Strs.Endings:= Ends;
 
   Ed.DoCaretsFixIncorrectPos(false);
-  Ed.DoEventChange(0);
   Strs.ActionSaveLastEditionPos(0, 0);
-
   Strs.EnableCachedWrapinfoUpdate:= false;
   Strs.IndexesOfEditedLines.Clear; //don't keep Undo -> list should be cleared
+  Strs.EnabledChangeEvents:= true;
+  Ed.DoEventChange(0);
 
   Ed.WrapInfo.Clear;
   Ed.UpdateWrapInfo(true, false); //fix 2nd+3rd parts of CudaText #4172, Ed.Update(true) is not enough
