@@ -1819,10 +1819,7 @@ begin
   end
   else
   if SBeginsWith(S, 'www.') then
-    OpenURL('http://'+S)
-  else
-  if SBeginsWith(S, 'ftp.') then
-    OpenURL('ftp://'+S)
+    OpenURL('https://'+S)
   else
     OpenURL(S);
 end;
