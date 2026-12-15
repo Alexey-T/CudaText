@@ -95,7 +95,7 @@ jobs:
           # FPC 3.2.x branch (Lazarus 'main' still supports it).
           ./fpclazup \
             --fpcURL="https://gitlab.com/freepascal.org/fpc/source.git" \
-            --fpcBranch=fixes_3_2 \
+            --fpcBranch=main \
             --lazURL="https://gitlab.com/freepascal.org/lazarus/lazarus.git" \
             --lazBranch=main \
             --installdir="$HOME/fpc" \
