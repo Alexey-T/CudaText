@@ -1214,7 +1214,7 @@ begin
         Str:= EditorGetLinkAtCaret(Ed);
         if Str<>'' then
         begin
-          EditorOpenLink(Str);
+          AppHyperlinkOpen(Str);
           MsgStatus(msgStatusOpenedBrowser);
         end;
         AHandled:= true;
@@ -1238,7 +1238,7 @@ begin
         Str:= EditorGetLinkAtScreenCoord(Ed, PopupText.PopupPoint);
         if Str<>'' then
         begin
-          EditorOpenLink(Str);
+          AppHyperlinkOpen(Str);
           MsgStatus(msgStatusOpenedBrowser);
         end;
         AHandled:= true;

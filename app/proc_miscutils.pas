@@ -191,8 +191,8 @@ type
 procedure AppGroups_GetSizes(Gr: TATGroups; out APanelSize: TPoint; out APageSize: TAppGroupsPoints);
 procedure AppGroups_SetSizes(Gr: TATGroups; const APanelSize: TPoint; const APageSize: TAppGroupsPoints);
 
-function EditorLinkIsEmail(S: string): boolean;
-procedure EditorOpenLink(const S: string);
+function AppHyperlinkIsEmail(S: string): boolean;
+procedure AppHyperlinkOpen(const S: string);
 
 
 implementation
@@ -1778,7 +1778,7 @@ begin
 end;
 
 
-function EditorLinkIsEmail(S: string): boolean;
+function AppHyperlinkIsEmail(S: string): boolean;
 const
   MailPrefix = 'mailto:';
 var
@@ -1806,11 +1806,11 @@ begin
   Result:= true;
 end;
 
-procedure EditorOpenLink(const S: string);
+procedure AppHyperlinkOpen(const S: string);
 const
   MailPrefix = 'mailto:';
 begin
-  if EditorLinkIsEmail(S) then
+  if AppHyperlinkIsEmail(S) then
   begin
     if SBeginsWith(S, MailPrefix) then
       OpenURL(S)

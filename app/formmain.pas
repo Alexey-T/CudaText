@@ -10327,7 +10327,7 @@ end;
 procedure TfmMain.WebPanelClick(Sender: TObject);
 begin
   FWebPanel.Hide;
-  EditorOpenLink(FWebPanelLink);
+  AppHyperlinkOpen(FWebPanelLink);
 end;
 
 procedure TfmMain.WebPanelMouseLeave(Sender: TObject);
@@ -10344,7 +10344,7 @@ var
 begin
   if not UiOps.ConfirmLinksClicks then
   begin
-    EditorOpenLink(ALink);
+    AppHyperlinkOpen(ALink);
     exit;
   end;
 
@@ -10363,7 +10363,7 @@ begin
   FWebPanel.Hide;
   FWebPanel.Parent:= CurForm;
 
-  if EditorLinkIsEmail(ALink) then
+  if AppHyperlinkIsEmail(ALink) then
     FWebPanel.Caption:= '['+StrOpenEmail+']'
   else
     FWebPanel.Caption:= '['+StrOpenSite+']';
