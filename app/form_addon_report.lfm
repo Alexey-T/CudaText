@@ -7,6 +7,8 @@ object fmAddonReport: TfmAddonReport
   Caption = 'Addon installed'
   ClientHeight = 303
   ClientWidth = 594
+  Constraints.MinHeight = 200
+  Constraints.MinWidth = 200
   KeyPreview = True
   Position = poScreenCenter
   LCLVersion = '5.99.0.0'

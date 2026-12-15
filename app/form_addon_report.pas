@@ -30,6 +30,7 @@ type
     procedure FormShow(Sender: TObject);
   private
     procedure Localize;
+    procedure UpdateScrollWidth;
   public
     OriginalStringList: TStringList;
   end;
@@ -39,6 +40,7 @@ procedure DoDialogAddonInstalledReport(const SItems, SMsg: string; AShowNeedRest
 implementation
 
 uses
+  Math,
   LCLType,
   Clipbrd;
 
@@ -77,12 +79,23 @@ end;
 procedure TfmAddonReport.FormShow(Sender: TObject);
 begin
   UpdateFormOnTop(Self);
+  UpdateScrollWidth;
   ButtonPanel1.OKButton.SetFocus;
 end;
 
 procedure TfmAddonReport.FormCreate(Sender: TObject);
 begin
   Localize;
+end;
+
+procedure TfmAddonReport.UpdateScrollWidth;
+var
+  N, i: integer;
+begin
+  N:= 50;
+  for i:= 0 to ListBox1.Items.Count-1 do
+    N:= Max(N, ListBox1.Canvas.TextWidth(ListBox1.Items[i]));
+  ListBox1.ScrollWidth:= N + 2{padding};
 end;
 
 procedure TfmAddonReport.FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
