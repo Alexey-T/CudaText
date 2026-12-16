@@ -3423,10 +3423,13 @@ var
   St: TATStrings;
   S1, S2: UnicodeString;
   bChanged: boolean;
-  i: integer;
+  NLineChanged, i: integer;
 begin
   bChanged:= false;
+  NLineChanged:= -1;
+
   St:= Ed.Strings;
+  St.EnabledChangeEvents:= false;
   St.BeginUndoGroup;
   try
     for i:= 0 to St.Count-1 do
@@ -3437,18 +3440,21 @@ begin
       S2:= Ed.TabHelper.TabsToSpaces(i, S1);
       if S1<>S2 then
       begin
+        if NLineChanged=-1 then
+          NLineChanged:= i;
         St.Lines[i]:= S2;
         bChanged:= true;
       end;
     end;
   finally
     St.EndUndoGroup;
+    St.EnabledChangeEvents:= true;
   end;
 
   if bChanged then
   begin
     Ed.Update(true);
-    Ed.DoEventChange;
+    Ed.DoEventChange(NLineChanged);
   end;
 end;
 
@@ -3458,9 +3464,11 @@ var
   St: TATStrings;
   SLine, SBegin, SBeginNew, SEnd: UnicodeString;
   bChanged: boolean;
-  NIndent, i: integer;
+  NIndent, NLineChanged, i: integer;
 begin
   bChanged:= false;
+  NLineChanged:= -1;
+
   St:= Ed.Strings;
   St.EnabledChangeEvents:= false;
   St.BeginUndoGroup;
@@ -3480,6 +3488,8 @@ begin
 
       if SBeginNew<>SBegin then
       begin
+        if NLineChanged=-1 then
+          NLineChanged:= i;
         SEnd:= Copy(SLine, NIndent+1, MaxInt);
         St.Lines[i]:= SBeginNew+SEnd;
         bChanged:= true;
@@ -3493,7 +3503,7 @@ begin
   if bChanged then
   begin
     Ed.Update(true);
-    Ed.DoEventChange(0);
+    Ed.DoEventChange(NLineChanged);
   end;
 end;
 
