@@ -3462,6 +3462,7 @@ var
 begin
   bChanged:= false;
   St:= Ed.Strings;
+  St.EnabledChangeEvents:= false;
   St.BeginUndoGroup;
   try
     for i:= 0 to St.Count-1 do
@@ -3486,12 +3487,13 @@ begin
     end;
   finally
     St.EndUndoGroup;
+    St.EnabledChangeEvents:= true;
   end;
 
   if bChanged then
   begin
     Ed.Update(true);
-    Ed.DoEventChange;
+    Ed.DoEventChange(0);
   end;
 end;
 
