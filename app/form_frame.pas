@@ -2376,9 +2376,15 @@ end;
 constructor TEditorFrame.Create(AOwner: TComponent; AApplyCentering: boolean);
 var
   St: TATStrings;
+  ResizeStyle: TResizeStyle;
 begin
   inherited Create(AOwner);
   Visible:= false;
+
+  if UiOps.SplittersUsePoorStyle then
+    ResizeStyle:= rsPattern
+  else
+    ResizeStyle:= rsUpdate;
 
   FNotifEnabled:= true;
   FNotifDeletedEnabled:= true;
@@ -2409,7 +2415,7 @@ begin
   Splitter.Name:= 'splitter1';
   Splitter.Align:= alBottom;
   Splitter.AutoSnap:= false;
-  Splitter.ResizeStyle:= rsPattern;
+  Splitter.ResizeStyle:= ResizeStyle;
   Splitter.MinSize:= 100;
   Splitter.Color:= GetAppColor(TAppThemeColor.SplitMain);
   DoControl_InitPropsObject(Splitter, FormForPy, 'splitter');

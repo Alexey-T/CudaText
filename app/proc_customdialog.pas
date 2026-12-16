@@ -1107,7 +1107,10 @@ begin
     begin
       Ctl:= TAppSplitter.Create(AForm);
       TAppSplitter(Ctl).Beveled:= true;
-      TAppSplitter(Ctl).ResizeStyle:= rsPattern;
+      if UiOps.SplittersUsePoorStyle then
+        TAppSplitter(Ctl).ResizeStyle:= rsPattern
+      else
+        TAppSplitter(Ctl).ResizeStyle:= rsUpdate;
       TAppSplitter(Ctl).AutoSnap:= false;
       TAppSplitter(Ctl).OnMoved:= @AForm.DoOnChange;
       exit;

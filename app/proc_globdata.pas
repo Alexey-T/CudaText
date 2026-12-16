@@ -2317,7 +2317,12 @@ begin
     OpenDir:= 'pflih';
     ConfirmLinksClicks:= true;
     ConfirmSaveEmptyUntitledTab:= false;
-    SplittersUsePoorStyle:= true;
+    SplittersUsePoorStyle:=
+      {$ifdef LCLQt5}
+      false; //2026.12.16: Qt5 has major bug with ResizeStyle=rsPattern
+      {$else}
+      true;
+      {$endif}
     ScrollbarsNew:= true;
 
     ExportHtmlNumbers:= false;
