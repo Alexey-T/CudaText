@@ -2607,6 +2607,7 @@ var
 const
   NLastWidth: integer = 600;
   NLastHeight: integer = 300;
+  bLastMaximized: boolean = false;
 begin
   Form:= TfmAddonReport.Create(nil);
   try
@@ -2618,9 +2619,15 @@ begin
     Form.OriginalStringList:= AppStatusbarMessages;
     Form.Width:= NLastWidth;
     Form.Height:= NLastHeight;
+    if bLastMaximized then
+      Form.WindowState:= wsMaximized;
     Form.ShowModal;
-    NLastWidth:= Form.Width;
-    NLastHeight:= Form.Height;
+    bLastMaximized:= Form.WindowState=wsMaximized;
+    if not bLastMaximized then
+    begin
+      NLastWidth:= Form.Width;
+      NLastHeight:= Form.Height;
+    end;
   finally
     Form.Free;
   end;
