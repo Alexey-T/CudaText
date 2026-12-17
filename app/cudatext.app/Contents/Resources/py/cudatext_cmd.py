@@ -295,7 +295,6 @@ cmd_ShowPanelOutput    = 2536
 cmd_ShowPanelValidate  = 2537
 cmd_ToggleFindDialog   = 2538
 cmd_ToggleOnTop        = 2539
-cmd_DialogLoadLexerStyles = 2540 #deleted already
 cmd_ToggleSidebar      = 2540
 cmd_ToggleToolbar      = 2541
 cmd_ToggleStatusbar    = 2542
@@ -455,6 +454,7 @@ cmd_FoldingEnable          = 2684
 cmd_FoldingDisable         = 2685
 cmd_DeleteNewColorAttrs    = 2686
 cmd_ShowPanelBottomAndFocus = 2687
+cmd_DialogStatusbarHistory = 2688
 
 cmd_MenuEnc           = 2691
 cmd_MenuEnds          = 2692

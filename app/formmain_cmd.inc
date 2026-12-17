@@ -415,6 +415,9 @@ begin
         DoShowBottomAndFocus;
       end;
 
+    cmd_DialogStatusbarHistory:
+      DoDialogStatusbarHistory;
+
     cmd_ShowSidePanelAsIs:
       begin
         AppPanels[TAppPanelId.Side].Visible:= true;

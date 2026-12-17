@@ -259,6 +259,7 @@ const
   cmd_FoldingDisable         = 2685;
   cmd_DeleteNewColorAttrs    = 2686;
   cmd_ShowPanelBottomAndFocus = 2687;
+  cmd_DialogStatusbarHistory = 2688;
 
   cmd_MenuEnc           = 2691;
   cmd_MenuEnds          = 2692;
@@ -549,6 +550,7 @@ begin
   M.Add(cmd_DialogReplace, 'dialog: replace: show dialog', [scXControl+VK_H], []);
   M.Add(cmd_ToggleReplaceDialog, 'dialog: replace: toggle dialog', [], []);
   M.Add(cmd_DialogUnprinted, 'dialog: unprinted chars', [], []);
+  M.Add(cmd_DialogStatusbarHistory, 'dialog: statusbar history', [], []);
 
   M.Add(cmd_FindFirst, 'find first', [scAlt+VK_RETURN], []);
   M.Add(cmd_FindNext, 'find next', [VK_F3], []);
