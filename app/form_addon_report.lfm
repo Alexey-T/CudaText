@@ -3,7 +3,7 @@ object fmAddonReport: TfmAddonReport
   Height = 303
   Top = 360
   Width = 594
-  BorderIcons = [biSystemMenu]
+  BorderIcons = [biSystemMenu, biMaximize]
   Caption = 'Addon installed'
   ClientHeight = 303
   ClientWidth = 594
