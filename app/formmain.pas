@@ -2604,6 +2604,9 @@ end;
 procedure TfmMain.DoDialogStatusbarHistory;
 var
   Form: TfmAddonReport;
+const
+  NLastWidth: integer = 600;
+  NLastHeight: integer = 300;
 begin
   Form:= TfmAddonReport.Create(nil);
   try
@@ -2613,7 +2616,11 @@ begin
       Form.ListBox1.ItemIndex:= 0;
     Form.PanelInfo.Hide;
     Form.OriginalStringList:= AppStatusbarMessages;
+    Form.Width:= NLastWidth;
+    Form.Height:= NLastHeight;
     Form.ShowModal;
+    NLastWidth:= Form.Width;
+    NLastHeight:= Form.Height;
   finally
     Form.Free;
   end;
