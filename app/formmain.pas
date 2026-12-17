@@ -6946,7 +6946,7 @@ begin
       exit;
     end;
 
-    STime:= FormatDateTime('[HH:mm] ', Now);
+    STime:= FormatDateTime('[HH:mm:ss] ', Now);
     SLine:= STime+AText;
     if (AppStatusbarMessages.Count=0) or (AppStatusbarMessages[AppStatusbarMessages.Count-1]<>SLine) then
       AppStatusbarMessages.Add(SLine);
@@ -6956,7 +6956,6 @@ begin
 
     DoStatusbarTextByTag(StatusbarMain, StatusbarTag_Msg, AText);
     DoStatusbarColorByTag(StatusbarMain, StatusbarTag_Msg, GetAppColorOfStatusbarFont);
-    //DoStatusbarHintByTag(StatusbarMain, StatusbarTag_Msg, AppStringsTrailingText(AppStatusbarMessages, UiOps.MaxStatusbarMessages));
 
     TimerStatusClear.Enabled:= false;
     TimerStatusClear.Enabled:= true;
