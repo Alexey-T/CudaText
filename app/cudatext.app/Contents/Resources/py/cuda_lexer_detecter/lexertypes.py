@@ -57,6 +57,7 @@ TYPES = {
     "Cakefile": ['CoffeeScript'],
     "Cheffile": ['Ruby'],
     "Deliverfile": ['Ruby'],
+    "Dockerfile": ['Dockerfile'],
     "Fastfile": ['Ruby'],
     "Gemfile": ['Ruby'],
     "Guardfile": ['Ruby'],
