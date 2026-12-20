@@ -139,6 +139,9 @@ procedure debug(const text: String);
 {$ifndef windows}
 procedure DoFocusWindow(h: HWND);
 procedure DoAppSetStartupId(const AId: string; h: HWND);
+function IsGtk3Wayland: boolean;
+function IsGtk3ParentedFormHandle(AHandle: HWND): boolean;
+procedure HideGtk3ParentedFormHandle(AHandle: HWND);
 {$ifend}
 
 implementation
@@ -509,8 +512,8 @@ finalization
 {$if defined(LCLGtk3)}
 //used by DoAppSetStartupId, issue #6618
 uses
-  LazGtk3, LazGdk3, LazGLib2, LazGObject2,
-  gtk3widgets, gtk3procs;
+  Controls, Forms, LazGtk3, LazGdk3, LazGLib2, LazGObject2,
+  gtk3widgets, gtk3procs, gtk3int, gtk3wsmenus;
 {$endif}
 
 {$if defined(LCLGtk3)}
@@ -532,6 +535,61 @@ end;
 {$else}
 procedure DoAppSetStartupId(const AId: string; h: HWND);
 //stub for non-GTK3 widgetsets, token is not used there
+begin
+end;
+{$ifend}
+
+{$if defined(LCLGtk3)}
+function IsGtk3Wayland: boolean;
+begin
+  Result:= Gtk3WidgetSet.IsWayland;
+end;
+
+function IsGtk3ParentedFormHandle(AHandle: HWND): boolean;
+var
+  Widget: PGtkWidget;
+begin
+  Result:= false;
+  if AHandle=0 then exit;
+  Widget:= TGtk3Widget(AHandle).Widget;
+  Result:= Assigned(Widget) and not Gtk3IsGtkWindow(PGObject(Widget));
+end;
+
+procedure HideGtk3ParentedFormHandle(AHandle: HWND);
+//Workaround for LCL GTK3 Wayland bug: hiding a parented form calls
+//gtk_window_get_window_type with a nil window (Gtk-CRITICAL warning).
+var
+  Widget: TGtk3Widget;
+  Form: TCustomForm;
+begin
+  if AHandle=0 then exit;
+  Widget:= TGtk3Widget(AHandle);
+  Form:= TCustomForm(Widget.LCLObject);
+  if Assigned(Form) then
+  begin
+    Gtk3CloseMenusForForm(Form);
+    if Form.BorderStyle <> bsNone then
+      Gtk3WidgetSet.SetCapture(0);
+  end;
+  Widget.BeginUpdate;
+  try
+    Widget.Visible:= false;
+  finally
+    Widget.EndUpdate;
+  end;
+end;
+{$else}
+function IsGtk3Wayland: boolean;
+begin
+  Result:= false;
+end;
+
+function IsGtk3ParentedFormHandle(AHandle: HWND): boolean;
+begin
+  Result:= false;
+end;
+
+procedure HideGtk3ParentedFormHandle(AHandle: HWND);
 begin
 end;
 {$ifend}

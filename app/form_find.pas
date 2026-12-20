@@ -35,7 +35,8 @@ uses
   proc_editor,
   proc_cmd,
   ec_SyntAnal,
-  form_lexer_stylemap;
+  form_lexer_stylemap,
+  fix_focus_window;
 
 type
   {$ScopedEnums on}
@@ -187,6 +188,8 @@ type
     procedure FormResize(Sender: TObject);
     procedure FormShow(Sender: TObject);
     procedure TimerIdleTimer(Sender: TObject);
+  protected
+    procedure DoSendShowHideToInterface; override;
   private
     { private declarations }
     FRegexObj: TRegExpr;
@@ -1090,6 +1093,25 @@ end;
 procedure TfmFind.FormDestroy(Sender: TObject);
 begin
   FreeAndNil(FRegexObj);
+end;
+
+procedure TfmFind.DoSendShowHideToInterface;
+begin
+  {$if defined(LCLGtk3)}
+  //Workaround for LCL GTK3 Wayland bug: hiding an embedded form calls
+  //gtk_window_get_window_type with a nil window (Gtk-CRITICAL warning).
+  if IsGtk3Wayland and
+     HandleAllocated and
+     (wcfHandleVisible in FWinControlFlags) and
+     not HandleObjectShouldBeVisible and
+     IsGtk3ParentedFormHandle(Handle) then
+  begin
+    Exclude(FWinControlFlags, wcfHandleVisible);
+    HideGtk3ParentedFormHandle(Handle);
+    exit;
+  end;
+  {$ifend}
+  inherited DoSendShowHideToInterface;
 end;
 
 procedure TfmFind.FormHide(Sender: TObject);
