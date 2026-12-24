@@ -500,6 +500,7 @@ begin
     DoLocString(msgCannotHandleZip               , ini, 'se', 'HandleZip');
     DoLocString(msgCannotInstallAddonApi         , ini, 'se', 'AddonApi');
     DoLocString(msgCannotAutocompleteMultiCarets , ini, 'se', 'AutocompleteCarets');
+    DoLocString(msgCannotTurnOffMultiLine        , ini, 'se', 'TurnOffMultiLine');
     DoLocString(msgCannotSetWrap                 , ini, 'se', 'SetWrap');
 
     DoLocString(msgCmdPaletteCaption             , ini, 'si', 'CmdPalette');

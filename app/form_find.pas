@@ -236,6 +236,7 @@ type
     FOnShowResultInStatusbar: TAppFinderShowResultInStatusbar;
     FOnShowCountInStatusbar: TAppFinderShowCountInStatusbar;
     FOnPyEvent: TAppFinderPyEvent;
+    FOnMsgStatus: TAppStringEvent;
     FCaptionFind: string;
     FCaptionReplace: string;
     FLexerRegexThemed: boolean;
@@ -252,6 +253,7 @@ type
     function GetHiAll: boolean;
     function GetImmediate: boolean;
     procedure InitPopupMore;
+    function IsMultiLineText: boolean;
     function IsRegexInputOk: boolean;
     procedure MenuitemTokensClick(Sender: TObject);
     procedure SetHiAll(AValue: boolean);
@@ -296,6 +298,7 @@ type
     property OnShowResultInStatusbar: TAppFinderShowResultInStatusbar read FOnShowResultInStatusbar write FOnShowResultInStatusbar;
     property OnShowCountInStatusbar: TAppFinderShowCountInStatusbar read FOnShowCountInStatusbar write FOnShowCountInStatusbar;
     property OnPyEvent: TAppFinderPyEvent read FOnPyEvent write FOnPyEvent;
+    property OnMsgStatus: TAppStringEvent read FOnMsgStatus write FOnMsgStatus;
     property IsReplace: boolean read FReplace write SetReplace;
     property IsMultiLine: boolean read FMultiLine write SetMultiLine;
     property IsNarrow: boolean read FNarrow write SetNarrow;
@@ -792,6 +795,13 @@ end;
 
 procedure TfmFind.chkMulLineClick(Sender: TObject);
 begin
+  if IsMultiLine and IsMultiLineText then
+  begin
+    if Assigned(FOnMsgStatus) then
+      FOnMsgStatus(Self, msgCannotTurnOffMultiLine);
+    exit;
+  end;
+
   IsMultiLine:= not IsMultiLine;
   DoOnChange;
   FOnPyEvent('opt', 'MulLine');
@@ -930,6 +940,14 @@ begin
     end;
     AHandled:= false;
     exit
+  end;
+
+  //Alt+Up, Alt+Down: only open the history menu (TATComboEdit does it), don't move lines
+  if (ACommand=cCommand_MoveSelectionUp) or
+    (ACommand=cCommand_MoveSelectionDown) then
+  begin
+    AHandled:= true;
+    exit;
   end;
 
   if (ACommand>=cmdFirstAppCommand) and (ACommand<=cmdLastAppCommand) then
@@ -1139,15 +1157,25 @@ procedure TfmFind.UpdateInputFind(const AText: UnicodeString);
 var
   bMultiLineText: boolean;
 begin
+  bMultiLineText:= Pos(#10, AText)>0;
+
+  //turn on before setting the text: single-line input keeps only the first line
+  if bMultiLineText then
+    IsMultiLine:= true;
+
   edFind.Text:= AText;
   edFind.DoEventChange(0); //for lexer RegEx
 
-  bMultiLineText:= Pos(#10, AText)>0;
-  IsMultiLine:= bMultiLineText;
+  if not bMultiLineText then
+    IsMultiLine:= false;
 end;
 
 procedure TfmFind.UpdateInputReplace(const AText: UnicodeString);
 begin
+  //turn on before setting the text: single-line input keeps only the first line
+  if Pos(#10, AText)>0 then
+    IsMultiLine:= true;
+
   edRep.Text:= AText;
 end;
 
@@ -1620,10 +1648,18 @@ begin
   }
 end;
 
+function TfmFind.IsMultiLineText: boolean;
+begin
+  Result:= (edFind.Strings.Count>1) or (edRep.Strings.Count>1);
+end;
+
 procedure TfmFind.SetMultiLine(AValue: boolean);
 var
   NSizeY: integer;
 begin
+  //turning off deletes all lines except the first one, so keep the mode while inputs have several lines
+  if FMultiLine and not AValue and IsMultiLineText then exit;
+
   FMultiLine:= AValue;
   chkMulLine.Checked:= AValue;
 

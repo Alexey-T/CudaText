@@ -533,6 +533,7 @@ begin
     fmFind.OnHandleKeyDown:= @FindDialogOnHandleKeyDown;
     fmFind.OnShowResultInStatusbar:= @FindDialogOnShowResultInStatusbar;
     fmFind.OnShowCountInStatusbar:= @FindDialogOnShowCountInStatusbar;
+    fmFind.OnMsgStatus:= @FrameOnMsgStatus;
     fmFind.OnPyEvent:= @DoPyEvent_StateFindbar;
 
     fmFind.Color:= GetAppColor(TAppThemeColor.TabBg);
