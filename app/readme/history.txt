@@ -3,6 +3,9 @@
   - fixed
   * changed
 
+- fix: hanging of FindInFiles-v4 plugin when searching for xxxxx-files with xxxxx lexer installed
+- fix: commands "move selected lines up/down" did not adjust bookmarks on their way
+
 1.242.1 (2026/12)
 
 + add: option "ui_fast_edit"; it makes sense to disable it only if fast-edit mode exposes a bug
