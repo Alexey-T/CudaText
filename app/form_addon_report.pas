@@ -35,7 +35,7 @@ type
     OriginalStringList: TStringList;
   end;
 
-procedure DoDialogAddonInstalledReport(const SItems, SMsg: string; AShowNeedRestart: boolean);
+procedure DoDialogAddonInstalledReport(const SItems: string; AShowNeedRestart: boolean);
 
 implementation
 
@@ -46,7 +46,7 @@ uses
 
 {$R *.lfm}
 
-procedure DoDialogAddonInstalledReport(const SItems, SMsg: string; AShowNeedRestart: boolean);
+procedure DoDialogAddonInstalledReport(const SItems: string; AShowNeedRestart: boolean);
 var
   F: TfmAddonReport;
   Sep: TATStringSeparator;
@@ -60,8 +60,10 @@ begin
       F.ListBox1.Items.Add(S);
     until false;
 
-    F.PanelInfo.Caption:= SMsg;
-    F.PanelInfo.Visible:= (SMsg<>'') and AShowNeedRestart;
+    F.PanelInfo.Visible:= AShowNeedRestart;
+    if AShowNeedRestart then
+      F.PanelInfo.Caption:= msgStatusInstalledNeedRestart;
+
     F.ShowModal;
   finally
     FreeAndNil(F);

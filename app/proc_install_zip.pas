@@ -41,7 +41,7 @@ function AppAddonKindFromString(const AId: string): TAppAddonType;
 
 procedure DoInstallAddonFromZip(
   const AFilenameZip: string;
-  out AStrReport, AStrMessage: string;
+  out AStrReport: string;
   out AIsInstalled: boolean;
   out AAddonType: TAppAddonType;
   out ADirTarget: string;
@@ -638,7 +638,7 @@ end;
 
 procedure DoInstallAddonFromZip(
   const AFilenameZip: string;
-  out AStrReport, AStrMessage: string;
+  out AStrReport: string;
   out AIsInstalled: boolean;
   out AAddonType: TAppAddonType;
   out ADirTarget: string;
@@ -657,12 +657,12 @@ var
   Buttons: TDialogButtons;
 begin
   AStrReport:= '';
-  AStrMessage:= '';
   AIsInstalled:= false;
   AAddonType:= TAppAddonType.Unknown;
   ADirTarget:= '';
-  dir_temp:= GetTempDirCounted;
+  ANeedRestart:= false;
 
+  dir_temp:= GetTempDirCounted;
   if not DirectoryExists(dir_temp) then
     CreateDir(dir_temp);
   if not DirectoryExists(dir_temp) then
@@ -851,7 +851,6 @@ begin
         end;
       TAppAddonType.Plugin:
         begin
-          AStrMessage:= msgStatusInstalledNeedRestart;
           AIsInstalled:= DoInstallPlugin(fn_inf, AStrReport, ADirTarget, ANeedRestart, bAllowHotkeys)
         end;
       TAppAddonType.Data:
