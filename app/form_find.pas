@@ -798,7 +798,7 @@ begin
   if IsMultiLine and IsMultiLineText then
   begin
     if Assigned(FOnMsgStatus) then
-      FOnMsgStatus(Self, msgStatusCannotTurnOffMultiLine);
+      FOnMsgStatus(Self, msgCannotTurnOffMultiLine);
     exit;
   end;
 

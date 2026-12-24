@@ -500,6 +500,7 @@ begin
     DoLocString(msgCannotHandleZip               , ini, 'se', 'HandleZip');
     DoLocString(msgCannotInstallAddonApi         , ini, 'se', 'AddonApi');
     DoLocString(msgCannotAutocompleteMultiCarets , ini, 'se', 'AutocompleteCarets');
+    DoLocString(msgCannotTurnOffMultiLine        , ini, 'se', 'TurnOffMultiLine');
     DoLocString(msgCannotSetWrap                 , ini, 'se', 'SetWrap');
 
     DoLocString(msgCmdPaletteCaption             , ini, 'si', 'CmdPalette');
@@ -529,7 +530,6 @@ begin
     DoLocString(msgStatusBadRegex                , ini, 'si', 'BadRegex');
     DoLocString(msgStatusFoundNextMatch          , ini, 'si', 'FoundNextMatch');
     DoLocString(msgStatusFoundFragments          , ini, 'si', 'FoundFragments');
-    DoLocString(msgStatusCannotTurnOffMultiLine  , ini, 'si', 'CannotTurnOffMultiLine');
     DoLocString(msgStatusTryingAutocomplete      , ini, 'si', 'TryingAutocomplete');
     DoLocString(msgStatusReplaceCount            , ini, 'si', 'ReplaceCount');
     DoLocString(msgStatusReadingOps              , ini, 'si', 'ReadingOps');
