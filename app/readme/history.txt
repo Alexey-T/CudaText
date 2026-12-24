@@ -3,6 +3,7 @@
   - fixed
   * changed
 
++ add: Find-dialog: don't allow to turn off "multi-line" option with multi-line text (by @jssrom)
 - fix: hanging of FindInFiles-v4 plugin when searching for xxxxx-files with xxxxx lexer installed
 - fix: commands "move selected lines up/down" did not adjust bookmarks on their way
 
