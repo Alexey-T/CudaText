@@ -285,11 +285,9 @@ const
   msgStatusPackageLinter: string = 'linter:';
   msgStatusPackagePackage: string = 'package:';
   msgStatusPackageMissedLexerMap: string = 'lexer misses themes support (.cuda-lexmap file)';
-  msgStatusInstalledNeedRestart: string = 'Package will take effect after program restart';
   msgStatusCommandOnlyForLexers: string = 'Command is only for lexer(s):';
   msgStatusOpenedBrowser: string = 'Opened browser';
   msgStatusCopiedLink: string = 'Copied link';
-  msgStatusAddonInstalled: string = 'Package installed';
   msgStatusAddonsInstalled: string = 'Installed several packages (up to %d)';
   msgStatusOpened: string = 'Opened:';
   msgStatusClosed: string = 'Closed:';

@@ -41,6 +41,7 @@ implementation
 
 uses
   Math,
+  IniFiles,
   LCLType,
   Clipbrd;
 
@@ -61,9 +62,6 @@ begin
     until false;
 
     F.PanelInfo.Visible:= AShowNeedRestart;
-    if AShowNeedRestart then
-      F.PanelInfo.Caption:= msgStatusInstalledNeedRestart;
-
     F.ShowModal;
   finally
     FreeAndNil(F);
@@ -73,9 +71,22 @@ end;
 { TfmAddonReport }
 
 procedure TfmAddonReport.Localize;
+const
+  section = 'd_about';
+var
+  ini: TIniFile;
+  fn: string;
 begin
-  Caption:= msgStatusAddonInstalled;
-  ButtonPanel1.OKButton.Caption:= msgButtonOk;
+  fn:= AppFile_Language;
+  if not FileExists(fn) then exit;
+  ini:= TIniFile.Create(fn);
+  try
+    Caption:= ini.ReadString(section, 'log_cap', Caption);
+    with PanelInfo do Caption:= ini.ReadString(section, 'log_rest', Caption);
+    ButtonPanel1.OKButton.Caption:= msgButtonOk;
+  finally
+    FreeAndNil(ini);
+  end;
 end;
 
 procedure TfmAddonReport.FormShow(Sender: TObject);

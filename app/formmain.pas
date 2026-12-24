@@ -2611,7 +2611,6 @@ const
 begin
   Form:= TfmAddonReport.Create(nil);
   try
-    Form.Caption:= msgTitle;
     Form.ListBox1.Items.Assign(AppStatusbarMessages);
     if Form.ListBox1.Items.Count>0 then
       Form.ListBox1.ItemIndex:= 0;

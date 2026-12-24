@@ -529,11 +529,9 @@ begin
     DoLocString(msgStatusPackageLexer            , ini, 'si', 'PackageLexer');
     DoLocString(msgStatusPackageAutoCompletion   , ini, 'si', 'PackageAutocompl');
     DoLocString(msgStatusPackageMissedLexerMap   , ini, 'si', 'PackageMissLexmap');
-    DoLocString(msgStatusInstalledNeedRestart    , ini, 'si', 'InstalledNeedRestart');
     DoLocString(msgStatusCommandOnlyForLexers    , ini, 'si', 'CommandOnlyForLexers');
     DoLocString(msgStatusOpenedBrowser           , ini, 'si', 'OpenedBrowser');
     DoLocString(msgStatusCopiedLink              , ini, 'si', 'CopiedLink');
-    DoLocString(msgStatusAddonInstalled          , ini, 'si', 'AddonInstalled');
     DoLocString(msgStatusAddonsInstalled         , ini, 'si', 'AddonsInstalled');
     DoLocString(msgStatusOpened                  , ini, 'si', 'Opened');
     DoLocString(msgStatusClosed                  , ini, 'si', 'Closed');

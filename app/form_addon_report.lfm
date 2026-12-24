@@ -4,7 +4,7 @@ object fmAddonReport: TfmAddonReport
   Top = 360
   Width = 594
   BorderIcons = [biSystemMenu, biMaximize]
-  Caption = 'Addon installed'
+  Caption = 'Log'
   ClientHeight = 303
   ClientWidth = 594
   Constraints.MinHeight = 200
@@ -40,7 +40,7 @@ object fmAddonReport: TfmAddonReport
     Width = 594
     Align = alBottom
     BevelOuter = bvNone
-    Caption = 'PanelInfo'
+    Caption = 'Package will take effect after program restart'
     TabOrder = 1
   end
   object ListBox1: TListBox
