@@ -220,7 +220,6 @@ const
   msgCannotLoadFileInUTF8: string = 'Cannot load file in UTF-8, incorrect UTF-8 sequence';
   msgCannotReadConfig: string = 'Cannot parse config:';
   msgCannotReloadUntitledTab: string = 'Cannot reopen untitled tab';
-  msgCannotFindInMultiSel: string = 'Cannot find in multi-selections, yet';
   msgCannotFindMatch: string = 'Cannot find';
   msgCannotFindInstallInfInZip: string = 'Cannot find install.inf in zip file';
   msgCannotFindBookmarks: string = 'Cannot find bookmarks in text';
@@ -233,7 +232,7 @@ const
   msgCannotAutocompleteMultiCarets: string = 'Cannot auto-complete with multi-carets';
   msgCannotTurnOffMultiLine: string = 'Remove line breaks to turn off multi-line input';
   msgCannotSetWrap: string = 'Cannot set word-wrap mode. Line count %d is bigger than value of option "wrap_enabled_max_lines": %d.';
-  msgCannotSaveAndDontWantToRunPkExec = 'Cannot save file to write-protected folder. Run as root:';
+  msgCannotSaveAndDontWantToRunPkExec: string = 'Cannot save file to write-protected folder. Run as root:';
 
   msgStatusbarTextTab: string = 'Tab';
   msgStatusbarTextSpaces: string = 'Spaces';

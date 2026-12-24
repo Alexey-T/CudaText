@@ -485,23 +485,34 @@ begin
     //----------------strings
     DoLocString(msgCannotOpenFile                , ini, 'se', 'OpenFile');
     DoLocString(msgCannotFindFile                , ini, 'se', 'FindFile');
+    DoLocString(msgCannotFindFolder              , ini, 'se', 'FindFolder');
+    DoLocString(msgCannotOpenNoReadPermissions   , ini, 'se', 'OpenNoReadPerm');
+    DoLocString(msgCannotHandleSplittedTab       , ini, 'se', 'HandleSplittedTab');
+    DoLocString(msgCannotHandleUntitledTab       , ini, 'se', 'HandleUntitledTab');
     DoLocString(msgCannotFindLexerInLibrary      , ini, 'se', 'FindLexerInLibrary');
     DoLocString(msgCannotFindLexerFile           , ini, 'se', 'FindLexerFile');
+    DoLocString(msgCannotLoadLexerFile           , ini, 'se', 'LoadLexerFile');
     DoLocString(msgCannotFindSublexerInLibrary   , ini, 'se', 'FindSublexerInLibrary');
+    DoLocString(msgCannotFindWithoutCaret        , ini, 'se', 'FindWithoutCaret');
     DoLocString(msgCannotCreateDir               , ini, 'se', 'CreateDir');
     DoLocString(msgCannotSaveFile                , ini, 'se', 'SaveFile');
     DoLocString(msgCannotSaveFileWithEnc         , ini, 'se', 'SaveWithEnc');
     DoLocString(msgCannotSaveUserConf            , ini, 'se', 'SaveUserConf');
+    DoLocString(msgCannotRenameFileTo            , ini, 'se', 'RenameFileTo');
+    DoLocString(msgCannotLoadFileInUTF8          , ini, 'se', 'LoadFileInUTF8');
     DoLocString(msgCannotReadConfig              , ini, 'se', 'ReadConf');
     DoLocString(msgCannotReloadUntitledTab       , ini, 'se', 'ReloadUntitledTab');
     DoLocString(msgCannotFindMatch               , ini, 'se', 'FindMatch');
     DoLocString(msgCannotFindInstallInfInZip     , ini, 'se', 'FindInstallInfInZip');
     DoLocString(msgCannotFindBookmarks           , ini, 'se', 'FindBookmarks');
     DoLocString(msgCannotHandleZip               , ini, 'se', 'HandleZip');
+    DoLocString(msgCannotSetHotkey               , ini, 'se', 'SetHotkey');
     DoLocString(msgCannotInstallAddonApi         , ini, 'se', 'AddonApi');
+    DoLocString(msgCannotInstallOnOS             , ini, 'se', 'InstallOnOS');
     DoLocString(msgCannotAutocompleteMultiCarets , ini, 'se', 'AutocompleteCarets');
     DoLocString(msgCannotTurnOffMultiLine        , ini, 'se', 'TurnOffMultiLine');
     DoLocString(msgCannotSetWrap                 , ini, 'se', 'SetWrap');
+    DoLocString(msgCannotSaveAndDontWantToRunPkExec, ini, 'se', 'SaveAndPkExec');
 
     DoLocString(msgCmdPaletteCaption             , ini, 'si', 'CmdPalette');
     DoLocString(msgStatusChangedLinesCount       , ini, 'si', 'ChangedLineCount');
