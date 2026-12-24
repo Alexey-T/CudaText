@@ -300,6 +300,7 @@ const
   msgStatusTryingAutocomplete: string = 'Trying auto-complete for:';
   msgStatusReplaceCount: string = 'Replaced: %d';
   msgStatusFoundFragments: string = 'Found %d fragment(s)';
+  msgStatusCannotTurnOffMultiLine: string = 'Remove line breaks to turn off multi-line input';
   msgStatusReadingOps: string = 'Reading options';
   msgStatusPictureNxN: string = 'Image %dx%d';
   msgStatusCancelled: string = 'Cancelled';

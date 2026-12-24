@@ -529,6 +529,7 @@ begin
     DoLocString(msgStatusBadRegex                , ini, 'si', 'BadRegex');
     DoLocString(msgStatusFoundNextMatch          , ini, 'si', 'FoundNextMatch');
     DoLocString(msgStatusFoundFragments          , ini, 'si', 'FoundFragments');
+    DoLocString(msgStatusCannotTurnOffMultiLine  , ini, 'si', 'CannotTurnOffMultiLine');
     DoLocString(msgStatusTryingAutocomplete      , ini, 'si', 'TryingAutocomplete');
     DoLocString(msgStatusReplaceCount            , ini, 'si', 'ReplaceCount');
     DoLocString(msgStatusReadingOps              , ini, 'si', 'ReadingOps');
