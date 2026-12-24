@@ -13,10 +13,7 @@ interface
 
 uses
   Classes, SysUtils, FileUtil, Forms, Controls, Graphics, Dialogs, ButtonPanel,
-  ExtCtrls, StdCtrls,
-  ATStringProc_Separator,
-  proc_globdata,
-  proc_msg;
+  ExtCtrls, StdCtrls;
 
 type
   { TfmLog }
@@ -35,41 +32,20 @@ type
     OriginalStringList: TStringList;
   end;
 
-procedure DoDialogAddonInstalledReport(const SItems: string; AShowNeedRestart: boolean);
-
 implementation
 
 uses
   Math,
   IniFiles,
   LCLType,
-  Clipbrd;
+  Clipbrd,
+  proc_globdata,
+  proc_msg;
 
 var
   MsgCopiedToClipboard: string = 'Copied log line(s) to clipboard';
 
 {$R *.lfm}
-
-procedure DoDialogAddonInstalledReport(const SItems: string; AShowNeedRestart: boolean);
-var
-  F: TfmLog;
-  Sep: TATStringSeparator;
-  S: string;
-begin
-  F:= TfmLog.Create(nil);
-  try
-    Sep.Init(SItems, #10);
-    repeat
-      if not Sep.GetItemStr(S) then Break;
-      F.ListBox1.Items.Add(S);
-    until false;
-
-    F.PanelInfo.Visible:= AShowNeedRestart;
-    F.ShowModal;
-  finally
-    FreeAndNil(F);
-  end;
-end;
 
 { TfmLog }
 

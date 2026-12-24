@@ -1080,7 +1080,6 @@ type
     function DoDialogMenuLexerChoose(const AFilename: string; ANames: TStringList): integer;
     procedure DoDialogGotoBookmark;
     function DoDialogSaveTabs: boolean;
-    procedure DoDialogStatusbarHistory;
     procedure DoDialogLexerProp(Ed: TATSynEdit);
     procedure DoDialogLexerLib;
     procedure DoDialogLexerMap;
@@ -2601,7 +2600,28 @@ begin
   end;
 end;
 
-procedure TfmMain.DoDialogStatusbarHistory;
+procedure DoDialogAddonInstalledReport(const SItems: string; AShowNeedRestart: boolean);
+var
+  F: TfmLog;
+  Sep: TATStringSeparator;
+  S: string;
+begin
+  F:= TfmLog.Create(nil);
+  try
+    Sep.Init(SItems, #10);
+    repeat
+      if not Sep.GetItemStr(S) then Break;
+      F.ListBox1.Items.Add(S);
+    until false;
+
+    F.PanelInfo.Visible:= AShowNeedRestart;
+    F.ShowModal;
+  finally
+    FreeAndNil(F);
+  end;
+end;
+
+procedure DoDialogStatusbarHistory;
 var
   Form: TfmLog;
 const
