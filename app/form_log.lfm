@@ -1,4 +1,4 @@
-object fmAddonReport: TfmAddonReport
+object fmLog: TfmLog
   Left = 388
   Height = 303
   Top = 360

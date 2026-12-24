@@ -11,7 +11,7 @@ uses
   SysUtils, Forms, lazcontrols, FormMain, form_console, form_menu_commands,
   form_goto, form_menu_list, form_tabs_save, form_confirm_rep, form_lexer_prop,
   form_lexer_lib, form_color_setup, form_about, form_keys, form_char_map,
-  form_lexer_style, form_lexer_stylemap, form_key_input, form_addon_report,
+  form_lexer_style, form_lexer_stylemap, form_key_input, form_log,
   form_confirm_binary, form_choose_theme, proc_globdata, fix_focus_window,
   form_unprinted, proc_editor_micromap, proc_unique_counter, proc_crash_backup,
   form_find, form_frame, form_menu_py, form_rename_file, proc_appvariant,

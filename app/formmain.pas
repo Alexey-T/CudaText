@@ -133,7 +133,7 @@ uses
   form_menu_commands,
   form_menu_list,
   form_menu_py,
-  form_addon_report,
+  form_log,
   form_choose_theme,
   form_unprinted,
   form_rename_file,
@@ -2603,13 +2603,13 @@ end;
 
 procedure TfmMain.DoDialogStatusbarHistory;
 var
-  Form: TfmAddonReport;
+  Form: TfmLog;
 const
   NLastWidth: integer = 600;
   NLastHeight: integer = 300;
   bLastMaximized: boolean = false;
 begin
-  Form:= TfmAddonReport.Create(nil);
+  Form:= TfmLog.Create(nil);
   try
     Form.ListBox1.Items.Assign(AppStatusbarMessages);
     if Form.ListBox1.Items.Count>0 then

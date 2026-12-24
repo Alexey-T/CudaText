@@ -5,7 +5,7 @@ file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 Copyright (c) Alexey Torgashin
 *)
-unit form_addon_report;
+unit form_log;
 
 {$mode objfpc}{$H+}
 
@@ -19,9 +19,9 @@ uses
   proc_msg;
 
 type
-  { TfmAddonReport }
+  { TfmLog }
 
-  TfmAddonReport = class(TForm)
+  TfmLog = class(TForm)
     ButtonPanel1: TButtonPanel;
     ListBox1: TListBox;
     PanelInfo: TPanel;
@@ -52,11 +52,11 @@ var
 
 procedure DoDialogAddonInstalledReport(const SItems: string; AShowNeedRestart: boolean);
 var
-  F: TfmAddonReport;
+  F: TfmLog;
   Sep: TATStringSeparator;
   S: string;
 begin
-  F:= TfmAddonReport.Create(nil);
+  F:= TfmLog.Create(nil);
   try
     Sep.Init(SItems, #10);
     repeat
@@ -71,9 +71,9 @@ begin
   end;
 end;
 
-{ TfmAddonReport }
+{ TfmLog }
 
-procedure TfmAddonReport.Localize;
+procedure TfmLog.Localize;
 const
   section = 'd_about';
 var
@@ -93,19 +93,19 @@ begin
   end;
 end;
 
-procedure TfmAddonReport.FormShow(Sender: TObject);
+procedure TfmLog.FormShow(Sender: TObject);
 begin
   UpdateFormOnTop(Self);
   UpdateScrollWidth;
   ButtonPanel1.OKButton.SetFocus;
 end;
 
-procedure TfmAddonReport.FormCreate(Sender: TObject);
+procedure TfmLog.FormCreate(Sender: TObject);
 begin
   Localize;
 end;
 
-procedure TfmAddonReport.UpdateScrollWidth;
+procedure TfmLog.UpdateScrollWidth;
 var
   N, i: integer;
 begin
@@ -115,7 +115,7 @@ begin
   ListBox1.ScrollWidth:= N + 2{padding};
 end;
 
-procedure TfmAddonReport.FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+procedure TfmLog.FormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
 var
   N: integer;
 begin
