@@ -45,6 +45,9 @@ uses
   LCLType,
   Clipbrd;
 
+var
+  MsgCopiedToClipboard: string = 'Copied log line(s) to clipboard';
+
 {$R *.lfm}
 
 procedure DoDialogAddonInstalledReport(const SItems: string; AShowNeedRestart: boolean);
@@ -84,6 +87,7 @@ begin
     Caption:= ini.ReadString(section, 'log_cap', Caption);
     with PanelInfo do Caption:= ini.ReadString(section, 'log_rest', Caption);
     ButtonPanel1.OKButton.Caption:= msgButtonOk;
+    MsgCopiedToClipboard:= ini.ReadString(section, 'log_copd', MsgCopiedToClipboard);
   finally
     FreeAndNil(ini);
   end;
@@ -125,7 +129,7 @@ begin
   if (Key=Ord('C')) and (Shift=[ssCtrl]) then
   begin
     Clipboard.AsText:= ListBox1.Items.Text;
-    MsgBox('Copied to clipboard', MB_OK or MB_ICONINFORMATION);
+    MsgBox(MsgCopiedToClipboard, MB_OK or MB_ICONINFORMATION);
     Key:= 0;
     exit;
   end;
