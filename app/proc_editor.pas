@@ -2691,7 +2691,7 @@ begin
 
   Ed.DoCaretsFixIncorrectPos(false);
   Strs.ActionSaveLastEditionPos(0, 0);
-  Strs.EnableCachedWrapinfoUpdate:= false;
+  Strs.EnabledCachedWrapinfoUpdate:= false;
   Strs.IndexesOfEditedLines.Clear; //don't keep Undo -> list should be cleared
   Strs.EnabledChangeEvents:= true;
   Ed.DoEventChange(0);
