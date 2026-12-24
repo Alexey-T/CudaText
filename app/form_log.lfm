@@ -40,8 +40,9 @@ object fmLog: TfmLog
     Width = 594
     Align = alBottom
     BevelOuter = bvNone
-    Caption = 'Package will take effect after program restart'
+    Caption = 'PanelInfo'
     TabOrder = 1
+    Visible = False
   end
   object ListBox1: TListBox
     AnchorSideRight.Side = asrBottom

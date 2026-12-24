@@ -44,6 +44,7 @@ uses
 
 var
   MsgCopiedToClipboard: string = 'Copied log line(s) to clipboard';
+  MsgPackageNeedsRestart: string = 'Package will take effect after program restart';
 
 {$R *.lfm}
 
@@ -61,9 +62,9 @@ begin
   ini:= TIniFile.Create(fn);
   try
     Caption:= ini.ReadString(section, 'log_cap', Caption);
-    with PanelInfo do Caption:= ini.ReadString(section, 'log_rest', Caption);
     ButtonPanel1.OKButton.Caption:= msgButtonOk;
     MsgCopiedToClipboard:= ini.ReadString(section, 'log_copd', MsgCopiedToClipboard);
+    MsgPackageNeedsRestart:= ini.ReadString(section, 'log_rest', MsgPackageNeedsRestart);
   finally
     FreeAndNil(ini);
   end;
@@ -73,6 +74,7 @@ procedure TfmLog.FormShow(Sender: TObject);
 begin
   UpdateFormOnTop(Self);
   UpdateScrollWidth;
+  PanelInfo.Caption:= MsgPackageNeedsRestart;
   ButtonPanel1.OKButton.SetFocus;
 end;
 
