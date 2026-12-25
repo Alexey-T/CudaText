@@ -10044,10 +10044,9 @@ begin
 
         if NY2>NY1 then
         begin
-          //before 2026.08, code added ranges with Tag=cTagPersistentFoldRange: that is not needed anymore
-          Ed.Fold.Add(NX1+1, NY1, NX2+1, NY2, false, STitle, 0);
+          Ed.Fold.Add(NX1+1, NY1, NX2+1, NY2, false, STitle, TATFoldRangeReason.FromTreeHelper);
           if Assigned(EdPair) then
-            EdPair.Fold.Add(NX1+1, NY1, NX2+1, NY2, false, STitle, 0);
+            EdPair.Fold.Add(NX1+1, NY1, NX2+1, NY2, false, STitle, TATFoldRangeReason.FromTreeHelper);
         end;
 
         if Assigned(ATree) and (GetTickCount64-NStartTick>UiOps.TreeFillMaxTime) then

@@ -9711,6 +9711,7 @@ var
   Ed: TATSynEdit;
   Id, NItem, NX, NY, NX2, NY2, NStaple: integer;
   NTag: integer;
+  RangeReason: TATFoldRangeReason;
   PtrText: PChar;
   StrText: string;
   Ok: boolean;
@@ -9763,10 +9764,15 @@ begin
           begin
             if Ed.Strings.IsIndexValid(NY) and Ed.Strings.IsIndexValid(NY2) and (NX>=0) then
             begin
-              if Ed.Fold.IsIndexValid(NItem) then
-                Ed.Fold.Insert(NItem, NX+1, NY, NX2+1, NY2, Bool(NStaple), StrText, NTag)
+              if (NTag>=0) and (NTag<=Ord(High(TATFoldRangeReason))) then
+                RangeReason:= TATFoldRangeReason(NTag)
               else
-                Ed.Fold.Add(NX+1, NY, NX2+1, NY2, Bool(NStaple), StrText, NTag);
+                RangeReason:= TATFoldRangeReason.FromLexer;
+
+              if Ed.Fold.IsIndexValid(NItem) then
+                Ed.Fold.Insert(NItem, NX+1, NY, NX2+1, NY2, Bool(NStaple), StrText, RangeReason)
+              else
+                Ed.Fold.Add(NX+1, NY, NX2+1, NY2, Bool(NStaple), StrText, RangeReason);
 
               Ed.Update(true);
               Result:= ReturnTrue;
