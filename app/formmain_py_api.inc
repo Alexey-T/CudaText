@@ -6882,7 +6882,7 @@ begin
               'hint',
               PyUnicodeFromString(Range^.Hint),
               'tag',
-              Longint(Range^.Tag)
+              Longint(Range^.Reason)
               ));
         end;
       end;
