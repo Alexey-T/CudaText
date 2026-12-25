@@ -3,6 +3,8 @@
   - fixed
   * changed
 
+- fix: problem found in 2019/12, wrong highlighting of URL if plugin Highlight_Occurrences highlites a "https" (fix by @Claniel with AI)
+
 1.242.2 (2026/12)
 
 + add: Find-dialog: don't allow to turn off "multi-line" option with multi-line text (patch by @jssrom)
