@@ -16,7 +16,7 @@ uses
   ATBinHex;
 
 const
-  cAppExeVersion = '1.242.2.0';
+  cAppExeVersion = '1.242.2.1';
   cAppApiVersion = '1.0.488';
 
 const
