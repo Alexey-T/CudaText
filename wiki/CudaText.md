@@ -105,7 +105,7 @@ Such option are supported in the "user.json":
 
 The key:value pairs in the "detect" object in "user.json" specify mappings from filename to lexer name.
 
-- Each key name represents a single mask or several ';'-separated masks. Masks can be "foo", "*foo", "foo*", "*.foo", "*.foo.bar" etc.
+- Each key name represents a single mask or several ';'-separated masks. Masks can be "foo", "\*foo", "foo\*", "\*.foo", "\*.foo.bar" etc.
 - Each key value must map to a lexer name. A value of "-" prevents all automatic lexer activation.
 
 Another method to specify these mappings is the "Lexer properties" dialog where you can add extension or name+extension assignments to a specific lexer, however it has limitations; notably, since it saves the custom mappings to the lexer file itself (located in "data/lexlib/lexername.lcf"), those settings will be erased upon re-installation of the lexer or (if it is among the preinstalled lexers) updating to a new version of CudaText.
@@ -230,7 +230,7 @@ Multi-carets are several carets at once. All carets work together for many editi
 
 Dragging:
 
-- Alt+drag - Make **[column selection](#Behaviour_of_column_selection)**.
+- Alt+drag - Make [column selection](#Behaviour_of_column_selection).
 - Drag on Gutter line numbers - Select text by entire lines.
 - Double left click and immediately drag - Select text by words.
 
@@ -297,7 +297,7 @@ Syntax highlighters in CudaText are called *lexers*, and are compatible with the
 
 CudaText installs with a limited set of lexers. All other lexers are available as [individual downloads hosted on cudatext.sf.net](https://sourceforge.net/projects/cudatext/files/addons/lexers/) or collectively as part of the [complete add-ons package](https://sourceforge.net/projects/cudatext/files/addons_all/), too.
 
-To install "lexer.*.zip" (or any add-on ZIP file) in CudaText: open this ZIP file via "File / Open", CudaText will suggest to install it.
+To install "lexer.\*.zip" (or any add-on ZIP file) in CudaText: open this ZIP file via "File / Open", CudaText will suggest to install it.
 
 ### List of lexers
 
@@ -665,7 +665,7 @@ For full-featured lexer editing, you must use SynWrite as described in the topic
 - Call CudaText menu "Options / Lexers / Lexer properties", dialog "Lexer properties" will open.
 - In the "Lexer properties" dialog, activate "Styles" tab, it has UI to customize styles in the active lexer. This UI is enabled only when lexer themes are Off, ie option `"ui_lexer_themes":false`.
 
-By default that option is On so UI is disabled. If you enable the UI, you can customize all lexer styles. Configuration will be saved to the files "settings/*.cuda-lexops". These files are auto-loaded by CudaText on start.
+By default that option is On so UI is disabled. If you enable the UI, you can customize all lexer styles. Configuration will be saved to the files "settings/\*.cuda-lexops". These files are auto-loaded by CudaText on start.
 
 ### How to setup styles of hidden sublexer
 
@@ -944,7 +944,7 @@ Lexer JSON has special behaviour of folding, for such situations:
 
 Try to fold first 2 blocks in this example. You see that last line of block is excluded from folding, it is a feature.
 
-Auto-excluding of last line works automatically. But for rare cases, it is needed to disable it. For example, Rainmeter lexer: its folding rules fits the criteria of last line excluding, but it is bad for the user. So last line excluding must be disabled manually for Rainmeter lexer. Setting exists in the file "data/lexlib/*.cuda-lexmap":
+Auto-excluding of last line works automatically. But for rare cases, it is needed to disable it. For example, Rainmeter lexer: its folding rules fits the criteria of last line excluding, but it is bad for the user. So last line excluding must be disabled manually for Rainmeter lexer. Setting exists in the file "data/lexlib/\*.cuda-lexmap":
 
 ```
 [op]
@@ -957,7 +957,7 @@ fold_exclude_line=0
 
 There is an option `"auto_fold_comments"` (default is 0 - it's turned off) which allows to automatically create folding ranges from N (or more) consecutive lines, which are all "syntax comments" and/or "syntax strings". This works for both line-comments and stream-comments, they can be even mixed (one comment after another without blank lines in between, but not for several stream-comments on a single line). This works for multi-line string literals and for single-line string literals (single-line literals can go one after another without symbols in between, which is rarely supported by languages, but it occurs sometimes).
 
-Which lexer literals are "comment"/"string"? This is setting of lexer, it is stored in the data/lexlib/*.cuda-lexmap file like this:
+Which lexer literals are "comment"/"string"? This is setting of lexer, it is stored in the data/lexlib/\*.cuda-lexmap file like this:
 
 ```
 [comments]
@@ -965,7 +965,7 @@ styles_cmt=Comment,Comment doc
 styles_str=Text,Tag string
 ```
 
-There is also per-lexer setting to disable auto-folding for lexer, in the file "data/lexlib/*.cuda-lexmap":
+There is also per-lexer setting to disable auto-folding for lexer, in the file "data/lexlib/\*.cuda-lexmap":
 
 ```
 [op]
@@ -1217,7 +1217,7 @@ To show code-tree, activate the side-panel (default hotkey: F12). Many lexers su
 - When you move caret in the source code, code-tree shows tree node for caret position, after a pause.
 - All pauses mentioned here can be adjusted via options, search for options `"ui_tree_nnnnn"`.
 
-Code-tree has the "filter" input field: when not empty, code-tree shows only items containing the filter text. This field also supports filtering by few **space-separated words**.
+Code-tree has the "filter" input field: when not empty, code-tree shows only items containing the filter text. This field also supports filtering by few space-separated words.
 There is also **Shift+Enter hotkey** in the filter field: it adds current filter string to the drop-down combobox history. Last entered filter strings are saved/restored to/from sessions.
 
 Code-tree has the context menu with items:
@@ -1647,7 +1647,7 @@ Notes:
 
 ## Python on Windows
 
-On Windows, Python engine (2022/10: currently it is 3.8) is preinstalled. CudaText finds files "python3*.dll" in its folder, and uses file with the latest version number. No options exist to change this.
+On Windows, Python engine (2022/10: currently it is 3.8) is preinstalled. CudaText finds files "python3\*.dll" in its folder, and uses file with the latest version number. No options exist to change this.
 
 You can use different Python version. From CudaText's Addons Manager, install appropriate package, e.g. `"Windows_Python37_64bit"`, and restart the program.
 
@@ -1658,8 +1658,8 @@ So, files needed for Python 3.8 are:
 - "python38.zip"
 - "python3.dll"
 - "python38.dll"
-- "python38dlls" - folder with about 18 *.pyd files
-- "vcruntime140*.dll" - Microsoft runtime
+- "python38dlls" - folder with about 18 \*.pyd files
+- "vcruntime140\*.dll" - Microsoft runtime
 
 File "python3.dll" without exact version: this file is sometimes needed for Python plugins to work property. For example, file is needed for plugin FTP with SFTP support (plugin crashes and shows errors in the Console if "python3.dll" is absent). Almost each package `"Windows_Python3x_xxxx"` contains this file.
 
@@ -1671,9 +1671,9 @@ Install the package "Windows Python34 32bit". Download it from [SourceForce fold
 
 No options are needed to configure this older Python, but you need to delete all newer Pythons from CudaText folder:
 
-- python*.dll: must be deleted
-- python*.zip: can be left as is
-- files *.pyd: can be left as is
+- "python\*.dll": must be deleted
+- "python\*.zip": can be left as is
+- files "\*.pyd": can be left as is
 
 Proper old version of "requests" is now included in the "Windows Python34 32bit". But if you miss it somehow, do additional steps:
 
@@ -1792,7 +1792,7 @@ To change them:
 
 ![](/_files/Cudatext-tab-icons.png)
 
-You must install plugin "Tab Icons" from Addons Manager. It will show icons on UI-tabs (only for known file types). Plugin also allows to set custom icons for UI-tabs. Use right-click menu over UI-tab, and menu item "Set tab icon...". This shows menu with predefined custom icons, shipped with "Tab Icons" plugin. You can add *.png 16x16 icons there too, folder is "(CudaText)/data/tabsicons" (create folder if needed).
+You must install plugin "Tab Icons" from Addons Manager. It will show icons on UI-tabs (only for known file types). Plugin also allows to set custom icons for UI-tabs. Use right-click menu over UI-tab, and menu item "Set tab icon...". This shows menu with predefined custom icons, shipped with "Tab Icons" plugin. You can add \*.png 16x16 icons there too, folder is "(CudaText)/data/tabsicons" (create folder if needed).
 
 **Icons in the Code-Tree panel**
 
@@ -1909,9 +1909,9 @@ In viewer mode, you can click statusbar fields:
 
 ## How to open file in viewer
 
-A1: If file is too big, CudaText suggests to use viewer automatically - see screenshot of the helper dialog above. If file is not too big, you can switch from the editor to viewer. You need the plugin CudaExt which gives the Command Palette command: **"Cuda-Ext: File: Show in hex viewer"**. After that, you can change viewer-mode via statusbar click: Text / Binary / Hex / etc. To switch back to the editor, use Command Palette command: **"Cuda-Ext: File: Show in text editor"**.
+A1: If file is too big, CudaText suggests to use viewer automatically - see screenshot of the helper dialog above. If file is not too big, you can switch from the editor to viewer. You need the plugin CudaExt which gives the Command Palette command: "Cuda-Ext: File: Show in hex viewer". After that, you can change viewer-mode via statusbar click: Text / Binary / Hex / etc. To switch back to the editor, use Command Palette command: "Cuda-Ext: File: Show in text editor".
 
-A2: Start CudaText without any files, and call Command Palette item **"file: open file, in text viewer"**. It shows the Open File dialog and then loads file directly into viewer. Again, you can change viewer-mode via statusbar click: Text / Binary / Hex / etc.
+A2: Start CudaText without any files, and call Command Palette item "file: open file, in text viewer". It shows the Open File dialog and then loads file directly into viewer. Again, you can change viewer-mode via statusbar click: Text / Binary / Hex / etc.
 
 A3: Start CudaText from Terminal (console) like this:
 
@@ -2121,7 +2121,7 @@ Plugin CudaExt provides such related commands:
 
 CudaText has two sorting methods.
 
-**Method 1: Plugin "Sort"**. It supports Undo for its commands. It works not fast and takes lot of memory on sorting. It cannot sort some huge files, because it reads document contents from Pascal memory buffer to Python memory buffers.
+**Method 1: Plugin "Sort".** It supports Undo for its commands. It works not fast and takes lot of memory on sorting. It cannot sort some huge files, because it reads document contents from Pascal memory buffer to Python memory buffers.
 
 Commands in the menu "Plugins / Sort" and in the Command Palette:
 
@@ -2938,9 +2938,9 @@ A: Start the application with "-disableaccurateframe" parameter.
 
 ## Linux: Installation
 
-**.deb package.** To support .deb package installation, program performs copying of its files, from .deb installation folder to the settings folder. Ie, when binary "cudatext" (it can be in any folder, e.g. in /usr/bin) starts, it checks, if "data/lexlib" exists near the binary, and if not, it copies folders "py", "data", "settings\_default" from .deb installation folder to "~/.config/cudatext" (default location of settings, it can be changed by command line option). Program does this not always, it reads the "settings/packages.ini", and checks there [app] "ver" value. If value not equals to the binary's hardcoded version, program does that copying. So copying occurs once, after .deb package was upgraded.
+**deb package.** To support .deb package installation, program performs copying of its files, from .deb installation folder to the settings folder. Ie, when binary "cudatext" (it can be in any folder, e.g. in /usr/bin) starts, it checks, if "data/lexlib" exists near the binary, and if not, it copies folders "py", "data", "settings\_default" from .deb installation folder to "~/.config/cudatext" (default location of settings, it can be changed by command line option). Program does this not always, it reads the "settings/packages.ini", and checks there [app] "ver" value. If value not equals to the binary's hardcoded version, program does that copying. So copying occurs once, after .deb package was upgraded.
 
-**.xz package.** It is intended that user just unpacks this archive, to subdirectory of home-directory, and then runs binary "cudatext" from there.
+**xz package.** It is intended that user just unpacks this archive, to subdirectory of home-directory, and then runs binary "cudatext" from there.
 This is simpler way. But additional way is also possible - you can "install" the program, so that "cudatext" will be runnable from Terminal. The "installation" is:
 
 - unpack CudaText .xz archive to some temp folder
@@ -3015,7 +3015,7 @@ In this command, replace package name "cudatext" with one of available names:
 - cudatext (copy of cudatext-qt6)
 - cudatext-aarch64 (copy of cudatext-qt5-aarch64)
 
-The *.spec files for all of these packages:
+The \*.spec files for all of these packages:
 https://github.com/kris3713/YACR/tree/master/packages/cudatext
 
 ## Linux: App cannot run with GLIBC error
@@ -3373,7 +3373,7 @@ Type the following command into your console window and hit Enter:
 regsvr32 "<Path-to-CudaText-folder>\cudatext_shell64.dll"
 ```
 
-You should see a confirmation message that indicates a successful registration of the DLL. Check the Explorer context menu to see if there is a CudaText menu item that has an icon. Right click for example a *.txt file and select "Open with CudaText" from the context menu.
+You should see a confirmation message that indicates a successful registration of the DLL. Check the Explorer context menu to see if there is a CudaText menu item that has an icon. Right click for example a \*.txt file and select "Open with CudaText" from the context menu.
 
 # Windows: Crash and hang backup
 
