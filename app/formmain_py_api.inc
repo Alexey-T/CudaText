@@ -2041,38 +2041,6 @@ begin
 end;
 
 
-function api_ed_get_filename(Self, Args: PPyObject): PPyObject; cdecl;
-var
-  H: Int64;
-  Ed: TATSynEdit;
-  PtrOps: PChar;
-  StrOps: string;
-  F: TEditorFrame;
-  Str: string;
-begin
-  with AppPython.Engine do
-    if Bool(PyArg_ParseTuple(Args, 'Ls:get_filename', @H, @PtrOps)) then
-    begin
-      MsgLogConsole('ERROR: called Editor.get_filename API, which is deprecated');
-      Ed:= PyHelper_EditorFromHandle(H);
-      F:= TGroupsHelper.GetEditorFrame(Ed);
-      StrOps:= string(PtrOps);
-
-      if F=nil then
-        Str:= ''
-      else
-      if (F.FrameKind=TAppFrameKind.Editor) or (Pos('*', StrOps)>0) then
-        Str:= F.GetFileName(Ed)
-      else
-        Str:= '?';
-
-      Result:= PyUnicodeFromString(Str);
-    end
-  else
-    Result:= ReturnNone;
-end;
-
-
 function api_ed_cmd(Self, Args: PPyObject): PPyObject; cdecl;
 var
   H: Int64;
@@ -11770,7 +11738,6 @@ begin
     AddMethod('ed_replace', @api_ed_replace, '');
     AddMethod('ed_replace_lines', @api_ed_replace_lines, '');
 
-    AddMethod('ed_get_filename', @api_ed_get_filename, '');
     AddMethod('ed_get_prop', @api_ed_get_prop, '');
     AddMethod('ed_set_prop', @api_ed_set_prop, '');
     AddMethod('ed_folding', @api_ed_folding, '');

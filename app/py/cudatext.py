@@ -1789,9 +1789,6 @@ class Editor:
     def replace_lines(self, y1, y2, lines):
         return ct.ed_replace_lines(self.h, y1, y2, [esc_z(l) for l in lines])
 
-    def get_filename(self, options=''):
-        return ct.ed_get_filename(self.h, options)
-
     def save(self, filename='', as_copy=False):
         return ct.ed_save(self.h, filename, as_copy)
 
