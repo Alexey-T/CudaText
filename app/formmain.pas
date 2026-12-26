@@ -7208,7 +7208,7 @@ begin
   for i:= 0 to FrameCount-1 do
   begin
     F:= Frames[i];
-    if F.EdFirst.Modified or F.EdSecond.Modified then
+    if F.Modified then
       if not F.DoFileSave(false, true) then
         Result:= false;
   end;
