@@ -751,16 +751,6 @@ For line "line 10 column 20: text message here" the following regex and indexes 
 - file-name index "0" (not used).
 - zero-base flag "0" (off).
 
-### app_idle
-
-DEPRECATED. Use `app_proc(PROC_IDLE, wait_bool_flag)` instead.
-
-```
-app_idle(wait=False)
-```
-
-Performs application's message-processing. If wait=True, also waits for new UI event.
-
 ### emmet
 
 ```
@@ -1647,7 +1637,7 @@ Example which shows filenames of all tabs:
 ```python
     for h in ed_handles():
         e = Editor(h)
-        print(e.get_filename())
+        print('Filename:', e.get_prop(PROP_FN, ''))
 ```
 
 Note: resulting int handles are virtual (small int numbers, not memory addresses). To get unique handle which is memory address of an editor, use PROP_HANDLE_SELF:
@@ -2452,8 +2442,6 @@ Possible values of "id_action":
 - IMAGE_GET_SIZE_UI: Returns current GUI-control size as 2-tuple (width, height). For example, if GUI control is scaled to 50%, IMAGE_GET_SIZE_UI returns half of the IMAGE_GET_SIZE.
 - IMAGE_GET_BITMAP: Returns int handle of embedded bitmap, it is compatible with bitmap_proc().
 - IMAGE_LOAD: Reads picture file into image object. Param "value" must be full file path. Supported formats: PNG, JPEG (extensions: jpg/jpeg/jfif), BMP, GIF, ICO, WEBP.
-- (DEPRECATED) IMAGE_PAINT: Paints image object on given canvas, at given coords. Param "value" must be tuple (canvas_id, x, y). Value canvas_id can be 0, for testing paintbox in CudaText.
-- (DEPRECATED) IMAGE_PAINT_SIZED: Paints image object on given canvas, resized to given rectangle. Param "value" must be tuple (canvas_id, x1, y1, x2, y2).
 
 ### button_proc
 
@@ -2913,20 +2901,6 @@ Line-break is counted as 1, even for CR LF endings.
 - Param "max_time": If method working time becomes bigger than param value (in milliseconds), stop counting and return -2. Pass 0x7fffFFFF to avoid time checking.
   - Example: on CPU Intel Core i3 3GHz, with file "torrent.cpp" with 5K lines with 414K chars, "max_time" must be >=10 to count all content.
 
-### Editor.get_filename
-
-DEPRECATED. Use Editor.get_prop(PROP_FN, '') instead.
-
-```
-get_filename(options="")
-```
-
-Returns filename of the editor.
-
-- Returns empty string for untitled ui-tab.
-- Returns empty string for independent Editor object, not from ui-tab.
-- Returns string "?" if ui-tab contains not normal text editor, but picture viewer or binary viewer. You can detect the kind of ui-tab: Editor.get_prop(PROP_KIND). If param "options" contains char "*", the real file name is always returned, even in picture/binary viewer mode.
-
 ### Editor.get_prop
 
 ```
@@ -2966,7 +2940,7 @@ Param "value" can be: str, number, bool (for bool it can be also "0"/"1"). Possi
 
 - PROP_LINE_NUMBERS: int: style of line numbers. One of LINENUM_nnn values.
 - PROP_LINE_TOP: int: index of line visible at the top of editor.
-  - Note: If you set PROP_LINE_TOP immediately after file_open(), it may not work, you need to call app_idle(True) first.
+  - Note: If you set PROP_LINE_TOP immediately after file_open(), it may not work, you need to call app_proc(PROC_IDLE, True) first.
 - PROP_LINE_BOTTOM: int: index of line visible at the bottom of editor (considers word wrap).
 - PROP_LINE_SPACE1: int: line additional spacing, on top (can be negative).
 - PROP_LINE_SPACE2: int: line additional spacing, on bottom (can be negative).
@@ -3204,7 +3178,7 @@ Param "value" can be: str, number, bool (for bool it can be also "0"/"1"), tuple
 
 - PROP_COLOR: color property, value must be 2-tuple (COLOR_ID_nnnn, int_color_value).
 - PROP_LINE_TOP: int: index of line visible at the editor top.
-  - Note: If you set PROP_LINE_TOP immediately after file_open(), it may not work, you need to call app_idle(True) first.
+  - Note: If you set PROP_LINE_TOP immediately after file_open(), it may not work, you need to call app_proc(PROC_IDLE, True) first.
 - PROP_LINE_NUMBERS: int: style of line numbers. One of LINENUM_nnn values.
 - PROP_LINE_STATE: 2-tuple: state of the line with given index. 2-tuple (line_index, LINESTATE_nnn).
 - PROP_LINE_STATES_UPDATED: currently supports writing only empty string value, writing it means clearing of "updated" flags for all lines.
@@ -3854,10 +3828,6 @@ Possible values of "id":
   - "size": int: Height in pixels.
   - "color": int: Color.
   - "bitmap": 2-tuple of int: Size of bitmap, or (0, 0) if no bitmap.
-
-- (DEPRECATED, use bitmap_proc instead) GAP_MAKE_BITMAP: Action is needed only if you want to paint bitmap in gap, it's not needed for empty gaps. Makes new bitmap for future gap. Size of bitmap is (num1, num2). Returns 2-tuple (id_bitmap, id_canvas).
-  - "id_bitmap": bitmap handle, needed to later call GAP_ADD.
-  - "id_canvas": canvas handle, needed to paint on bitmap, by `canvas_proc()`.
 
 - GAP_ADD: Adds gap to editor. Returns bool: params correct, gap added. Params:
   - "num1": int: Line index; can be -1 for gap before the first line.
