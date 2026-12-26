@@ -279,8 +279,6 @@ Clipboard commands work with multi-carets and multi-selections the special way. 
 
 ## Lexers
 
-![CudaText lexer library](/_files/Cudatext-lexer-library.png)
-
 Syntax highlighters in CudaText are called *lexers*, and are compatible with the SynWrite editor (which is frozen). The lexer engine itself is borrowed from EControl Syntax Editor SDK, with heavy modifications by CudaText author Alexey Torgashin. The primary modification is the addition of support for folding code blocks in Python and other languages with indentation-based folding, while others include the porting from Delphi to Free Pascal along with various optimizations. EControl's original lexer engine is closed source, but CudaText's version is open source, with the permission from EControl's main author.
 
 - The **Lexer properties** dialog provides access to the configurable properties of the current lexer (selected via the status bar). Those properties are: lexer name, file types, commenting style, token colors, font styles (bold/italic/underline) and token borders.
@@ -288,6 +286,8 @@ Syntax highlighters in CudaText are called *lexers*, and are compatible with the
   - Enter: same as "Configure" button
   - Del: same as "Delete" button
   - Esc: closes the dialog
+
+![CudaText lexer library](/_files/Cudatext-lexer-library.png)
 
 ### Lexers on SourceForge
 
