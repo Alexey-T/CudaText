@@ -9070,17 +9070,6 @@ begin
             Result:= PyHelper_GapGetDict(Ed);
           end;
 
-        GAP_MAKE_BITMAP:
-          begin
-            MsgLogConsole('ERROR: called Editor.gap(... GAP_MAKE_BITMAP ...) API, which is deprecated');
-            Bmp:= TBitmap.Create;
-            Bmp.PixelFormat:= pf24bit;
-            Bmp.SetSize(Num1, Num2);
-            Bmp.Canvas.Brush.Color:= clMoneyGreen;
-            Bmp.Canvas.FillRect(0, 0, Bmp.Width, Bmp.Height);
-            Result:= Py_BuildValue('(LL)', Int64(PtrInt(Bmp)), Int64(PtrInt(Bmp.Canvas)));
-          end;
-
         GAP_ADD:
           begin
             if Ed.Strings.IsIndexValid(Num1) or (Num1=-1) then

@@ -6257,3 +6257,4 @@ It provides:
 
 - delete deprecated: Editor.get_filename (use PROP_FN instead)
 - delete deprecated: app_idle (use PROC_IDLE instead)
+- delete deprecated: GAP_MAKE_BITMAP (use bitmap_proc instead)
