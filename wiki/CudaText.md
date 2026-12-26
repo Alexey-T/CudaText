@@ -97,13 +97,12 @@ Such option are supported in the "user.json":
   "detect_line": {
     "<html.*": "HTML",
     "<!DOCTYPE.*": "HTML",
-    "<\\?xml.*": "XML",
   },
   ...
 }
 ```
 
-The key:value pairs in the "detect" object in "user.json" specify mappings from filename to lexer name.
+The key:value pairs in the `"detect"` object in "user.json" specify mappings from filename to lexer name.
 
 - Each key name represents a single mask or several ';'-separated masks. Masks can be "foo", "\*foo", "foo\*", "\*.foo", "\*.foo.bar" etc.
 - Each key value must map to a lexer name. A value of "-" prevents all automatic lexer activation.
@@ -112,19 +111,25 @@ Another method to specify these mappings is the "Lexer properties" dialog where 
 
 ### Language detection by first line regex
 
-The key:value pairs in the "detect\_line" object in "user.json" create rule definitions that trigger lexer activation based on the contents of the first line of a file.
+The key:value pairs in the `"detect_line"` object in "user.json" create rule definitions that trigger lexer activation based on the contents of the first line of a file.
 
-- Key name: A case-sensitive (you can use the "(?i)" modifier to disable case-sensitivity) regular expression evaluated using the first line of the file. Note that this is a regular expression using syntax similar to "Perl Compatible Regular Expressions", so for example the "#" character must be escaped with a backslash, and instead of a simple "*" filemask, you must use ".*". Also note that the current implementation cannot handle forward slashes "/" well, so escape them or use a "." wildcard instead.
+- Key name: A case-sensitive (you can use the `(?i)` modifier to disable case-sensitivity) regular expression evaluated using the first line of the file. Note that this is a regular expression using syntax similar to "Perl Compatible Regular Expressions", so for example the "#" character must be escaped with a backslash, and instead of a simple "*" filemask, you must use ".\*". Also note that the current implementation cannot handle forward slashes "/" well, so escape them or use a "." wildcard instead.
 - Key value: Lexer name. As noted earlier, a value of "-" means "don't activate a lexer".
 
-CudaText has several default values:
+CudaText has several default key:value pairs:
 
 ```json
-"<\?xml .+": "XML",
-"\#!\/bin\/(ba)?sh": "Bash script",
-"\#!\/usr\/bin\/env (ba)?sh": "Bash script",
-"\#!\/usr\/bin\/env python\d*": "Python",
-"\#!.*\b(node|js|bun|osascript\s+-l\s+JavaScript)": "JavaScript",
+{
+  ...
+  "detect_line": {
+    "<\?xml .+": "XML",
+    "\#!\/bin\/(ba)?sh": "Bash script",
+    "\#!\/usr\/bin\/env (ba)?sh": "Bash script",
+    "\#!\/usr\/bin\/env python\d*": "Python",
+    "\#!.*\b(node|js|bun|osascript\s+-l\s+JavaScript)": "JavaScript"
+  }
+  ...
+}
 ```
 
 ### Plugins menu custom groupings
@@ -145,8 +150,8 @@ CudaText has several default values:
 
 The "plugin\_groups" object in "user.json" allows configuring custom groupings in the Plugins menu, e.g. putting all "HTML ..." and "CSS ..." menu items into a "Web" submenu. For example:
 
-- Key name: A regular expression for the top level of the menu name, e.g. if the menu name in a plugin's "install.inf" is "CSS Utils\Misc\Action", the top level is "CSS Utils".
-- Key value: The group name; the "\" character provides the ability make nested sub-menus.
+- Key name: A regular expression for the top level of the menu name, e.g. if the menu name in a plugin's "install.inf" is "CSS Utils\\Misc\\Action", the top level is "CSS Utils".
+- Key value: The group name; the "\\" character provides the ability make nested sub-menus.
 
 ### Location of 'settings', 'py', 'data' folders
 
