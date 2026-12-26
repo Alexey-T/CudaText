@@ -955,6 +955,19 @@ begin
     exit;
   end;
 
+  //before inserting of recent items from drop-down history
+  if (ACommand=cCommand_TextInsert) then
+  begin
+    if Pos(#10, AText)>0 then
+      if not IsMultiline then
+      begin
+        FMultiLineJustActivated:= true;
+        IsMultiLine:= true;
+      end;
+    AHandled:= false;
+    exit
+  end;
+
   if (ACommand>=cmdFirstAppCommand) and (ACommand<=cmdLastAppCommand) then
   begin
     OnGetMainEditor(Ed);
