@@ -7764,8 +7764,9 @@ end;
 
 procedure TfmMain.DoFileSave(Frame: TEditorFrame; Ed: TATSynEdit);
 var
-  bSaveAs, bUntitled, bFileExists: boolean;
+  EdPaired: TATSynEdit;
   SFilename: string;
+  bSaveAs, bUntitled, bFileExists: boolean;
 begin
   if Frame=nil then exit;
   CloseFormAutoCompletion;
@@ -7785,7 +7786,19 @@ begin
     (Ed.Modified or bUntitled or not bFileExists) then
   begin
     if Frame.DoFileSave_Ex(Ed, bSaveAs) then
+    begin
       DoFileDialog_SaveDir(SaveDlg);
+
+      //repaint paired editor to show line-states as 'saved'
+      if not bSaveAs and Frame.Splitted then
+      begin
+        if Ed=Frame.EdFirst then
+          EdPaired:= Frame.EdSecond
+        else
+          EdPaired:= Frame.EdFirst;
+        EdPaired.Update;
+      end;
+    end;
   end
   else
     MsgStatus(msgStatusSaveIsIgnored);
