@@ -807,7 +807,6 @@ ANTIALIAS_NONE = 0
 ANTIALIAS_ON   = 1
 ANTIALIAS_OFF  = 2
 
-GAP_MAKE_BITMAP = 1
 GAP_ADD         = 2
 GAP_DELETE      = 3
 GAP_DELETE_ALL  = 4
@@ -891,8 +890,6 @@ IMAGE_GET_SIZE    = 1
 IMAGE_LOAD        = 2
 IMAGE_GET_SIZE_UI = 3
 IMAGE_GET_BITMAP  = 4
-IMAGE_PAINT       = 5
-IMAGE_PAINT_SIZED = 6
 
 IMAGELIST_CREATE     = 0
 IMAGELIST_COUNT      = 1
@@ -1188,9 +1185,6 @@ def app_log(id, text, panel=''):
     if type(text) is not str:
         raise ValueError('app_log() parameter "text" must be string')
     return ct.app_log(id, text, panel)
-
-def app_idle(wait=False):
-    return ct.app_idle(wait)
 
 def emmet(id, text, p1='', p2=''):
     return ct.emmet(id, text, str(p1), str(p2))
@@ -1791,9 +1785,6 @@ class Editor:
 
     def replace_lines(self, y1, y2, lines):
         return ct.ed_replace_lines(self.h, y1, y2, [esc_z(l) for l in lines])
-
-    def get_filename(self, options=''):
-        return ct.ed_get_filename(self.h, options)
 
     def save(self, filename='', as_copy=False):
         return ct.ed_save(self.h, filename, as_copy)
