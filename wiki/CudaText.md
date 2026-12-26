@@ -64,14 +64,14 @@ External Links:
 
 The CudaText configuration system uses JSON files: call menu item "Options | Settings - default" and you'll see the default configuration file "default.json". Copy lines from this file to the file "user.json" displayed by selecting the menu item "Options | Settings - user" and edit the values there to customize your user configuration. The "user.json" is the actual configuration file, the default configuration is provided solely to use as a reference.
 
-- **Default config**: File "settings_default/default.json", can be opened via menu item "Options | Settings - default". CudaText doesn't use this file, it's only for user reference. CudaText only opens this file by the command, and this file is parsed by plugin "Options Editor Lite".
+- **Default config**: File "settings\_default/default.json", can be opened via menu item "Options | Settings - default". CudaText doesn't use this file, it's only for user reference. CudaText only opens this file by the command, and this file is parsed by plugin "Options Editor Lite".
 - **User config**: File "settings/user.json". Can be opened via menu item "Options | Settings - user".
-- **Default lexer-specific configs**: Files "settings_default/lexer NNN.json". It is layer which is read after user config, but before lexer specific config. CudaText provides several such files, with useful defaults.
-- **User lexer-specific configs**: Files "settings/lexer NNN.json". It is layer which is read after user config, when user activates some lexer. E.g. if you open C file, config file "lexer C.json" is read. You should not write "ui_" options to lexer-specific configuration files (they may produce weird effects when changing lexers), and some other global options. For (None) lexer, config file is named "lexer -.json". For lite lexers, configuration filenames are appended with a circumflex, e.g. "lexer XML ^.json".
+- **Default lexer-specific configs**: Files "settings\_default/lexer NNN.json". It is layer which is read after user config, but before lexer specific config. CudaText provides several such files, with useful defaults.
+- **User lexer-specific configs**: Files "settings/lexer NNN.json". It is layer which is read after user config, when user activates some lexer. E.g. if you open C file, config file "lexer C.json" is read. You should not write "ui\_" options to lexer-specific configuration files (they may produce weird effects when changing lexers), and some other global options. For (None) lexer, config file is named "lexer -.json". For lite lexers, configuration filenames are appended with a circumflex, e.g. "lexer XML ^.json".
 - **Hotkeys config** (keyboard shortcuts): File "settings/keys.json". Special dialog allows to change all hotkeys in CudaText. You should not edit this file directly, without using the dialog. Dialog is called from "View | Command palette" by pressing F9. Dialog allows to set primary+secondary hotkeys for any command (except dynamically added commands which, for example, change current lexer).
 - **Lexer-specific hotkeys configs**: Files "settings/keys lexer NNN.json". Each such config contains hotkeys for one lexer only.
 - **History file**: File "settings/history.json". Mentioned here because sometimes users need to delete their history file (dialog positions, recent files list etc, recent search strings etc).
-- **Plugin configs**: Files "settings/cuda_*". Plugins store their settings in there, and files can be in any format (most commonly JSON or INI). Good quality plugins provide menu items in "Options | Settings - plugins" to open their config file, or to show configuration dialog.
+- **Plugin configs**: Files "settings/cuda\_\*". Plugins store their settings in there, and files can be in any format (most commonly JSON or INI). Good quality plugins provide menu items in "Options | Settings - plugins" to open their config file, or to show configuration dialog.
 
 Note: You can copy JSON-comments from the default-config into your user-config. In the user-config, surround useful lines inside the curly braces, because this is JSON formatting. Trailing commas on the final key:value pair before a closing brace are allowed here.
 
@@ -112,7 +112,7 @@ Another method to specify these mappings is the "Lexer properties" dialog where 
 
 ### Language detection by first line regex
 
-The key:value pairs in the "detect_line" object in "user.json" create rule definitions that trigger lexer activation based on the contents of the first line of a file.
+The key:value pairs in the "detect\_line" object in "user.json" create rule definitions that trigger lexer activation based on the contents of the first line of a file.
 
 - Key name: A case-sensitive (you can use the "(?i)" modifier to disable case-sensitivity) regular expression evaluated using the first line of the file. Note that this is a regular expression using syntax similar to "Perl Compatible Regular Expressions", so for example the "#" character must be escaped with a backslash, and instead of a simple "*" filemask, you must use ".*". Also note that the current implementation cannot handle forward slashes "/" well, so escape them or use a "." wildcard instead.
 - Key value: Lexer name. As noted earlier, a value of "-" means "don't activate a lexer".
@@ -143,7 +143,7 @@ CudaText has several default values:
 }
 ```
 
-The "plugin_groups" object in "user.json" allows configuring custom groupings in the Plugins menu, e.g. putting all "HTML ..." and "CSS ..." menu items into a "Web" submenu. For example:
+The "plugin\_groups" object in "user.json" allows configuring custom groupings in the Plugins menu, e.g. putting all "HTML ..." and "CSS ..." menu items into a "Web" submenu. For example:
 
 - Key name: A regular expression for the top level of the menu name, e.g. if the menu name in a plugin's "install.inf" is "CSS Utils\Misc\Action", the top level is "CSS Utils".
 - Key value: The group name; the "\" character provides the ability make nested sub-menus.
@@ -160,7 +160,7 @@ Not portable CudaText:
 
 For not portable usage, folders "settings" / "py" / "data" are created here:
 
-- Linux, *BSD, Solaris: "~/.config/cudatext", or "${XDG_CONFIG_HOME}/cudatext" if that environment variable is set
+- Linux, \*BSD, Solaris: "~/.config/cudatext", or "${XDG\_CONFIG\_HOME}/cudatext" if that environment variable is set
 - macOS: "~/Library/Application Support/CudaText"
 - Haiku: "/boot/home/config/settings/cudatext"
 
@@ -183,7 +183,7 @@ Supported flags:
   - `-z=unicode`: Text mode with variable line length, UTF-16 LE/BE encodings
   - `-z=uhex`: Hexadecimal mode, UTF-16 LE/BE encodings
 - `-r`: Open files from command-line in read-only mode.
-- `-n`: Ignore option "ui_one_instance", and open new app window.
+- `-n`: Ignore option "ui\_one\_instance", and open new app window.
 - `-nsl`: Don't load last session on start.
 - `-nss`: Don't save last session on exit.
 - `-nh`: Don't load saved file history (caret, selection, scroll position, etc.).
@@ -195,8 +195,8 @@ Supported flags:
 - `-verbose`: (Unix-like only.) Copy Python messages from Console panel to stdout.
 - `-id=name`: (Unix-like only.) Set a "group" for single-instance mode, so that an instance of "group1" will not interfere with instances of "group2". The default id is "cudatext.0"..
 - `-w=left,top,width,height`: Set the position/size of the main window. Up to 4 numbers, comma-separated, can be specified, and any number can be skipped to keep its previous value.
-- `-c=cuda_module,method_name`: Run the specified command plugin on startup. The command plugin is only applied to the currently active editor tab, so make sure you don't pass multiple filenames in the command line, and that the current session doesn't have multiple files. It is often used along with the "-n" and/or "-nsl" flags. Need to learn the name of a "cuda_module"? It is the name of subfolder under the "py" folder. Likewise, to discover the "method_name" look for the value of the "method=" key in the "py/cuda_module/install.inf" file.
-- `-p=cuda_module#param1#param2...`: Run the specified plugin, and pass to its "on_cli" event the specified param strings. The number of params must be expected by the plugin, e.g. the Differ plugin supports "on_cli" and expects two filenames. If params contain spaces, you must double-quote that entire command-line flag beginning with `-p=`.
+- `-c=cuda_module,method_name`: Run the specified command plugin on startup. The command plugin is only applied to the currently active editor tab, so make sure you don't pass multiple filenames in the command line, and that the current session doesn't have multiple files. It is often used along with the "-n" and/or "-nsl" flags. Need to learn the name of a "cuda\_module"? It is the name of subfolder under the "py" folder. Likewise, to discover the "method\_name" look for the value of the "method=" key in the "py/cuda\_module/install.inf" file.
+- `-p=cuda_module#param1#param2...`: Run the specified plugin, and pass to its "on\_cli" event the specified param strings. The number of params must be expected by the plugin, e.g. the Differ plugin supports "on\_cli" and expects two filenames. If params contain spaces, you must double-quote that entire command-line flag beginning with `-p=`.
 
 Notes:
 
@@ -217,16 +217,16 @@ alias cudatext=open\ /Applications/CudaText.app\ --args
 
 Note: For macOS, use the Cmd key instead of the Ctrl key in all of the mouse shortcuts listed below.
 
-![Multi-carets in action](/_files/Atsynedit-carets.gif)
-
 ### Multi-carets
 
 Multi-carets are several carets at once. All carets work together for many editing commands: caret moving, text typing, deleting, selection with keyboard.
 
-- Ctrl+Left_click - Add/remove caret.
-- Ctrl+Middle_click - Add/remove caret.
-- Ctrl+Left_click and drag - Add caret with selection.
-- Ctrl+Shift+Left_click - Add column of vertically-aligned carets, from the previous caret position to the clicked line.
+![Multi-carets in action](/_files/Atsynedit-carets.gif)
+
+- Ctrl+Left\_click - Add/remove caret.
+- Ctrl+Middle\_click - Add/remove caret.
+- Ctrl+Left\_click and drag - Add caret with selection.
+- Ctrl+Shift+Left\_click - Add column of vertically-aligned carets, from the previous caret position to the clicked line.
 
 Dragging:
 
@@ -236,9 +236,9 @@ Dragging:
 
 Clicks:
 
-- Double left click - Select clicked word; this behavior can be customized as described in **[§ How to select extra symbols by double-click](#How_to_select_extra_symbols_by_double-click)** using the "nonword_chars" option.
+- Double left click - Select clicked word; this behavior can be customized as described in **[§ How to select extra symbols by double-click](#How_to_select_extra_symbols_by_double-click)** using the "nonword\_chars" option.
 - Triple left click - Select entire line (block is limited by newline characters).
-- Middle click - Configurable by option "mouse_middle_click", choices are:
+- Middle click - Configurable by option "mouse\_middle\_click", choices are:
   - 0: Nothing.
   - 1: Start "browser scrolling" mode: circle mark appears and mouse moving around this mark auto-scrolls text in 4 directions; speed of scrolling depends on distance of cursor from circle mark (any click to turn off).
   - 2: Paste from clipboard. This mimics Linux apps behaviour.
@@ -248,23 +248,23 @@ Clicks:
 Miscellaneous:
 
 - Shift+Alt+Left_click - Make vertical (column) selection, from the first caret to the clicked position.
-- Shift+Scroll_mouse_wheel - Scroll text horizontally.
-- Ctrl+Scroll_mouse_wheel (with option "mouse_wheel_zoom: true") - Zoom text in/out.
-- Ctrl+Scroll_mouse_wheel (in the picture viewer) - Zoom picture in/out.
-- Shift+Left_click on gutter line number - Select lines, from first caret position to the index of clicked line.
+- Shift+Scroll\_mouse\_wheel - Scroll text horizontally.
+- Ctrl+Scroll\_mouse\_wheel (with option `"mouse_wheel_zoom": true`) - Zoom text in/out.
+- Ctrl+Scroll\_mouse\_wheel (in the picture viewer) - Zoom picture in/out.
+- Shift+Left\_click on gutter line number - Select lines, from first caret position to the index of clicked line.
 
 Drag-drop of selected text block:
 
 - Dragging inside single document: if Ctrl is pressed during the drop (you should press Ctrl after dragging is started), block will be copied (not moved) to the pointed position.
-- Dragging to a different document (see **[§ Groups of tabs](#Groups_of_tabs)**): if Ctrl is pressed during the drop, block will be moved (otherwise it will be copied).
+- Dragging to a different document (see **[Groups of tabs](#Groups_of_tabs)**): if Ctrl is pressed during the drop, block will be moved (otherwise it will be copied).
 
-The command "Go to definition" can be called by different mouse shortcuts: by Ctrl+Alt+Left_click (default), Alt+Left_click, etc.; this depends on the "mouse_goto_definition" option.
+The command "Go to definition" can be called by different mouse shortcuts: by Ctrl+Alt+Left\_click (default), Alt+Left\_click, etc.; this depends on the `"mouse_goto_definition"` option.
 
 ## Multi-selections
 
 ![Multi-selection feature](/_files/Atsynedit-sel.gif)
 
-If you place a caret with Ctrl+Left_click, the caret has no selection, whereas if you add a caret with Ctrl+Drag, the caret will have a selection. You can add selections to carets later, by Shift+arrows/Home/End, etc.
+If you place a caret with Ctrl+Left\_click, the caret has no selection, whereas if you add a caret with Ctrl+Drag, the caret will have a selection. You can add selections to carets later, by Shift+arrows/Home/End, etc.
 
 Multi-selections are handled specially on copy/paste. If you copy selections, then move carets, then paste, paste will insert clipboard lines into carets: line-1 at caret-1, line-2 at caret-2 etc (only if carets count equals to lines count in clipboard, otherwise result is different).
 
@@ -663,13 +663,13 @@ For full-featured lexer editing, you must use SynWrite as described in the topic
 
 - Activate some lexer for the current document.
 - Call CudaText menu "Options / Lexers / Lexer properties", dialog "Lexer properties" will open.
-- In the "Lexer properties" dialog, activate "Styles" tab, it has UI to customize styles in the active lexer. This UI is enabled only when lexer themes are Off, ie option "ui_lexer_themes":false.
+- In the "Lexer properties" dialog, activate "Styles" tab, it has UI to customize styles in the active lexer. This UI is enabled only when lexer themes are Off, ie option `"ui_lexer_themes":false`.
 
 By default that option is On so UI is disabled. If you enable the UI, you can customize all lexer styles. Configuration will be saved to the files "settings/*.cuda-lexops". These files are auto-loaded by CudaText on start.
 
 ### How to setup styles of hidden sublexer
 
-Some lexers are distributed in packages together with sub-lexer, and sub-lexer is hidden. Example: "HTML Django" with sub-lexer "HTML Django internal" (the second one isn't visible in the Lexers menu, so it's called hidden). Users, which have option "ui_lexer_themes" off, want to configure styles of all lexers. How to access hidden ones?
+Some lexers are distributed in packages together with sub-lexer, and sub-lexer is hidden. Example: "HTML Django" with sub-lexer "HTML Django internal" (the second one isn't visible in the Lexers menu, so it's called hidden). Users, which have option `"ui_lexer_themes":false`, want to configure styles of all lexers. How to access hidden ones?
 
 - Open "Lexer library" dialog (menu: Options / Lexer / Lexer library).
 - In dialog, focus needed lexer, press "Configure" button
@@ -691,11 +691,11 @@ In SynWrite, you've created .lcf file in folder SynWrite/Data/LexLib. If you con
 - In prev step, you configured .cuda-lexmap file, in folder CudaText/data/lexlib. Copy this file to zip installation of your lexer.
 - Zip must contain: install.inf, .lcf file(s), .cuda-lexmap file per each lexer.
 
-You can place file(s) "lexer LexerName.json" into zip archive, per each lexer in zip archive. These JSON files will be installed to the folder "settings_default" of CudaText. Ie, these are lexer-specific configs for lexers. Some lexers do this already: Lua, Pascal, PHP, Ruby, TypeScript.
+You can place file(s) "lexer LexerName.json" into zip archive, per each lexer in zip archive. These JSON files will be installed to the folder "settings\_default" of CudaText. Ie, these are lexer-specific configs for lexers. Some lexers do this already: Lua, Pascal, PHP, Ruby, TypeScript.
 
 ### Lite lexers
 
-Lite lexers are lexers is special format (internally it's JSON file), with very limited features. They don't support code-tree, folding, don't support multi-line comments, don't have rich highlighting (e.g. background highlight of string "12+$var" with additional highlight for 12 and $var inside). And they don't keep tokens information in memory (positions of found tokens in text). Lite lexers process only lines visible on screen, not all document lines. So, they work fast for any file size.
+Lite lexers are lexers is special format (internally it's JSON file), with very limited features. They don't support code-tree, folding, don't support multi-line comments, don't have rich highlighting (e.g. background highlight of string `"12+$var"` with additional highlight for `12` and `$var` inside). And they don't keep tokens information in memory (positions of found tokens in text). Lite lexers process only lines visible on screen, not all document lines. So, they work fast for any file size.
 
 Limitation: on lines longer than 4K chars, only first 4K chars have the syntax highlighting.
 
@@ -707,7 +707,7 @@ Lite lexers have the " ^" suffix in name. You can activate lite lexers from the 
 - SQL ^
 - XML ^
 
-Lite lexers are automatically activated for big files, when file size is bigger than option "ui_max_size_lexer". For example, for small sized JSON files normal "JSON" lexer is activated, but for huge JSON files - lite lexer "JSON ^" is automatically activated. Lite lexers are activated for small files, if normal lexer for file-extension is not found. For example, "SQL ^" is used for small SQL files, because "normal" SQL lexer is not preinstalled.
+Lite lexers are automatically activated for big files, when file size is bigger than option `"ui_max_size_lexer"`. For example, for small sized JSON files normal "JSON" lexer is activated, but for huge JSON files - lite lexer "JSON ^" is automatically activated. Lite lexers are activated for small files, if normal lexer for file-extension is not found. For example, "SQL ^" is used for small SQL files, because "normal" SQL lexer is not preinstalled.
 
 How to change styles in lite lexers? For example, "Log files ^" uses styles "Id"/"Id2", and you want to change that? It's easy:
 
@@ -738,14 +738,14 @@ Here is short description of file fields, on the example file "data/lexliblite/I
 }
 ```
 
-- "about": Info about file's author.
-- "files": One or several file masks, separated by ";".
-- "cmd_line": Single-line comment chars. Used by "Comments" plugin when you call commands of this plugin.
-- "case_sens": Boolean flag for case-sensitivity for RegEx-rules listed below in that file.
-- "consider_spaces": Boolean flag which enables to parse spaces/tabs between words by RegEx-rules. Otherwise, parser will skip spaces/tabs silently.
-- "rules": Dictionary with parser rules, which must have one or more dictionaries with any names but fixed contents:
-  - "regex": RegEx (ie regular expression) of the rule.
-  - "style": Style name, to color that rule results. Possible values are listed in the CudaText dialog "Options / Themes / Settings - theme - syntax..."
+- `"about"`: Info about file's author.
+- `"files"`: One or several file masks, separated by ";".
+- `"cmd_line"`: Single-line comment chars. Used by "Comments" plugin when you call commands of this plugin.
+- `"case_sens"`: Boolean flag for case-sensitivity for RegEx-rules listed below in that file.
+- `"consider_spaces"`: Boolean flag which enables to parse spaces/tabs between words by RegEx-rules. Otherwise, parser will skip spaces/tabs silently.
+- `"rules"`: Dictionary with parser rules, which must have one or more dictionaries with any names but fixed contents:
+  - `"regex"`: RegEx (ie regular expression) of the rule.
+  - `"style"`: Style name, to color that rule results. Possible values are listed in the CudaText dialog "Options / Themes / Settings - theme - syntax..."
 
 ### Differences in lexer support in CudaText/SynWrite
 
@@ -858,7 +858,7 @@ and such RegEx to search for block ending:
 
 ![Dynamic highlighting for HTML/XML/Lua](/_files/Cudatext-dynamic-hi.png)
 
-Dynamic highlight is controlled by option "dynamic_highlight". Option allows the caret-dependant highlighting only in documents which have not more than N (option value) lines. This limitation is useful because dynamic highlight makes lexer parsing slower.
+Dynamic highlight is controlled by option `"dynamic_highlight"`. Option allows the caret-dependant highlighting only in documents which have not more than N (option value) lines. This limitation is useful because dynamic highlight makes lexer parsing slower.
 
 Feature enables to highlight some 'tokens' dynamically (with default greenish background color), when caret changes position. It works only when lexer is configured to use this feature. These lexers in the CudaText distro use it:
 
@@ -895,7 +895,7 @@ CSS:
 
 There are several options to customize related functionality: to find them all, call menu item "Plugins / Options Editor Lite" and enter the dialog filter string "fold".
 
-Folded blocks can be shown in few different ways, see the option "fold_style":
+Folded blocks can be shown in few different ways, see the option `"fold_style"`:
 
 - rectangle-mark at the beginning of the range (maybe after some text in the line)
 - rectangle-mark after the end of the first line of the range
@@ -904,7 +904,7 @@ Folded blocks can be shown in few different ways, see the option "fold_style":
 Clicks on the first partially folded line:
 
 - Click on the rectangle-mark does not unfold the block, because double-click must be handled. Double-click on the rectangle-mark selects the entire block (even if it's folded and user cannot see the selection).
-- When option "fold_style" has value 0 to 2, clicking of the first partially folded line (out of rectangle-mark) unfolds the block. When "fold_style" has another value, click does not unfold the block, and user can mouse-select some part of the line.
+- When option `"fold_style"` has value 0 to 2, clicking of the first partially folded line (out of rectangle-mark) unfolds the block. When `"fold_style"` has another value, click does not unfold the block, and user can mouse-select some part of the line.
 
 To select an entire folded block by keyboard, place the caret right before the beginning of the block, and press Shift+Down. Ie, make selection to the beginning of the next *unfolded* line.
 
@@ -955,7 +955,7 @@ fold_exclude_line=0
 
 ![Auto-folding of comments](/_files/Cudatext-fold-comments.png)
 
-There is an option "auto_fold_comments" (default is 0 - it's turned off) which allows to automatically create folding ranges from N (or more) consecutive lines, which are all "syntax comments" and/or "syntax strings". This works for both line-comments and stream-comments, they can be even mixed (one comment after another without blank lines in between, but not for several stream-comments on a single line). This works for multi-line string literals and for single-line string literals (single-line literals can go one after another without symbols in between, which is rarely supported by languages, but it occurs sometimes).
+There is an option `"auto_fold_comments"` (default is 0 - it's turned off) which allows to automatically create folding ranges from N (or more) consecutive lines, which are all "syntax comments" and/or "syntax strings". This works for both line-comments and stream-comments, they can be even mixed (one comment after another without blank lines in between, but not for several stream-comments on a single line). This works for multi-line string literals and for single-line string literals (single-line literals can go one after another without symbols in between, which is rarely supported by languages, but it occurs sometimes).
 
 Which lexer literals are "comment"/"string"? This is setting of lexer, it is stored in the data/lexlib/*.cuda-lexmap file like this:
 
@@ -1049,7 +1049,7 @@ All major types of line-ends are supported:
 - LF (usual for Linux and Unix)
 - CR (usual for Mac OS 9, now almost not used)
 
-Mixed line-ends (LF with CR with CR LF) in one document are supported. Because of this feature, CudaText saves binary files to disk without corrupting them. To see mixed line-ends, use application option "unprinted_content", which can show text marks ("lf" etc) at line-ends.
+Mixed line-ends (LF with CR with CR LF) in one document are supported. Because of this feature, CudaText saves binary files to disk without corrupting them. To see mixed line-ends, use application option `"unprinted_content"`, which can show text marks ("lf" etc) at line-ends.
 
 Commands:
 
@@ -1058,7 +1058,7 @@ Commands:
 
 # Additional indentation on Enter
 
-Some languages need that after pressing Enter, you make the additional indentation on the next line. For example, Python: it needs additional indentation after "def name():" and in some other cases. CudaText solves this via option "indent_auto_rule". Option must contain the regular expression which will be tested against the line on which you press Enter. CudaText ships predefined setting "indent_auto_rule" for several lexers: look at files "settings_default/lexer *.json".
+Some languages need that after pressing Enter, you make the additional indentation on the next line. For example, Python: it needs additional indentation after "def name():" and in some other cases. CudaText solves this via option `"indent_auto_rule"`. Option must contain the regular expression which will be tested against the line on which you press Enter. CudaText ships predefined setting `"indent_auto_rule"` for several lexers: look at files "settings_default/lexer *.json".
 
 Example for Nim lexer. It needs indentation when you press Enter on a line ending with "=" or ":". And on a line with keywords "let", "var", "import". So write to the lexer-specific config "settings/lexer Nim.json":
 
@@ -1125,7 +1125,7 @@ Some lexers (e.g. PHP, Pascal, Clojure) provide .acp files, which are fixed set 
 
 ## Special HTML auto-completion
 
-Lexer HTML (and lexers with "HTML" in name, see the option "autocomplete_html_lexers") has its special logic, which is built-in in CudaText. It uses data files in the folder "data/autocompletespec" plus built-in code.
+Lexer HTML (and lexers with "HTML" in name, see the option `"autocomplete_html_lexers"`) has its special logic, which is built-in in CudaText. It uses data files in the folder "data/autocompletespec" plus built-in code.
 
 Note: what is "tag", "attribute", "value" below? HTML lines has the form like:
 
@@ -1167,7 +1167,7 @@ To use auto-completion of CLASS= and ID= names (ie suggest mentioned names for p
 
 ## Special CSS auto-completion
 
-Lexer CSS (see the option "autocomplete_css_lexers") has its special logic, which is built-in CudaText. It uses data files in the folder "data/autocompletespec". Several possible cases are handled:
+Lexer CSS (see the option `"autocomplete_css_lexers"`) has its special logic, which is built-in CudaText. It uses data files in the folder "data/autocompletespec". Several possible cases are handled:
 
 1) Caret is inside {} brackets:
 
@@ -1215,7 +1215,7 @@ To show code-tree, activate the side-panel (default hotkey: F12). Many lexers su
 - Double-click on a tree node moves caret to the source code, where 'symbol' was found.
 - Code-tree is filled after few seconds after file opening.
 - When you move caret in the source code, code-tree shows tree node for caret position, after a pause.
-- All pauses mentioned here can be adjusted via options, search for options "ui_tree_nnnnn".
+- All pauses mentioned here can be adjusted via options, search for options `"ui_tree_nnnnn"`.
 
 Code-tree has the "filter" input field: when not empty, code-tree shows only items containing the filter text. This field also supports filtering by few **space-separated words**.
 There is also **Shift+Enter hotkey** in the filter field: it adds current filter string to the drop-down combobox history. Last entered filter strings are saved/restored to/from sessions.
@@ -1270,7 +1270,7 @@ Example of 3 entered lines and their log in console:
 
 Command Palette is a dialog which shows all embedded and external (plugin) commands in a single list. To call it, use hotkey Ctrl+Shift+P (or alias hotkey F1). To configure hotkey for some command in Palette, focus this command in listbox and press F9 - additional dialog will appear. CudaText remembers last chosen listbox item in the history file.
 
-Command Palette (and menu-like dialog in Python API) has the filter field. Filter supports fuzzy search, if the option "ui_listbox_fuzzy" is on. "Fuzzy" means that filter leaves only those listbox items, which contain all filter chars in ascending order. Example of fuzzy matches:
+Command Palette (and menu-like dialog in Python API) has the filter field. Filter supports fuzzy search, if the option `"ui_listbox_fuzzy":true`. "Fuzzy" means that filter leaves only those listbox items, which contain all filter chars in ascending order. Example of fuzzy matches:
 
 - "fop" matches "File: OPen file"
 - "gttb" matches "GoTo Text Begin"
@@ -1341,7 +1341,7 @@ These panels have hotkeys:
 
 # Dialog Find/Replace
 
-Find/Replace dialog has hotkeys, which work only when this dialog is focused. Hotkeys can be customized via options "find_hotkey_xxxx".
+Find/Replace dialog has hotkeys, which work only when this dialog is focused. Hotkeys can be customized via options `"find_hotkey_xxxx"`.
 
 - Alt+Enter: Find first
 - Enter: Find next / Replace next (depends of focused input)
@@ -1426,7 +1426,7 @@ Action buttons in dialog:
 
 The state of dialog search options is saved to the history file (settings/history.json), and is restored after app restart.
 
-Button "..." is enabled in "editor mode", so if button is disabled for you, it means CudaText was opened in [#Text/Hex viewer](#Text/Hex_viewer) mode. "Viewer mode" is activated when you pass the name of huge file with size>500 Mbytes (this is controlled by option "ui_max_size_open").
+Button "..." is enabled in "editor mode", so if button is disabled for you, it means CudaText was opened in [#Text/Hex viewer](#Text/Hex_viewer) mode. "Viewer mode" is activated when you pass the name of huge file with size>500 Mbytes (this is controlled by option `"ui_max_size_open"`).
 
 ## Text searcher features
 
@@ -1473,7 +1473,7 @@ Also it is possible to call "Go to line" dialog by clicking the statusbar's "car
 - List of all opened documents with filenames.
 - List of recently opened filenames.
 
-4) Plugin CudaExt. Gives the command "Code Tree: Symbols list". It shows dialog with list of all symbols from the code-tree for the current document. Note: option "lexer_folding_max_lines" limits the count of document lines, for which code-tree is created. Plugin CudaExt gives 2 additional commands for symbols list: "... (only 1 up level)", "... (only 2 up level)" - they only show symbols from 1-2 top levels of the code-tree.
+4) Plugin CudaExt. Gives the command "Code Tree: Symbols list". It shows dialog with list of all symbols from the code-tree for the current document. Note: option `"lexer_folding_max_lines"` limits the count of document lines, for which code-tree is created. Plugin CudaExt gives 2 additional commands for symbols list: "... (only 1 up level)", "... (only 2 up level)" - they only show symbols from 1-2 top levels of the code-tree.
 
 # Sessions
 
@@ -1489,9 +1489,9 @@ filename.ext {session_name} - CudaText
 
 CudaText has options:
 
-- "ui_reopen_session": Save last session on closing, and restore it on start.
-- "ui_reopen_session_cmdline": Allow to restore last session even if some file/folder was passed in the command line (or from the Windows Shell Extension). Note, this gives weird behaviour: N program instances will reopen the same last session + passed command-line file. So this option is mainly for the single instance mode.
-- "ui_auto_save_session": On program closing, save current session without asking.
+- `"ui_reopen_session"`: Save last session on closing, and restore it on start.
+- `"ui_reopen_session_cmdline"`: Allow to restore last session even if some file/folder was passed in the command line (or from the Windows Shell Extension). Note, this gives weird behaviour: N program instances will reopen the same last session + passed command-line file. So this option is mainly for the single instance mode.
+- `"ui_auto_save_session"`: On program closing, save current session without asking.
 
 If some session is opened, program stores document states, on program closing, to session file.
 If no session is opened, program stores document states to "files(OS_SUFFIX).json" in the "settings" folder.
@@ -1551,7 +1551,7 @@ Click any cell in the grid to insert this char at caret position. Or select a ce
 
 # Tab switcher
 
-CudaText has option "ui_tab_switcher_dialog", which activates modern tab switcher for Ctrl+Tab hotkey. This is dialog which allows to switch tab using visit history. For example: press Ctrl, Tab, Tab, Tab, release Ctrl: this goes 3 steps back in the visit history. Visit history is updated on tabs activation (activated tab moves to the top of history).
+CudaText has option `"ui_tab_switcher_dialog"`, which activates modern tab switcher for Ctrl+Tab hotkey. This is dialog which allows to switch tab using visit history. For example: press Ctrl, Tab, Tab, Tab, release Ctrl: this goes 3 steps back in the visit history. Visit history is updated on tabs activation (activated tab moves to the top of history).
 
 Dialog lists documents from all tab-groups, with prefixes: "[3-1] /home/user/filename.cpp" for 1st tab in 3rd group.
 
@@ -1566,8 +1566,8 @@ Alternative way is plugin CudaExt. Plugin gives the command "Choose tab to switc
 
 Command Palette has several commands to switch current ui-tab:
 
-- "ui: switch tab, to next": If option "ui_tab_switcher_dialog" is true, command shows menu-like dialog with suggestion to activate recent tab (using visit history). If option is off, command just activates the next ui-tab ignoring the visit history.
-- "ui: switch tab, to previous": If option "ui_tab_switcher_dialog" is true, the same as above. If option is off, command just activates the previous ui-tab ignoring the visit history.
+- "ui: switch tab, to next": If option `"ui_tab_switcher_dialog":true`, command shows menu-like dialog with suggestion to activate recent tab (using visit history). If option is off, command just activates the next ui-tab ignoring the visit history.
+- "ui: switch tab, to previous": If option `"ui_tab_switcher_dialog":true`, the same as above. If option is off, command just activates the previous ui-tab ignoring the visit history.
 - "ui: switch tab, simply to next": Activates the next ui-tab, ignoring the visit history. (It considers only visual order of ui-tabs).
 - "ui: switch tab, simply to previous": Like above but in reverse order.
 - "ui: switch tab, to recent": Activates the ui-tab previously activated in visit history.
@@ -1576,11 +1576,11 @@ Command Palette has several commands to switch current ui-tab:
 
 Minimap is wide vertical bar near editor's right side (it can be shown on the left side too, by option). To show it:
 
-- Set the option "minimap_show" (show permamently)
+- Set the option `"minimap_show"` (show permamently)
 - Use menu item "View / Toggle minimap" (show temporary, for the current document only)
 
 If you drag mouse over minimap, editor will scroll entirely from top to bottom, even for huge documents (mimics Sublime Text behaviour).
-Text in minimap is painted by pixels, not by font rendering. Minimap is scaled according to CudaText UI, but can be scaled separately too (option "minimap_scale"). Screenshot shows 2 windows with different minimap scale.
+Text in minimap is painted by pixels, not by font rendering. Minimap is scaled according to CudaText UI, but can be scaled separately too (option `"minimap_scale"`). Screenshot shows 2 windows with different minimap scale.
 
 ![](/_files/Cudatext-minimap.png)
 
@@ -1594,7 +1594,7 @@ Feature: minimap rendering time is limited by 40 msec (no option for this yet). 
 
 Micromap is thin vertical bar near editor's right side. It is not scrollable, it shows overview of entire document from top to bottom. To show it:
 
-- set option "micromap_show": to show micromap permanently for all documents.
+- set option `"micromap_show"`: to show micromap permanently for all documents.
 - use menu item "View / Toggle micromap": to show micromap for the current document only.
 
 Micromap has several thin columns (from column 1 to column 3, but this can be changed by plugins) for different categories of marks. It shows:
@@ -1613,14 +1613,14 @@ Plugins can place marks on micromap, e.g. plugin "Highlight Occurrences" places 
 
 Micromap can be rendered directly on the vertical scrollbar (when scrollbar is application-painted). To use that, you need 2 options:
 
-- "scrollbar_themed": true
-- "micromap_on_scrollbar": true
+- `"scrollbar_themed"`: true
+- `"micromap_on_scrollbar"`: true
 
 Picture shows micromap on the scrollbar:
 
 ![](/_files/Cudatext-micromap-on-scrollbar.png)
 
-Micromap visible state is not restored from history for files, which have line count bigger than value of option "wrap_enabled_max_lines" (default is 60K lines).
+Micromap visible state is not restored from history for files, which have line count bigger than value of option `"wrap_enabled_max_lines"` (default is 60K lines).
 
 In rather big documents (e.g. 2000+ lines), micromap renders the horizontal line near the bottom. What is this line? This line denotes the maximal position which you can click. Space below that line is 'reserved' for the micromap 'thumb'. 'Thumb' height is limited by 16 pixels, so last 16 pixels are reserved to render the 'thumb' nicely, when you scroll to the very bottom.
 
@@ -1628,19 +1628,19 @@ In rather big documents (e.g. 2000+ lines), micromap renders the horizontal line
 
 To paste like in Linux/Unix, with middle-click, you need:
 
-- Set option "mouse_middle_click" to value 2 (in the user.json).
-- Set option "auto_copy_clp". Option supports pasting to usual editors (inside UI-tabs) and also to one-line input fields (Find/Replace, Console, Code-Tree filter).
+- Set option `"mouse_middle_click"` to value 2 (in the user.json).
+- Set option `"auto_copy_clp"`. Option supports pasting to usual editors (inside UI-tabs) and also to one-line input fields (Find/Replace, Console, Code-Tree filter).
 
 # Full-screen mode
 
 There are two menu items in the View menu:
 
-- Toggle **Full-screen**. This maximizes app window (in a special way, OS-dependent, even OS taskbar hides), and also, optionally, turns off some UI elements: toolbar, statusbar, sidebar, side panels (Tree, Project, FTP), bottom panels (Console) etc. Option "ui_fullscreen" has set of chars, each char for one UI element to hide. E.g. option value "tp" hides 2 UI elements ("t" for toolbar, "p" for side panels).
+- Toggle **Full-screen**. This maximizes app window (in a special way, OS-dependent, even OS taskbar hides), and also, optionally, turns off some UI elements: toolbar, statusbar, sidebar, side panels (Tree, Project, FTP), bottom panels (Console) etc. Option `"ui_fullscreen"` has set of chars, each char for one UI element to hide. E.g. option value "tp" hides 2 UI elements ("t" for toolbar, "p" for side panels).
 - Toggle **Distraction-free**. Like full-screen, but also all UI elements hide (gutter, statusbar, toolbar, sidebar, side panels). No option currently to configure which elements hide.
 
 Notes:
 
-- In the Distraction-free mode, app uses option "centering_for_distraction_free" to center the text visually. If you want this centering w/o Distraction-free mode, use the option "centering_width".
+- In the Distraction-free mode, app uses option `"centering_for_distraction_free"` to center the text visually. If you want this centering w/o Distraction-free mode, use the option `"centering_width"`.
 - On macOS full-screen modes hide the top menu bar. To show it w/o returning back, just move the mouse cursor to the top of the screen and hold there for few seconds.
 
 # Python integration
@@ -1649,7 +1649,7 @@ Notes:
 
 On Windows, Python engine (2022/10: currently it is 3.8) is preinstalled. CudaText finds files "python3*.dll" in its folder, and uses file with the latest version number. No options exist to change this.
 
-You can use different Python version. From CudaText's Addons Manager, install appropriate package, e.g. "Windows_Python37_64bit", and restart the program.
+You can use different Python version. From CudaText's Addons Manager, install appropriate package, e.g. `"Windows_Python37_64bit"`, and restart the program.
 
 Python engine requires Visual C++ Redistributable for Visual Studio 2015 (32-bit or 64-bit, same as CudaText). Download it from Microsoft site.
 
@@ -1661,7 +1661,7 @@ So, files needed for Python 3.8 are:
 - "python38dlls" - folder with about 18 *.pyd files
 - "vcruntime140*.dll" - Microsoft runtime
 
-File "python3.dll" without exact version: this file is sometimes needed for Python plugins to work property. For example, file is needed for plugin FTP with SFTP support (plugin crashes and shows errors in the Console if "python3.dll" is absent). Almost each package "Windows_Python3x_xxxx" contains this file.
+File "python3.dll" without exact version: this file is sometimes needed for Python plugins to work property. For example, file is needed for plugin FTP with SFTP support (plugin crashes and shows errors in the Console if "python3.dll" is absent). Almost each package `"Windows_Python3x_xxxx"` contains this file.
 
 Note for Windows 7. You also need the Update for Universal C Runtime in Windows (KB2999226). Download it from the Microsoft site.
 
@@ -1694,7 +1694,7 @@ $ find /usr -name 'libpython3.*so*' 2>/dev/null
 ```
 
 - If not found, install Python 3.x, and search again.
-- Set option "pylib__linux" ("pylib__freebsd", "pylib__solaris") in the "user.json" config, to one of the found filenames. Write option to the "user.json" or course, not "default.json".
+- Set option `"pylib__linux"` (`"pylib__freebsd"`, `"pylib__solaris"`) in the "user.json" config, to one of the found filenames. Write option to the "user.json" or course, not "default.json".
 
 Typical value for Ubuntu:
 
@@ -1706,22 +1706,22 @@ Typical value for Solaris 11.4 x86:
 
 ## Python on macOS
 
-On macOS you must install Python 3, from official site python.org. Versions 3.6...3.12 are OK. CudaText will detect this Python. CudaText has option "pylib__mac" with such default value (actual version number is auto-detected):
+On macOS you must install Python 3, from official site python.org. Versions 3.6...3.12 are OK. CudaText will detect this Python. CudaText has option `"pylib__mac"` with such default value (actual version number is auto-detected):
 
-   "pylib__mac": "/Library/Frameworks/Python.framework/Versions/3.5/lib/libpython3.5.dylib",
+    "pylib__mac": "/Library/Frameworks/Python.framework/Versions/3.5/lib/libpython3.5.dylib",
 
 macOS 15 and newer: some users report that the above path was changed to:
 
-   "pylib__mac": "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/libpython3.9.dylib",
+    "pylib__mac": "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/libpython3.9.dylib",
 
 If you use Homebrew to install Python on MacOS, CudaText cannot detect it,
-so you need to write to the "user.json" option "pylib__mac" by hands. Example:
+so you need to write to the "user.json" option `"pylib__mac"` by hands. Example:
 
-   "pylib__mac": "/usr/local/Cellar/python@3.9/3.9.1_3/Frameworks/Python.framework/Versions/3.9/lib/libpython3.9.dylib",
+    "pylib__mac": "/usr/local/Cellar/python@3.9/3.9.1_3/Frameworks/Python.framework/Versions/3.9/lib/libpython3.9.dylib",
 
-If you use "virtualenv" from Anaconda with isolated Python, CudaText cannot detect it, so you need to write to the "user.json" option "pylib__mac" by hands. Example:
+If you use "virtualenv" from Anaconda with isolated Python, CudaText cannot detect it, so you need to write to the "user.json" option `"pylib__mac"` by hands. Example:
 
-   "pylib__mac": "/miniconda2/envs/py3/lib/libpython3.7m.dylib",
+    "pylib__mac": "/miniconda2/envs/py3/lib/libpython3.7m.dylib",
 
 Note: Please remember to change your version in the variable string to match the version you have installed.
 
@@ -1757,17 +1757,17 @@ Screenshot shows 3 icon sets at once:
 To change them:
 
 - (Optional) Install add-on(s) of kind "toolbar theme" (each add-on gives additional icon set or several sets).
-- Change option "ui_toolbar_theme" in user.json. Option value is some subfolder in data/toolbaricons.
+- Change option `"ui_toolbar_theme"` in user.json. Option value is some subfolder in data/toolbaricons.
 - Restart CudaText.
 
-Note that plugin "Options Editor Lite" makes it easy - for options "ui_toolbar_theme"/"ui_sidebar_theme"/"ui_tree_theme" it shows the combobox dropdown, which is easy to change.
+Note that plugin "Options Editor Lite" makes it easy - for options `"ui_toolbar_theme"`/`"ui_sidebar_theme"`/`"ui_tree_theme"` it shows the combobox dropdown, which is easy to change.
 
 **Icons on the sidebar**
 
 To change them:
 
 - (Optional) Install add-on(s) of kind "sidebar theme".
-- Change option "ui_sidebar_theme" in user.json. Option value is some subfolder in data/sideicons.
+- Change option `"ui_sidebar_theme"` in user.json. Option value is some subfolder in data/sideicons.
 - Restart CudaText.
 
 **Icons on the Project Manager toolbar**
@@ -1801,7 +1801,7 @@ You must install plugin "Tab Icons" from Addons Manager. It will show icons on U
 To change them:
 
 - Install add-on(s) of kind "codetreeicons" (each add-on gives additional icon set).
-- Change option "ui_tree_theme" in user.json. Option value is some subfolder in data/codetreeicons.
+- Change option `"ui_tree_theme"` in user.json. Option value is some subfolder in data/codetreeicons.
 - Restart CudaText.
 
 # Toolbar
@@ -1816,7 +1816,7 @@ Plugin also gives command "Hide standard buttons" which allows to hide default C
 
 # Configurable statusbar
 
-Statusbar is fully configurable: you can change order/visibility of cells, width and alignment of cells. Option "ui_statusbar_panels" configures set of cells. Predefined cells are:
+Statusbar is fully configurable: you can change order/visibility of cells, width and alignment of cells. Option `"ui_statusbar_panels"` configures set of cells. Predefined cells are:
 
 - **Carets info**. Click on it shows Go To dialog.
 - **Encoding name**. Click on it shows menu to change encoding of document.
@@ -1841,13 +1841,13 @@ Statusbar is fully configurable: you can change order/visibility of cells, width
 
 The cell "carets info" shows value of one of options:
 
-- **"ui_statusbar_no_sel"**: Used when there is no selection
-- **"ui_statusbar_small_sel"**: Used when there is single-line selection
-- **"ui_statusbar_str_sel"**: Used when selection is multi-line
-- **"ui_statusbar_col_sel"**: Used for column-selection mode
-- **"ui_statusbar_carets"**: Used when 2 or more carets are placed
+- `"ui_statusbar_no_sel"`: Used when there is no selection
+- `"ui_statusbar_small_sel"`: Used when there is single-line selection
+- `"ui_statusbar_str_sel"`: Used when selection is multi-line
+- `"ui_statusbar_col_sel"`: Used for column-selection mode
+- `"ui_statusbar_carets"`: Used when 2 or more carets are placed
 
-In the above "ui_statusbar_" options, macros are supported:
+In the above `"ui_statusbar_"` options, macros are supported:
 
 - {y}: line index of first caret
 - {y2}: line index of last caret
@@ -1895,7 +1895,7 @@ Combined screenshot shows the different modes in action: Text, Binary, Hex, Unic
 
 ![](/_files/Cudatext-viewer-modes.png)
 
-CudaText suggests to use viewer for files of too big size (bigger than option "ui_max_size_open"). And for files with binary contents.
+CudaText suggests to use viewer for files of too big size (bigger than option `"ui_max_size_open"`). And for files with binary contents.
 
 ![](/_files/Cudatext-viewer-asking.png)
 
@@ -2029,10 +2029,10 @@ CudaText has built-in pair bracket finder. Bracket finder can highlight pair bra
 
 There are several options:
 
-- "bracket_highlight"
-- "bracket_symbols"
-- "bracket_distance"
-- "auto_close_brackets"
+- `"bracket_highlight"`
+- `"bracket_symbols"`
+- `"bracket_distance"`
+- `"auto_close_brackets"`
 
 There are several commands in the Command Palette:
 
@@ -2045,7 +2045,7 @@ There are several commands in the Command Palette:
 
 ## Brackets auto-pairing logic
 
-Auto-pairing of brackets is controlled by the option "auto_close_brackets".
+Auto-pairing of brackets is controlled by the option `"auto_close_brackets"`.
 Option supports auto-pairing of brackets and some other chars (quotes, tilde etc).
 
 **For single caret**
@@ -2067,7 +2067,7 @@ For caret with selection, context is considered as OK. And typed char will enclo
 
 ## Auto-deletion of pair brackets
 
-BackSpace key supports deletion of both brackets at once. Only for bracket chars listed in the "bracket_symbols" option. It is supported when all carets have the 'good situation', ie this (caret is shown by "|"):
+BackSpace key supports deletion of both brackets at once. Only for bracket chars listed in the `"bracket_symbols"` option. It is supported when all carets have the 'good situation', ie this (caret is shown by "|"):
 
 ```
  (|)
@@ -2147,7 +2147,7 @@ Commands in the menu "Plugins / Sort" and in the Command Palette:
 
 The advantage of "Sort" plugin is that is has additional commands (for duplicate lines, for ini files, for e-mails).
 
-Plugin has config file, you can edit it via menu item "Options / Settings-plugins / Sort". In the section [sort] you can change option "allow_sort_all_when_none_selected" to 0 or 1 to disable/enable sorting of entire document, if nothing is selected. If selection exists (single selection), plugin handles only selected lines.
+Plugin has config file, you can edit it via menu item "Options / Settings-plugins / Sort". In the section [sort] you can change option `"allow_sort_all_when_none_selected"` to 0 or 1 to disable/enable sorting of entire document, if nothing is selected. If selection exists (single selection), plugin handles only selected lines.
 
 **Method 2: Pascal-based sorting commands**, which are named in the Command Palette like "(without undo) sort...". They clear current Undo (ie user cannot undo sorting operation), but they are optimized for speed and memory. Commands don't read document contents into additional buffers, they sort lines in-place (changing pointers only). So these commands work with any files which CudaText can load.
 
@@ -2196,7 +2196,7 @@ Dialog lists all modified file-tabs (usually one file per one file-tab, but it's
 Button "Don't save" closes dialog and program, losing modifications.
 Button "Cancel" closes the dialog, but not the program.
 
-CudaText has the option "ui_reopen_session". When it is true, dialog "Save tabs?" shows additional button: "Don't save / Keep in session", which doesn't save disk files, but stores modified documents to active "session" file. Program will read it on start.
+CudaText has the option `"ui_reopen_session"`. When it is true, dialog "Save tabs?" shows additional button: "Don't save / Keep in session", which doesn't save disk files, but stores modified documents to active "session" file. Program will read it on start.
 
 Also CudaText gives the command "dialog: save tabs" in the Command Palette. It shows the same dialog, the difference is that buttons do not close the program.
 
@@ -2220,31 +2220,31 @@ Special characters which are always rendered in the hex form (this is not config
 
 Control of UI tabs is named ATTabs, and has many features:
 
-- Pseudo-tab "+" at the end. Option "ui_tab_show_plus".
+- Pseudo-tab "+" at the end. Option `"ui_tab_show_plus"`.
 - Scrolling arrows (on the left by default), to scroll tabs when there are lot of them and they don't fit. Thin scrolling indicator auto-appears on the top (default color is red).
 - Drop-down arrow (on the right by default), to show menu of all tabs in the current group.
-- Tabs can be placed on all 4 sides: top, bottom, left, right. Option "ui_tab_position".
+- Tabs can be placed on all 4 sides: top, bottom, left, right. Option `"ui_tab_position"`.
 
 ![](/_files/Cudatext-tabs-left_.png)
 
-- Layout of "arrows" is customizable. Option "ui_tab_button_layout". Button "+" is available, to replace "+" pseudo-tab, this button is always visible (pseudo-tab can be scrolled away). Button "x" is available, to close the current tab. Screenshot shows the layout with all possible buttons placed on the left.
+- Layout of "arrows" is customizable. Option `"ui_tab_button_layout"`. Button "+" is available, to replace "+" pseudo-tab, this button is always visible (pseudo-tab can be scrolled away). Button "x" is available, to close the current tab. Screenshot shows the layout with all possible buttons placed on the left.
 
 ![](/_files/Cudatext-tabs-layout.png)
 
-- Tabs can be multi-line. In multi-line mode, tabs-control changes its own height. But this height is limited by 2/3 of the window height. Option "ui_tab_multiline".
+- Tabs can be multi-line. In multi-line mode, tabs-control changes its own height. But this height is limited by 2/3 of the window height. Option `"ui_tab_multiline"`.
 
 ![](/_files/Cudatext-tabs-multiline.png)
 
-- Tabs can have fixed or variable width. "Variable width" means that tabs are auto-stretched to fit the longer title. Option "ui_tab_variable_width". Minimal/maximal width of fixed tabs is customizable.
+- Tabs can have fixed or variable width. "Variable width" means that tabs are auto-stretched to fit the longer title. Option `"ui_tab_variable_width"`. Minimal/maximal width of fixed tabs is customizable.
 
-- Tabs can be shaped/bordered, or can be flat. Option "ui_tab_flat". Flat tabs are painted with additional colored underline for the active document.
+- Tabs can be shaped/bordered, or can be flat. Option `"ui_tab_flat"`. Flat tabs are painted with additional colored underline for the active document.
 
 ![](/_files/Cudatext-tabs-flat.png)
 
 - Tabs can be dragged by mouse: inside original group or to another groups (to show another groups use "Split" top menu item). And can be moved to specified group index using tab context menu items "Move tab to group n".
-- Program can be used without tabs at all. Options "ui_tab_show" and "ui_tab_disabled".
+- Program can be used without tabs at all. Options `"ui_tab_show"` and `"ui_tab_disabled"`.
 
-- Tabs can be colored, by calling tab's context menu, and "Set tab color..." menu item. Internally, it calls plugin cuda_palette to choose the color, then color is applied. Plugin dialog has several modes (even simplest mode named "60 colors" is enough). By default, only thin line at the edge of tabs is colored, but you can colorize the entire tab using CudaText option "ui_tab_fullcolor". Coloring is saved to session (tab color is usual property of editor).
+- Tabs can be colored, by calling tab's context menu, and "Set tab color..." menu item. Internally, it calls plugin cuda_palette to choose the color, then color is applied. Plugin dialog has several modes (even simplest mode named "60 colors" is enough). By default, only thin line at the edge of tabs is colored, but you can colorize the entire tab using CudaText option `"ui_tab_fullcolor"`. Coloring is saved to session (tab color is usual property of editor).
 
 ![](/_files/Cudatext-tab-colors.png)
 
@@ -2275,8 +2275,8 @@ After the double-click on an underlined link, editor shows small button over the
 
 This works with the default values of 2 options:
 
-- "links_regex": it must include RegEx, which detects and underlines links
-- "mouse_click_links": it gives choices:
+- `"links_regex"`: it must include RegEx, which detects and underlines links
+- `"mouse_click_links"`: it gives choices:
   - don't activate links by clicks
   - activate by single click
   - activate by double click
@@ -2296,8 +2296,8 @@ CudaText can colorize HTML color codes, which have these forms:
 
 Two options configure this feature:
 
-- "underline_color": Boolean option to activate the feature. It should be activated only in lexer-specific configs, not in the "user.json" (to avoid additional parsing of text lines in unrelated lexers).
-- "underline_color_size": Specifies the size of colored block in the editor area. It can be simple underline below the color code, or a background highlighting. Background highlighting can be in 2 variants: for entire text, for the fragment inside brackets.
+- `"underline_color"`: Boolean option to activate the feature. It should be activated only in lexer-specific configs, not in the "user.json" (to avoid additional parsing of text lines in unrelated lexers).
+- `"underline_color_size"`: Specifies the size of colored block in the editor area. It can be simple underline below the color code, or a background highlighting. Background highlighting can be in 2 variants: for entire text, for the fragment inside brackets.
 
 Screenshot shows all 3 variants in different CudaText windows:
 
@@ -2307,31 +2307,31 @@ Screenshot shows all 3 variants in different CudaText windows:
 
 UI can be scaled by these options:
 
-- "ui_scale" (needs suffix for OS): it scales the sizes of UI controls only.
-- "ui_scale_font" (needs suffix for OS): it scales fonts sizes only (both editor text font and UI font).
+- `"ui_scale"` (needs suffix for OS): it scales the sizes of UI controls only.
+- `"ui_scale_font"` (needs suffix for OS): it scales fonts sizes only (both editor text font and UI font).
 
 Auto-detection of current OS scale is implemented for Windows only.
 And you can ignore the Windows scale auto-detection, by setting the above options.
 
 Additional options are:
 
-- "ui_tab_scale": it scales UI-tabs font, independent from other options.
-- "minimap_scale": it scales minimap only, independant from other options.
-- "unprinted_symbols_scale": it scales graphics rendered for non-printable stuff: spaces, tabs, EOL text markers.
+- `"ui_tab_scale"`: it scales UI-tabs font, independent from other options.
+- `"minimap_scale"`: it scales minimap only, independant from other options.
+- `"unprinted_symbols_scale"`: it scales graphics rendered for non-printable stuff: spaces, tabs, EOL text markers.
 
 If you scale UI, you may want to scale the icons as well.
 But icons are PNG images and cannot be resized, so the solution here is additional icon sets.
 In the menu "Plugins / Addons Manager / Install" you will find several categories of icon sets:
 
-- category "sidebartheme" - configured by option "ui_sidebar_theme"
-- category "toolbartheme" - configured by option "ui_toolbar_theme"
-- category "codetreeicons" - configured by option "ui_tree_theme"
+- category "sidebartheme" - configured by option `"ui_sidebar_theme"`
+- category "toolbartheme" - configured by option `"ui_toolbar_theme"`
+- category "codetreeicons" - configured by option `"ui_tree_theme"`
 - category "projtoolbaricons" - configured by dialog of Project Manager
 - category "filetypeicons" - configured by dialog of Project Manager
 
 # Themed top menu
 
-Top menu (together with some context menus and menu from the "hamburger" icon) can be themed. Only on Windows. This needs the option "ui_menu_themed":true (it's 'true' by default). When option is on, menu font/background/selection/checkmarks become colored from other CudaText UI theme colors. Also, option "ui_menu_themed_font_size" allows to change the font size.
+Top menu (together with some context menus and menu from the "hamburger" icon) can be themed. Only on Windows. This needs the option `"ui_menu_themed":true` (it's `true` by default). When option is on, menu font/background/selection/checkmarks become colored from other CudaText UI theme colors. Also, option `"ui_menu_themed_font_size"` allows to change the font size.
 
 You can also set colors of menu elements directly; dialog "Options / Themes / Settings - theme - ui" provides theme items for this. For example, to set the font-color of the top menu, change the color of element "top menu, font" in the dialog.
 
@@ -2349,8 +2349,8 @@ By default, elements "top menu, ...." in the dialog have the "none" color (cross
 
 CudaText gives 2 options to render vertical lines in specified columns:
 
-- "margin": Integer value, column of "normal margin" vertical line. This margin is used also by the word-wrapping, then "wrap_mode" option is 2 or 3. It is also used by CudaExt plugin's action(s) ("Re-wrap lines by margin").
-- "margin_string": String of space-separated numbers, it makes vertical lines appear at additional columns.
+- `"margin"`: Integer value, column of "normal margin" vertical line. This margin is used also by the word-wrapping, then `"wrap_mode"` option is 2 or 3. It is also used by CudaExt plugin's action(s) ("Re-wrap lines by margin").
+- `"margin_string"`: String of space-separated numbers, it makes vertical lines appear at additional columns.
 
 The plugin "Column Marks" adds more features:
 
@@ -2361,7 +2361,7 @@ The plugin "Column Marks" adds more features:
 
 ## How to disable plugins
 
-If file "plugin_disabled" (contents is ignored) exists in the plugin's folder (near install.inf), then plugin will be ignored.
+If file `"plugin_disabled"` (contents is ignored) exists in the plugin's folder (near install.inf), then plugin will be ignored.
 
 ## Entire plugins list
 
@@ -2437,7 +2437,7 @@ How to use customization dialogs, steps:
   - You can use sample files from https://github.com/Alexey-T/lexer_tests/tree/master/test_CudaText_color_themes
 - New theme files are saved in the subfolder "data/themes"
 
-Don't configure custom lexer styles in the "Options / Lexers / Lexer properties" dialog, if option "ui_lexer_themes" is on (usually it's on), because syntax-theme will override all your colors from that dialog. You can configure colors there, if option is off.
+Don't configure custom lexer styles in the "Options / Lexers / Lexer properties" dialog, if option `"ui_lexer_themes"` is on (usually it's on), because syntax-theme will override all your colors from that dialog. You can configure colors there, if option is off.
 
 ## UI theme items with none-values
 
@@ -2485,9 +2485,9 @@ homepage=https://github.com/nnnn/pppp
 
 - "editor, disabled state, font/BG" - Editor is shown as disabled when Replace dialog runs 'Replace all' action, with option "Confirm on replace" (when the confirmation message is shown, editor is disabled). Too see the "..., font" color applied, deactivate the editor lexer.
 
-- "editor, current line BG, other wrapped parts" - Color is used for long wrapped lines, when options "show_cur_line":true and "show_cur_line_minimal":false. Color is used for background of non-current wrapped line parts, belonging to the caret's line. By default color is 'none', so program falls back to "current line BG" for other wrapped parts.
+- "editor, current line BG, other wrapped parts" - Color is used for long wrapped lines, when options `"show_cur_line":true` and `"show_cur_line_minimal":false`. Color is used for background of non-current wrapped line parts, belonging to the caret's line. By default color is 'none', so program falls back to "current line BG" for other wrapped parts.
 
-- "editor, horizontal folding line" - This line is painted below the folded block, when option "fold_style":4, and you fold (collapse) some folding-range (with some lexer active).
+- "editor, horizontal folding line" - This line is painted below the folded block, when option `"fold_style":4`, and you fold (collapse) some folding-range (with some lexer active).
 
 - "editor, marked range BG" - Color is shown for marked range. To set marked range e.g. from line 5 to 10, enter in the Console: ```python
 ed.set_prop(PROP_MARKED_RANGE, '5,10')
@@ -2495,7 +2495,7 @@ ed.set_prop(PROP_MARKED_RANGE, '5,10')
 
 - "editor, markers" - Color of "markers" feature. To see markers, call Command Palette's command "drop marker at caret".
 
-- "editor, minimap, tooltip border" - Border rectangle, painted over a) tooltip which is shown for mouse-over-folded-block with option "fold_tooltip_show":true, b) tooltip which is shown for mouse-over-minimap with option "minimap_tooltip_show":true.
+- "editor, minimap, tooltip border" - Border rectangle, painted over a) tooltip which is shown for mouse-over-folded-block with option `"fold_tooltip_show":true`, b) tooltip which is shown for mouse-over-minimap with option `"minimap_tooltip_show":true`.
 
 - "editor, wrapped line indent vert-lines" - Vertical line is painted on the left side of the wrapped part, if you have long wrapped line, and this line begins with e.g. 10 spaces.
 
@@ -2617,9 +2617,9 @@ If encoding was detected as UTF8, the file loader checks the content again (the 
 
 ANSI maps to one of real codepages, it depends on current Windows locale. On non-Windows OS, ANSI maps to cp1252.
 
-What is "file_detect_by_python_standard"? It is detection [by this standard](https://docs.python.org/3/reference/lexical_analysis.html#encoding-declarations). Encoding name is searched by RegEx in the first 1-2 lines of file, if they are comment lines. Comments of these kinds are supported: // # ; --. For simplicity, comment chars are skipped, ignoring current lexer, so it works for all files and all lexers.
+What is `"file_detect_by_python_standard"`? It is detection [by this standard](https://docs.python.org/3/reference/lexical_analysis.html#encoding-declarations). Encoding name is searched by RegEx in the first 1-2 lines of file, if they are comment lines. Comments of these kinds are supported: // # ; --. For simplicity, comment chars are skipped, ignoring current lexer, so it works for all files and all lexers.
 
-What is "file_detect_by_xml_signature"? It is detection by signature, in the first file line, like this:
+What is `"file_detect_by_xml_signature"`? It is detection by signature, in the first file line, like this:
 
 ```
 <?xml version="1.0" encoding="ISO-8859-9"?>
@@ -2629,17 +2629,17 @@ What is "file_detect_by_xml_signature"? It is detection by signature, in the fir
 
 CudaText has the following optimizations for big files and huge lines:
 
-- CudaText refuses to load files >500Mb. See the option "ui_max_size_open":500 (in Mbytes). Program allows to open such files in built-in viewer (without editing).
+- CudaText refuses to load files >500Mb. See the option `"ui_max_size_open":500` (in Mbytes). Program allows to open such files in built-in viewer (without editing).
 
-- Word-wrap mode is automatically turned off, when total lines count in document is huge. See the option "wrap_enabled_max_lines":60000. When word-wrap mode is off, editor's work is much faster.
+- Word-wrap mode is automatically turned off, when total lines count in document is huge. See the option `"wrap_enabled_max_lines":60000`. When word-wrap mode is off, editor's work is much faster.
 
-- Program refuses to activate "normal" lexer for big files >2Mb. See the option "ui_max_size_lexer":2 (in Mbytes). Note that "lite" lexers with suffix "^" are still enabled for big files.
+- Program refuses to activate "normal" lexer for big files >2Mb. See the option `"ui_max_size_lexer":2` (in Mbytes). Note that "lite" lexers with suffix "^" are still enabled for big files.
 
-- If file is loaded in "normal" lexer, but count of lines is big, program disables finding of fold-ranges. Syntax coloring works, but folding doesn't work. See the option "lexer_folding_max_lines".
+- If file is loaded in "normal" lexer, but count of lines is big, program disables finding of fold-ranges. Syntax coloring works, but folding doesn't work. See the option `"lexer_folding_max_lines"`.
 
-- If file is loaded in "normal" lexer, dynamic highlightings are disabled in big files. See the option "dynamic_highlight".
+- If file is loaded in "normal" lexer, dynamic highlightings are disabled in big files. See the option `"dynamic_highlight"`.
 
-- For any files, when too many multi-carets are placed, program disables/clears the Undo-information for editing. See the option "undo_max_carets".
+- For any files, when too many multi-carets are placed, program disables/clears the Undo-information for editing. See the option `"undo_max_carets"`.
 
 ## CJK text is rendered bad on huge lines
 
@@ -2653,7 +2653,7 @@ Maximal length of this limit can be changed in the source code. Find this line i
 
 ## How to open files in a new window instead of a new tab
 
-Option "ui_one_instance" controls it, so change it to 'false' (without quotes, in "user.json").
+Option `"ui_one_instance"` controls it, so change it to 'false' (without quotes, in "user.json").
 This option is here for several years already, but people are asking this question again and again (forum, GitHub, Linux sites).
 Seems the term "instance" is not known very good, people cannot find this option easily.
 
@@ -2704,7 +2704,7 @@ To avoid this error, open IDE dialog "Tools / Configure 'Build Lazarus'", and th
 WITH_GTK2_IM
 ```
 
-To enable the define, press the "Edit Defines" button in the dialog, small memo-dialog will open. Write there "WITH_GTK2_IM", press OK, word will appear in the "Configure 'Build Lazarus'" dialog. Place the checkmark near this word. After enabling the define, recompile the IDE: "Tools / Build Lazarus with profile".
+To enable the define, press the "Edit Defines" button in the dialog, small memo-dialog will open. Write there `"WITH_GTK2_IM"`, press OK, word will appear in the "Configure 'Build Lazarus'" dialog. Place the checkmark near this word. After enabling the define, recompile the IDE: "Tools / Build Lazarus with profile".
 
 ![Enable these IDE defines](/_files/Atsynedit_ide_defines.png)
 
@@ -2804,7 +2804,7 @@ ItemTwo=local name of item
 SubMenu=local name of menu
 ```
 
-To distribute those translation(s), make zip file like "langmenu.MyPlugin.zip", which must have "install.inf" and folder "cuda_nnn" (you can put more folders, for several plugins, if you want so). "install.inf" contents:
+To distribute those translation(s), make zip file like "langmenu.MyPlugin.zip", which must have "install.inf" and folder `"cuda_nnn"` (you can put more folders, for several plugins, if you want so). "install.inf" contents:
 
 ```ini
 [info]
@@ -2838,37 +2838,37 @@ Q1: After some typing, the caret get unaligned with the text. It sort of creeps 
 
 Q2: When I select text that is inside a string literal (for example), the beginning of the selection gets a space before it, shifting the selected text to the right. As I select more the text continues to squish around.
 
-A: That's the issue specific to (Linux) Qt5 version. It's fixable by the option "renderer_tweaks__linux", its default value is:
+A: That's the issue specific to (Linux) Qt5 version. It's fixable by the option `"renderer_tweaks__linux"`, its default value is:
 
-  "renderer_tweaks__linux": "ws",
+    "renderer_tweaks__linux": "ws",
 
 Description of this option in the default config:
 
-  //Value is a string of several chars:
-  //  if 'w' in value: Use simplified calculation of average character width.
-  //                   On Windows, 'w' is good.
-  //                   On macOS, 'w' is bad.
-  //                   On GTK2, 'w' is not needed.
-  //                   On Qt5, 'w' gives various results, it depends on Desktop Environment.
-  //  if 'o' in value: Calculate 'offsets' for individual characters, ie use slower API to render.
-  //                   On Windows, 'offsets' don't decrease rendering speed.
-  //                   On macOS, 'offsets' decrease (2x) rendering speed.
-  //                   On GTK2 and Qt5, 'offsets' decrease rendering speed.
+    //Value is a string of several chars:
+    //  if 'w' in value: Use simplified calculation of average character width.
+    //                   On Windows, 'w' is good.
+    //                   On macOS, 'w' is bad.
+    //                   On GTK2, 'w' is not needed.
+    //                   On Qt5, 'w' gives various results, it depends on Desktop Environment.
+    //  if 'o' in value: Calculate 'offsets' for individual characters, ie use slower API to render.
+    //                   On Windows, 'offsets' don't decrease rendering speed.
+    //                   On macOS, 'offsets' decrease (2x) rendering speed.
+    //                   On GTK2 and Qt5, 'offsets' decrease rendering speed.
 
 Try this:
 
 - Remove "w" char from this option, ie
 
-  "renderer_tweaks__linux" : "s",
+    "renderer_tweaks__linux" : "s",
 
 - Add "o" char to this option, ie
 
-  "renderer_tweaks__linux" : "wso",
+    "renderer_tweaks__linux" : "wso",
 
 Do it in the user.json config, of course.
 Then restart the editor.
 
-On macOS, changing the option "renderer_tweaks__mac" is usually not needed - default value works good. But in Qt5 version, CudaText cannot detect Desktop Environment settings, so default value is wrong sometimes.
+On macOS, changing the option `"renderer_tweaks__mac"` is usually not needed - default value works good. But in Qt5 version, CudaText cannot detect Desktop Environment settings, so default value is wrong sometimes.
 
 ## Linux: How to reinstall missed files
 
@@ -2880,7 +2880,7 @@ Simple re-run of .deb installer works, but it will not reinstall deleted data-fi
 Versions for gtk2/qt5/etc are compiled for different widget-sets, all functions are the same.
 
 - Different widget-sets make different look of native UI controls (e.g. buttons - but only native buttons, note that Find/Replace dialog has not native buttons), native scrollbars, native File-Open/Save dialogs.
-- Different widget-sets need different value of "ui_buffered*" option. So one value of "ui_buffered__linux" is OK for gtk2, while may be worse for qt5.
+- Different widget-sets need different value of "ui_buffered*" option. So one value of `"ui_buffered__linux"` is OK for gtk2, while may be worse for qt5.
 
 So far, different widget-sets are supported for Linux only.
 
@@ -2938,14 +2938,14 @@ A: Start the application with "-disableaccurateframe" parameter.
 
 ## Linux: Installation
 
-**.deb package.** To support .deb package installation, program performs copying of its files, from .deb installation folder to the settings folder. Ie, when binary "cudatext" (it can be in any folder, e.g. in /usr/bin) starts, it checks, if "data/lexlib" exists near the binary, and if not, it copies folders "py", "data", "settings_default" from .deb installation folder to "~/.config/cudatext" (default location of settings, it can be changed by command line option). Program does this not always, it reads the "settings/packages.ini", and checks there [app] "ver" value. If value not equals to the binary's hardcoded version, program does that copying. So copying occurs once, after .deb package was upgraded.
+**.deb package.** To support .deb package installation, program performs copying of its files, from .deb installation folder to the settings folder. Ie, when binary "cudatext" (it can be in any folder, e.g. in /usr/bin) starts, it checks, if "data/lexlib" exists near the binary, and if not, it copies folders `"py"`, `"data"`, `"settings_default"` from .deb installation folder to "~/.config/cudatext" (default location of settings, it can be changed by command line option). Program does this not always, it reads the "settings/packages.ini", and checks there [app] "ver" value. If value not equals to the binary's hardcoded version, program does that copying. So copying occurs once, after .deb package was upgraded.
 
 **.xz package.** It is intended that user just unpacks this archive, to subdirectory of home-directory, and then runs binary "cudatext" from there.
 This is simpler way. But additional way is also possible - you can "install" the program, so that "cudatext" will be runnable from Terminal. The "installation" is:
 
 - unpack CudaText .xz archive to some temp folder
 - copy file "cudatext" to /usr/bin
-- copy folders "py", "data", "settings_default" to "~/.config/cudatext"
+- copy folders `"py"`, `"data"`, `"settings_default"` to "~/.config/cudatext"
 - delete mentioned temp folder
 
 When you run "cudatext" (from /usr/bin), settings folder "~/.config/cudatext/settings" will be created automatically.
@@ -3067,15 +3067,15 @@ Some languages consider special symbols as word-chars. For example, in PHP, "$" 
 - Open new file-tab, activate your lexer (click the lexer cell in the statusbar).
 - Call menu item "Plugins / Options Editor Lite".
 - In the "Options Editor Lite" dialog:
-  - Focus listbox item of the option "nonword_chars", read description about this option in the bottom.
+  - Focus listbox item of the option `"nonword_chars"`, read description about this option in the bottom.
   - Click the combobox field near "Scope", and choose dropdown item "Lexer: LexerName". It is needed for option to go to the lexer-specific config.
-  - Edit the value of the option "nonword_chars".
+  - Edit the value of the option `"nonword_chars"`.
   - Press Enter-key in the input field, to apply the option (lexer-specific option).
 - Close "Options Editor Lite" by "OK" button.
 
 What does this procedure do? It creates/modifies file "settings/lexer LexerName.json" to be like this:
 
-```JSON
+```json
 {
   "nonword_chars": "-+*=/\\()[]{}<>\"'.,:;~?!@#%^&|`"
 }
@@ -3106,7 +3106,7 @@ Make the bug reproducible on your CudaText folder on your test file(s). Put your
 
 ## Behaviour of column selection
 
-CudaText gives two modes of column selection, which have differences when you select over wrapped lines, or lines with full-width characters. This is controlled by the option "carets_primitive_column_sel".
+CudaText gives two modes of column selection, which have differences when you select over wrapped lines, or lines with full-width characters. This is controlled by the option `"carets_primitive_column_sel"`.
 
 - Value "true": "pritimive mode" which behaves much like Sublime Text. In this mode editor places multi-selections over visual rectangle of characters. In this mode, one line can have 6 chars selected, and another line can have 8 chars selected. This depends on visual positions of chars in those lines.
 
@@ -3191,7 +3191,7 @@ It is poorer than the "normal" highlighting in the "Lexer properties" dialog.
 
 What is the reason? The reason is the blocking option
 
-```
+```json
 "lexer_folding_max_lines": 10000
 ```
 
@@ -3199,7 +3199,7 @@ You load the big XML document, with line count > 10k, and option blocks the "fol
 
 Also note that CudaText has the "lite" lexer "XML ^", which is activated for too big XML files. The blocking option is:
 
-```
+```json
 "ui_max_size_lexer": 2
 ```
 
@@ -3209,7 +3209,7 @@ With the active "lite" lexer (when statusbar shows "XML ^"), syntax highlight is
 
 There is hidden option in user.json:
 
-```
+```json
 "log_timing": true
 ```
 
@@ -3219,9 +3219,9 @@ It shows the additional label in the editor corner, with red font. Label shows t
 - blue color: time spent on TextOut/ExtTextOut Lazarus API
 - green color: time spent on minimap rendering
 
-For text editing commands (e.g. typing of text), counter may increase by 3 on each command. Why? 3rd repaint is from "bracket_highlight":true (occurs in IdleTimer after a small delay), 2nd repaint is from lexer parser - parser makes the repaint when full document is parsed or the current screen is parsed. 1st repaint is the main immediate repaint.
+For text editing commands (e.g. typing of text), counter may increase by 3 on each command. Why? 3rd repaint is from `"bracket_highlight":true` (occurs in IdleTimer after a small delay), 2nd repaint is from lexer parser - parser makes the repaint when full document is parsed or the current screen is parsed. 1st repaint is the main immediate repaint.
 
-For caret moving commands, counter may increase by 2 on each command. 2nd repaint is from "bracket_highlight":true. 2nd repaint may occur also from the auto-showing of the horizontal scrollbar.
+For caret moving commands, counter may increase by 2 on each command. 2nd repaint is from `"bracket_highlight":true`. 2nd repaint may occur also from the auto-showing of the horizontal scrollbar.
 
 ## How to force file saving to append extension .cfg to filename
 
@@ -3237,8 +3237,9 @@ end
 ```
 
 Then set the option in user.json:
-
+```json
    "newdoc_lexer": "Cfg",
+```
 
 ## Windows: Auto-completion doesn't work on Chinese system
 
@@ -3381,7 +3382,7 @@ CudaText automatically creates a backup copy of the file you are currently editi
 **Where backups are saved:**
 
 - For files that have a name on disk: next to the original file, with a timestamp appended. Example: "myfile.txt.20260719_130455.bak".
-- For untitled tabs (File → New): inside the "crash_backup" subfolder of CudaText's settings directory, named like "untitled3_tab_recovered_20260719_130455.bak". If the settings folder is not writable, the backup falls back to the system temp folder.
+- For untitled tabs (File → New): inside the `"crash_backup"` subfolder of CudaText's settings directory, named like "untitled3_tab_recovered_20260719_130455.bak". If the settings folder is not writable, the backup falls back to the system temp folder.
 
 **When a backup is created:**
 
