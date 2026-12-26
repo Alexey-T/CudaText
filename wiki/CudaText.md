@@ -6,6 +6,8 @@ categories:
   - "Tools"
 ---
 
+## Introduction
+
 CudaText documentation subpages:
 
 - [API](CudaText_API)
@@ -40,7 +42,7 @@ External Links:
 - Hex color code underlining
 - Viewer for picture files (jpeg, png, gif, bmp, ico, webp)
 
-## UI elements
+## GUI elements
 
 ![Screenshot on Windows](/_files/Cudatext.png)
 
@@ -58,7 +60,7 @@ External Links:
 - **stat**: Statusbar. Has several cells to show some current states.
 - **bre**: Breadcrumb bar, clickable filepath entries provided by an optional [plugin](https://github.com/CudaText-addons/cuda_breadcrumbs) available in the [Addons Manager](#Add-ons).
 
-## Configuration
+## Configuration files
 
 The CudaText configuration system uses JSON files: call menu item "Options | Settings - default" and you'll see the default configuration file "default.json". Copy lines from this file to the file "user.json" displayed by selecting the menu item "Options | Settings - user" and edit the values there to customize your user configuration. The "user.json" is the actual configuration file, the default configuration is provided solely to use as a reference.
 
