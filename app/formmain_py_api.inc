@@ -545,28 +545,6 @@ begin
 end;
 
 
-function api_app_idle(Self, Args: PPyObject): PPyObject; cdecl;
-{
-TODO
-2026.09 or .10 - add here Console message "ERROR: app_idle is deprecated, avoid it"
-2026.12 - update all plugins and delete app_idle
-}
-var
-  Flag: LongBool;
-begin
-  with AppPython.Engine do
-    if Bool(PyArg_ParseTuple(Args, 'i:app_idle', @Flag)) then
-    begin
-      MsgLogConsole('ERROR: called app_idle API, which is deprecated');
-      Application.ProcessMessages;
-      Application.Idle(Flag);
-      Result:= AppPython.Engine.ReturnNone;
-    end
-  else
-    Result:= ReturnNone;
-end;
-
-
 function api_dlg_input(Self, Args : PPyObject): PPyObject; cdecl;
 var
   P1, P2: PChar;
@@ -11751,7 +11729,6 @@ begin
     AddMethod('app_path', @api_app_path, '');
     AddMethod('app_proc', @api_app_proc, '');
     AddMethod('app_log', @api_app_log, '');
-    AddMethod('app_idle', @api_app_idle, '');
     AddMethod('emmet', @api_emmet, '');
 
     AddMethod('msg_status', @api_msg_status, '');

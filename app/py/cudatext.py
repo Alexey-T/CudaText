@@ -1189,9 +1189,6 @@ def app_log(id, text, panel=''):
         raise ValueError('app_log() parameter "text" must be string')
     return ct.app_log(id, text, panel)
 
-def app_idle(wait=False):
-    return ct.app_idle(wait)
-
 def emmet(id, text, p1='', p2=''):
     return ct.emmet(id, text, str(p1), str(p2))
 
