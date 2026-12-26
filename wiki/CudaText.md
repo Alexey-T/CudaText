@@ -1058,7 +1058,7 @@ Commands:
 
 # Additional indentation on Enter
 
-Some languages need that after pressing Enter, you make the additional indentation on the next line. For example, Python: it needs additional indentation after "def name():" and in some other cases. CudaText solves this via option `"indent_auto_rule"`. Option must contain the regular expression which will be tested against the line on which you press Enter. CudaText ships predefined setting `"indent_auto_rule"` for several lexers: look at files "settings_default/lexer *.json".
+Some languages need that after pressing Enter, you make the additional indentation on the next line. For example, Python: it needs additional indentation after "def name():" and in some other cases. CudaText solves this via option `"indent_auto_rule"`. Option must contain the regular expression which will be tested against the line on which you press Enter. CudaText ships predefined setting `"indent_auto_rule"` for several lexers: look at files "settings\_default/lexer \*.json".
 
 Example for Nim lexer. It needs indentation when you press Enter on a line ending with "=" or ":". And on a line with keywords "let", "var", "import". So write to the lexer-specific config "settings/lexer Nim.json":
 
@@ -1479,7 +1479,7 @@ Also it is possible to call "Go to line" dialog by clicking the statusbar's "car
 
 "Session" is a set of opened documents, with properties of each document.
 CudaText sessions are stored in JSON files with ".cuda-session" extension.
-Default session file name is "default(OS_SUFFIX).cuda-session" in the "settings" folder, where (OS_SUFFIX) is documented in the default config "settings_default/default.json".
+Default session file name is "default(OS_SUFFIX).cuda-session" in the "settings" folder, where (OS_SUFFIX) is documented in the default config "settings\_default/default.json".
 
 CudaText shows name of the current session in its window title like this:
 
@@ -2938,14 +2938,14 @@ A: Start the application with "-disableaccurateframe" parameter.
 
 ## Linux: Installation
 
-**.deb package.** To support .deb package installation, program performs copying of its files, from .deb installation folder to the settings folder. Ie, when binary "cudatext" (it can be in any folder, e.g. in /usr/bin) starts, it checks, if "data/lexlib" exists near the binary, and if not, it copies folders `"py"`, `"data"`, `"settings_default"` from .deb installation folder to "~/.config/cudatext" (default location of settings, it can be changed by command line option). Program does this not always, it reads the "settings/packages.ini", and checks there [app] "ver" value. If value not equals to the binary's hardcoded version, program does that copying. So copying occurs once, after .deb package was upgraded.
+**.deb package.** To support .deb package installation, program performs copying of its files, from .deb installation folder to the settings folder. Ie, when binary "cudatext" (it can be in any folder, e.g. in /usr/bin) starts, it checks, if "data/lexlib" exists near the binary, and if not, it copies folders "py", "data", "settings\_default" from .deb installation folder to "~/.config/cudatext" (default location of settings, it can be changed by command line option). Program does this not always, it reads the "settings/packages.ini", and checks there [app] "ver" value. If value not equals to the binary's hardcoded version, program does that copying. So copying occurs once, after .deb package was upgraded.
 
 **.xz package.** It is intended that user just unpacks this archive, to subdirectory of home-directory, and then runs binary "cudatext" from there.
 This is simpler way. But additional way is also possible - you can "install" the program, so that "cudatext" will be runnable from Terminal. The "installation" is:
 
 - unpack CudaText .xz archive to some temp folder
 - copy file "cudatext" to /usr/bin
-- copy folders `"py"`, `"data"`, `"settings_default"` to "~/.config/cudatext"
+- copy folders "py", "data", "settings\_default" to "~/.config/cudatext"
 - delete mentioned temp folder
 
 When you run "cudatext" (from /usr/bin), settings folder "~/.config/cudatext/settings" will be created automatically.
