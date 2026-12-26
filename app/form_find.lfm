@@ -12,7 +12,7 @@ object fmFind: TfmFind
   KeyPreview = True
   ShowHint = True
   ShowInTaskBar = stNever
-  LCLVersion = '4.99.0.0'
+  LCLVersion = '5.99.0.0'
   Scaled = False
   OnClose = FormClose
   OnCreate = FormCreate
@@ -207,7 +207,9 @@ object fmFind: TfmFind
       OnChange = edFindChange
       OnCommand = edFindCommand
       OnCommandAfter = edFindCommandAfter
+      OnPaste = edFindPaste
       WantTabs = False
+      OptCopyLinesIfNoSel = False
       OptScrollStyleHorz = Hide
       OptScrollStyleVert = Hide
       OptScrollIndentCaretHorz = 0
@@ -218,6 +220,7 @@ object fmFind: TfmFind
       OptGutterVisible = False
       OptRulerVisible = False
       OptMicromapVisible = True
+      OptMicromapWidthInAvgChars = 550
       OptMarginRight = 1000
       OptUnprintedVisible = False
       OptMouse2ClickOpensURL = False
@@ -253,7 +256,9 @@ object fmFind: TfmFind
       OnKeyDown = edFindKeyDown
       OnCommand = edFindCommand
       OnCommandAfter = edFindCommandAfter
+      OnPaste = edFindPaste
       WantTabs = False
+      OptCopyLinesIfNoSel = False
       OptScrollStyleHorz = Hide
       OptScrollStyleVert = Hide
       OptScrollIndentCaretHorz = 0
@@ -264,6 +269,7 @@ object fmFind: TfmFind
       OptGutterVisible = False
       OptRulerVisible = False
       OptMicromapVisible = True
+      OptMicromapWidthInAvgChars = 550
       OptMarginRight = 1000
       OptUnprintedVisible = False
       OptMouse2ClickOpensURL = False

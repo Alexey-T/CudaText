@@ -177,6 +177,8 @@ type
       const AText: string);
     procedure edFindEnter(Sender: TObject);
     procedure edFindKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure edFindPaste(Sender: TObject; var AHandled: boolean; AKeepCaret,
+      ASelectThen: boolean);
     procedure edRepEnter(Sender: TObject);
     procedure edRepExit(Sender: TObject);
     procedure FormClose(Sender: TObject; var CloseAction: TCloseAction);
@@ -312,6 +314,9 @@ var
   fmFind: TfmFind = nil;
 
 implementation
+
+uses
+  Clipbrd;
 
 {$R *.lfm}
 
@@ -1012,6 +1017,16 @@ begin
     Key:= 0;
     exit;
   end;
+end;
+
+procedure TfmFind.edFindPaste(Sender: TObject; var AHandled: boolean;
+  AKeepCaret, ASelectThen: boolean);
+var
+  S: string;
+begin
+  S:= Clipboard.AsText;
+  if Pos(#10, S)>0 then
+    IsMultiLine:= true;
 end;
 
 procedure TfmFind.edRepEnter(Sender: TObject);
