@@ -9,6 +9,7 @@
 + add: Find-dialog: multi-line history entry recalled in single-line mode: must turn on multi-line (thanks @Wandered-again)
 + add: Find-dialog: recalling of history entry via Up/Down/menuitem: supports Undo (thanks @Wandered-again)
 - fix: problem found in 2019/12, wrong highlighting of URL https://www.com if plugin Highlight_Occurrences highlightes a leading "https" (fix by @Claniel with AI)
+- fix: after showing the split-pair-editor, it doesn't have folding bar filled (thanks @od4knb)
 
 1.242.2 (2026/12)
 
