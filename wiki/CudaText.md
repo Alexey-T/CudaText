@@ -46,7 +46,7 @@ External Links:
 
 ![Screenshot on Windows](/_files/Cudatext.png)
 
-![CudaText UI Elements](/_files/Cudatext-ui-elements.png)
+![CudaText GUI elements](/_files/Cudatext-ui-elements.png)
 
 - **ed**: Main editor field.
 - **gut**: Gutter, contains several columns for the active editor: bookmark icons, line numbers, folding icons, line-state marks.
@@ -202,9 +202,9 @@ Notes:
 
 - Filenames can be passed with suffix (at the end of each filename) specifying the line/column numbers for the initial placement of the caret: "@line" or "@line@column".
 - Folders can be specified too, they will be opened as a "project" in the Project Manager.
-- Project files "*.cuda-proj" can be loaded from the command line.
+- Project files "\*.cuda-proj" can be loaded from the command line.
 - Non-existing filename can be specified, CudaText will ask if you wish to create the file.
-- File masks with the "*" wildcard are supported, e.g. "cudatext test/t*.htm*" will work.
+- File masks with the "\*" wildcard are supported, e.g. "cudatext test/t\*.htm\*" will work.
 - Zip filenames can be specified, if they are zipped CudaText add-ons (zip file must contain "install.inf" in proper format).
 
 On macOS, you cannot run "cudatext" from the Terminal out of the box, but you can create an alias "cudatext" like this:
