@@ -821,8 +821,6 @@ const
   APP_IMAGE_LOAD        = 2;
   APP_IMAGE_GET_SIZE_UI = 3;
   APP_IMAGE_GET_BITMAP  = 4;
-  APP_IMAGE_PAINT       = 5;
-  APP_IMAGE_PAINT_SIZED = 6;
 
   DIM_ENUM       = 0;
   DIM_ADD        = 1;

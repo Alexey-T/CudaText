@@ -8955,44 +8955,6 @@ begin
             end;
           end;
 
-        APP_IMAGE_PAINT:
-          begin
-            MsgLogConsole('ERROR: called image_proc(... IMAGE_PAINT ...) API, which is deprecated');
-            Sep.Init(StrValue);
-            Sep.GetItemInt64(Num64, 0);
-            Canvas:= PyHelper_CanvasId_to_CanvasObject(Num64);
-            if Canvas=nil then
-            begin
-              MsgLogConsole('ERROR: image_proc(...IMAGE_PAINT...) gets bad canvas handle');
-              exit(ReturnNone);
-            end;
-            Sep.GetItemInt(NX, 0);
-            Sep.GetItemInt(NY, 0);
-            Canvas.Draw(NX, NY, Image.Picture.Graphic);
-            Result:= ReturnNone;
-          end;
-
-        APP_IMAGE_PAINT_SIZED:
-          begin
-            MsgLogConsole('ERROR: called image_proc(... IMAGE_PAINT_SIZED ...) API, which is deprecated');
-            Sep.Init(StrValue);
-            Sep.GetItemInt64(Num64, 0);
-            Canvas:= PyHelper_CanvasId_to_CanvasObject(Num64);
-            if Canvas=nil then
-            begin
-              MsgLogConsole('ERROR: image_proc(...IMAGE_PAINT_SIZED...) gets bad canvas handle');
-              exit(ReturnNone);
-            end;
-            Sep.GetItemInt(NX, 0);
-            Sep.GetItemInt(NY, 0);
-            Sep.GetItemInt(NX2, 0);
-            Sep.GetItemInt(NY2, 0);
-            Canvas_PaintImageInRect(Canvas,
-              Image.Picture.Graphic,
-              Rect(NX, NY, NX2, NY2));
-            Result:= ReturnNone;
-          end;
-
         else
           Result:= ReturnNone;
       end;
