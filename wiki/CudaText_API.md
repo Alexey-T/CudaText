@@ -6252,3 +6252,8 @@ It provides:
 1.0.488 (app 1.242.0)
 
 - add: dirwatch_proc
+
+1.0.489 (app 1.242.3)
+
+- delete deprecated: Editor.get_filename (use PROP_FN instead)
+- delete deprecated: app_idle (use PROC_IDLE instead)

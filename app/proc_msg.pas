@@ -17,7 +17,7 @@ uses
 
 const
   cAppExeVersion = '1.242.3.0';
-  cAppApiVersion = '1.0.488';
+  cAppApiVersion = '1.0.489';
 
 const
   cOptionSystemSuffix =
