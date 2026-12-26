@@ -4979,6 +4979,7 @@ procedure TfmMain.FrameOnEditorShow(Sender: TObject);
 var
   Ed: TATSynEdit;
   SLexer: string;
+  Ada: TATAdapterEControl;
 begin
   Ed:= Sender as TATSynEdit;
   if Ed.AdapterForHilite=nil then exit;
@@ -4986,7 +4987,13 @@ begin
 
   //lexer is supported by tree-helpers?
   if TreeHelperInPascal(nil, SLexer, nil) then
-    DoCodetree_ApplyTreeHelperInPascal(Ed, nil, nil, SLexer);
+    DoCodetree_ApplyTreeHelperInPascal(Ed, nil, nil, SLexer)
+  else
+  if Ed.AdapterForHilite is TATAdapterEControl then
+  begin
+    Ada:= Ed.AdapterForHilite as TATAdapterEControl;
+    Ada.UpdateRanges;
+  end;
 end;
 
 procedure TfmMain.MenuRecentsClear(Sender: TObject);
