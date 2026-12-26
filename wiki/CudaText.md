@@ -274,14 +274,14 @@ Clipboard commands work with multi-carets and multi-selections the special way. 
 | --- | --- | --- |
 | Copy to clipboard | Copies entire lines, containing carets. Ignores multiple carets on a same line. | Copies only selections text. Ignores carets without selections. |
 | Cut to clipboard | Similarly to "Copy" without selections. | Similarly to "Copy" with selections. |
-| Paste from clipboard | First, selections are cleared (deleted). Then, command pastes text into each caret position. Special case is when clipboard lines count equals to carets count - in this case, first line is inserted at first caret, second line is inserted at 2nd caret, etc. |  |
+| Paste from clipboard | First, selections are cleared (deleted). Then, command pastes text into each caret position. Special case is when clipboard lines count equals to carets count - in this case, first line is inserted at first caret, second line is inserted at 2nd caret, etc. | See lefter table cell. |
 | Delete char left (Backspace) / Delete char right | Deletes one char at each caret position. | Deletes only selections text. Ignores carets without selections. |
 
 ## Lexers
 
 ![CudaText lexer library](/_files/Cudatext-lexer-library.png)
 
-Syntax highlighters in CudaText are called *lexers*, and are compatible with the SynWrite editor (which is frozen). The Lexer engine itself is borrowed from [EControl.ru](http://www.econtrol.ru/syntedit.html), with modifications by Alexey Torgashin. The primary modification is the addition of support for folding code blocks in Python and other languages with indentation-based folding, while others include the porting from Delphi to Free Pascal along with various optimizations. EControl.ru's original lexer engine is closed source, but CudaText's version is open source, with the permission from EControl.ru.
+Syntax highlighters in CudaText are called *lexers*, and are compatible with the SynWrite editor (which is frozen). The lexer engine itself is borrowed from EControl Syntax Editor SDK, with heavy modifications by CudaText author Alexey Torgashin. The primary modification is the addition of support for folding code blocks in Python and other languages with indentation-based folding, while others include the porting from Delphi to Free Pascal along with various optimizations. EControl's original lexer engine is closed source, but CudaText's version is open source, with the permission from EControl's main author.
 
 - The **Lexer properties** dialog provides access to the configurable properties of the current lexer (selected via the status bar). Those properties are: lexer name, file types, commenting style, token colors, font styles (bold/italic/underline) and token borders.
 - The **Lexer library** dialog shows a list of the installed lexers, which reside in the folder "data/lexlib". This dialog has the following hotkeys:
@@ -289,13 +289,13 @@ Syntax highlighters in CudaText are called *lexers*, and are compatible with the
   - Del: same as "Delete" button
   - Esc: closes the dialog
 
-![Add-on ZIP file install dialog](/_files/Cudatext-zip-install-prompt.png)
-
 ### Lexers on SourceForge
 
 CudaText installs with a limited set of lexers. All other lexers are available as [individual downloads hosted on cudatext.sf.net](https://sourceforge.net/projects/cudatext/files/addons/lexers/) or collectively as part of the [complete add-ons package](https://sourceforge.net/projects/cudatext/files/addons_all/), too.
 
-To install "lexer.\*.zip" (or any add-on ZIP file) in CudaText: open this ZIP file via "File / Open", CudaText will suggest to install it.
+To install "lexer.nnnn.zip" (or any add-on ZIP file) in CudaText: open this ZIP file via "File / Open file...", CudaText will suggest to install it.
+
+![Add-on ZIP file install dialog](/_files/Cudatext-zip-install-prompt.png)
 
 ### List of lexers
 
