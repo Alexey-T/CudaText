@@ -3,7 +3,7 @@
   - fixed
   * changed
 
-- fix: problem found in 2019/12, wrong highlighting of URL if plugin Highlight_Occurrences highlites a "https" (fix by @Claniel with AI)
+- fix: problem found in 2019/12, wrong highlighting of URL https://www.com if plugin Highlight_Occurrences highlightes a leading "https" (fix by @Claniel with AI)
 
 1.242.2 (2026/12)
 
