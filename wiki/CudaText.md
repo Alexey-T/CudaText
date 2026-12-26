@@ -766,18 +766,13 @@ Here is short description of file fields, on the example file "data/lexliblite/I
 
 The question makes sense, because when user types the block ending (e.g. "}" in C syntax), editor re-scans the document from the last changed line, and cannot detect that new block is just appeared.
 
-Find the lexer file, .lcf file in the folder data/lexlib. This file has the ending with "end", before "end" you see several lexer settings. You can add there:
-
-```
-FullRefreshSize = 5000
-```
+Find the lexer file, .lcf file in the folder "data/lexlib". This file has the ending with "end", before "end" you see several lexer settings. You can add there line `FullRefreshSize = 5000`.
 
 Insert it near the end of file, like here:
 
+```
    FullRefreshSize = 5000
    Charset = DEFAULT_CHARSET
-
-```
 end
 ```
 
@@ -795,7 +790,7 @@ For example, let's see XML lexer. Spell Checker must handle these styles:
 
 If you see lexer config in SynWrite, you will find that we need styles "Comment", "Text" and "Tag val". So we specify in the file "data/lexlib/XML.cuda-lexmap":
 
-```
+```ini
 [comments]
 styles_cmt=Comment
 styles_str=Text,Tag val
@@ -877,13 +872,17 @@ It is possible to detect if some lexer utilizes this feature. Look inside LexerN
 
 HTML, PHP, Lua:
 
-      DynHighlight = dhBound
-      HighlightPos = cpRange
+```
+  DynHighlight = dhBound
+  HighlightPos = cpRange
+```
 
 CSS:
 
-      DynHighlight = dhRange
-      HighlightPos = cpRange
+```
+  DynHighlight = dhRange
+  HighlightPos = cpRange
+```
 
 ## Folding
 
