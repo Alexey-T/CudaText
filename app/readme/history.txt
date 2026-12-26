@@ -5,8 +5,8 @@
 
 1.242.3 (2026/12)
 
-+ add: Find-dialog: paste of multi-line text into the input in single-line mode: must turn on multi-line (thanks @Wandered-again
-+ add: Find-dialog: multi-line history entry recalled in single-line mode: must turn on multi-line (thanks @Wandered-again
++ add: Find-dialog: paste of multi-line text into the input in single-line mode: must turn on multi-line (thanks @Wandered-again)
++ add: Find-dialog: multi-line history entry recalled in single-line mode: must turn on multi-line (thanks @Wandered-again)
 - fix: problem found in 2019/12, wrong highlighting of URL https://www.com if plugin Highlight_Occurrences highlightes a leading "https" (fix by @Claniel with AI)
 
 1.242.2 (2026/12)
