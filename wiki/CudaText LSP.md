@@ -3,6 +3,8 @@ categories:
   - "CudaText"
 ---
 
+## Introduction
+
 The **LSP Client** plugin allows [[CudaText]] to use the Microsoft LSP protocol with servers for many programming languages. If you have not Windows OS, it is required that Python 3.6 or newer is present on the system, otherwise you will see an error message box.
 
 LSP Client adds several commands in a "Plugins / LSP Client" menu, though the functionality ultimately depends on if the LSP server supports them.
@@ -12,13 +14,14 @@ Some of the commands are:
 - Go to definition: integrated with CudaText command "Go to definition" (in the Command Palette, and in the editor context menu).
 - Function signature help: integrated with CudaText command "Show function hint" (in the Command Palette).
 
-![LSP hover panel](/_files/Cudatext-lsp-hover_.png)
-
 - Hover: shows the tooltip when you hover mouse above identifiers. You need the Ctrl key pressed while you hover.
 
-![LSP usages panel](/_files/Cudatext-lsp-refs.png)
+![LSP hover panel](/_files/Cudatext-lsp-hover_.png)
 
 - Find references: finds all locations where an identifier (under first caret) is used and shows menu with locations.
+
+![LSP references](/_files/Cudatext-lsp-refs.png)
+
 - Code linting: checking the correctness of the source code, places underlines and/or bookmarks on "incorrect lines". This feature is also implemented in [[CudaText_plugins#CudaLint|CudaLint]] and usually it works better/faster there.
 - Document formatting: formatting of the source code by LSP server. This feature is also implemented in [[CudaText_plugins#CudaFormatter|CudaFormatter]] and usually it works better/faster there.
 
@@ -52,9 +55,9 @@ You can enable LSP server debug logs, by adding key `"log_stderr": true` to the 
 }
 ```
 
-![LSP stderr messages](/_files/Cudatext-lsp-stderr.png)
-
 You need to show the CudaText's sidebar, then click the "LSP" sidebar icon (near the bottom) to show the LSP-panel with several buttons: Messages / Logs / stderr / Diagnostics. One of these buttons is "stderr".
+
+![LSP stderr messages](/_files/Cudatext-lsp-stderr.png)
 
 ## Supported programming languages
 
