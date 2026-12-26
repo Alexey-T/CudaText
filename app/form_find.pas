@@ -947,14 +947,6 @@ begin
     exit
   end;
 
-  //Alt+Up, Alt+Down: only open the history menu (TATComboEdit does it), don't move lines
-  if (ACommand=cCommand_MoveSelectionUp) or
-    (ACommand=cCommand_MoveSelectionDown) then
-  begin
-    AHandled:= true;
-    exit;
-  end;
-
   //before inserting of recent items from drop-down history
   if (ACommand=cCommand_TextInsert) then
   begin
