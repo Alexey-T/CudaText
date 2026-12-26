@@ -14,6 +14,7 @@
 
 + add: Find-dialog: don't allow to turn off "multi-line" option with multi-line text (patch by @jssrom)
 + add: few more messages are translatable
+- fix: Find-dialog: Alt+Up/Down must only recall history item, but not move line up/down (patch by @jssrom)
 - fix: hanging of FindInFiles-v4 plugin when searching for xxxxx-files with xxxxx lexer installed
 - fix: commands "move selected lines up/down" did not adjust bookmarks on their way
 - fix: regression in 1.242.1: bad bookmarks/gaps adjustment near end-of-document
