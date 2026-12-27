@@ -3,7 +3,7 @@ categories:
   - "CudaText"
 ---
 
-# Intro
+# Introduction
 
 This is API for [CudaText](CudaText) in Python.
 
