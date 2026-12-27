@@ -17,7 +17,7 @@ uses
   TreeHelpers_Base;
 
 function TreeHelperInPascal(Ed: TATSynEdit; const ALexer: string;
-  Data: TATTreeHelperRecords): boolean;
+  AData: TATTreeHelperRecords): boolean;
 
 function IsLexerWithPascalTreeHelper(const ALexer: string): boolean;
 
@@ -38,15 +38,15 @@ end;
 
 
 function TreeHelperInPascal(Ed: TATSynEdit; const ALexer: string;
-  Data: TATTreeHelperRecords): boolean;
+  AData: TATTreeHelperRecords): boolean;
 {
 call with Ed=nil and Data=nil allows to check:
 is lexer supported by Pascal tree-helpers
 }
 begin
   Result:= false;
-  if Assigned(Data) then
-    Data.Clear;
+  if Assigned(AData) then
+    AData.Clear;
 
   case ALexer of
     'Ini files ^',
@@ -54,38 +54,38 @@ begin
       begin
         Result:= true;
         if Assigned(Ed) then
-          TTreeHelperIni.GetHeaders(Ed, Data);
+          TTreeHelperIni.GetHeaders(Ed, AData);
       end;
     'Markdown':
       begin
         Result:= true;
         if Assigned(Ed) then
-          TTreeHelperMarkdown.GetHeaders(Ed, Data);
+          TTreeHelperMarkdown.GetHeaders(Ed, AData);
       end;
     'MediaWiki':
       begin
         Result:= true;
         if Assigned(Ed) then
-          TTreeHelperMediawiki.GetHeaders(Ed, Data);
+          TTreeHelperMediawiki.GetHeaders(Ed, AData);
       end;
     'reStructuredText':
       begin
         Result:= true;
         if Assigned(Ed) then
-          TTreeHelperRest.GetHeaders(Ed, Data);
+          TTreeHelperRest.GetHeaders(Ed, AData);
       end;
     'WikidPad',
     'WikidPad ^':
       begin
         Result:= true;
         if Assigned(Ed) then
-          TTreeHelperWikidpad.GetHeaders(Ed, Data);
+          TTreeHelperWikidpad.GetHeaders(Ed, AData);
       end;
     'Textile':
       begin
         Result:= true;
         if Assigned(Ed) then
-          TTreeHelperTextile.GetHeaders(Ed, Data);
+          TTreeHelperTextile.GetHeaders(Ed, AData);
       end;
   end;
 end;
