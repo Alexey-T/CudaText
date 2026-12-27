@@ -3937,7 +3937,8 @@ begin
     ACanClose:= (
       UiOps.ReopenSession and
       UiOps.AutoSaveSession and
-      UiOps.HistoryItems[TAppHistoryElement.Text]
+      UiOps.HistoryItems[TAppHistoryElement.Text] and
+      not IsNoneSessionActive //cmd-line option "-nsl" makes none-session active, so check this
       )
       or DoDialogSaveTabs;
   end
