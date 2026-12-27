@@ -19,7 +19,7 @@ uses
 function TreeHelperInPascal(Ed: TATSynEdit; const ALexer: string;
   AData: TATTreeHelperRecords): boolean;
 
-function IsLexerWithPascalTreeHelper(const ALexer: string): boolean;
+function IsLexerWithPascalTreeHelper(const ALexer: string): boolean; inline;
 
 implementation
 
