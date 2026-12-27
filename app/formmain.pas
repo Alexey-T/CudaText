@@ -8011,31 +8011,37 @@ begin
 end;
 
 procedure TfmMain.MenuMainClick(Sender: TObject);
+  //
+  function DetailedMenuitemCaption(Sender: TObject): string;
+  var
+    mi: TMenuItem;
+  begin
+    if Sender is TMenuItem then
+    begin
+      mi:= TMenuItem(Sender);
+      Result:= mi.Caption;
+      repeat
+        mi:= mi.Parent;
+        if mi=nil then Break;
+        if mi.Caption='' then Break;
+        Result:= mi.Caption+'>'+Result;
+      until false;
+      Result:= 'm='+Result+';';
+    end
+    else
+      Result:= '';
+  end;
+  //
 var
   F: TEditorFrame;
   bFindFocused, bPanelFocused: boolean;
   NTag: PtrInt;
   NCommand: integer;
-  SCaption, SCallback, SLexers, CurLexer: string;
+  SMenuitemCaption, SCallback, SLexers, CurLexer: string;
   SCallbackModule, SCallbackFunc, SCallbackInfo: string;
-  mi: TMenuItem;
 begin
   NTag:= (Sender as TComponent).Tag;
   if NTag=0 then exit;
-
-  SCaption:= '';
-  if Sender is TMenuItem then
-  begin
-    mi:= Sender as TMenuItem;
-    SCaption:= mi.Caption;
-    repeat
-      mi:= mi.Parent;
-      if mi=nil then Break;
-      if mi.Caption='' then Break;
-      SCaption:= mi.Caption+'>'+SCaption;
-    until false;
-    SCaption:= 'm='+SCaption+';';
-  end;
 
   NCommand:= TAppMenuProps(NTag).CommandCode;
   SCallback:= TAppMenuProps(NTag).CommandString;
@@ -8080,7 +8086,8 @@ begin
   begin
     if SCallback<>'' then
     begin
-      F.EdCurrent.CommandLog.Add(cmd_PluginRun, TATCommandInvoke.MenuAPI, SCallback+SCaption);
+      SMenuitemCaption:= DetailedMenuitemCaption(Sender);
+      F.EdCurrent.CommandLog.Add(cmd_PluginRun, TATCommandInvoke.MenuAPI, SCallback+SMenuitemCaption);
 
       //click of MainMenu must also record macro command
       if F.MacroRecord then
@@ -8089,7 +8096,7 @@ begin
 
       DoPyCallbackFromAPI(SCallback, [], []);
       if not PyEditorMaybeDeleted then
-        F.EdCurrent.CommandLog.Add(cmd_PluginEnd, TATCommandInvoke.MenuAPI, SCallback+SCaption);
+        F.EdCurrent.CommandLog.Add(cmd_PluginEnd, TATCommandInvoke.MenuAPI, SCallback+SMenuitemCaption);
     end;
   end
   else
