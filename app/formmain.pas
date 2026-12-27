@@ -4697,7 +4697,12 @@ begin
       AppLogException(E, 'FormShow: _Init_FrameFocus');
   end;
 
-  UpdateMenuHotkeys; //~15msec on Intel Core i3 3GHz
+  try
+    UpdateMenuHotkeys; //~17msec on Intel Core i3 3GHz
+  except
+    on E: Exception do
+      AppLogException(E, 'FormShow: UpdateMenuHotkeys');
+  end;
 
   try
     _Init_ShowStartupTimes;
