@@ -42,7 +42,7 @@ function SRegexMatches_CssLexers(const ASubject: string; const AOptionRegex: Uni
 
 function SMatchesBeginWithTrailingDigits(const ASubject, ABegin: string): boolean;
 
-function IsStringInCommaSeparatedList(const AItem, AItemList: string): boolean;
+function IsStringInCommaSeparatedList(const AItem, AList: string): boolean;
 function IsLexerListed(const AItem, AItemList: string): boolean;
 function IsFilenameListedInExtensionList(const AFilename, AExtList: string): boolean;
 
@@ -224,22 +224,26 @@ begin
   AWordResults.MatchesCount:= 0;
 end;
 
-function IsStringInCommaSeparatedList(const AItem, AItemList: string): boolean;
-  //
-  function SSurroundByCommas(const S: string): string;
-  var
-    NLen: SizeInt;
-  begin
-    NLen:= Length(S);
-    SetLength(Result, NLen+2);
-    Result[1]:= ',';
-    Result[Length(Result)]:= ',';
-    if NLen>0 then
-      Move(S[1], Result[2], NLen);
-  end;
-//
+function IsStringInCommaSeparatedList(const AItem, AList: string): boolean;
+var
+  LenItem, LenList, iMax, i: SizeInt;
 begin
-  Result:= Pos(SSurroundByCommas(AItem), SSurroundByCommas(AItemList))>0;
+  LenItem:= Length(AItem);
+  LenList:= Length(AList);
+
+  if LenItem=0 then exit(true);
+  if LenList=0 then exit(false);
+
+  iMax:= LenList-LenItem+1; // 'aa,bb'
+  if iMax<1 then exit(false);
+
+  i:= 0;
+  repeat
+    i:= Pos(AItem, AList, i+1);
+    if i=0 then exit(false);
+    if ((i=1) or (AList[i-1]=',')) and
+      ((i>=iMax) or (AList[i+LenItem]=',')) then exit(true);
+  until false;
 end;
 
 function IsLexerListed(const AItem, AItemList: string): boolean;
@@ -263,10 +267,9 @@ end;
 function IsFilenameListedInExtensionList(const AFilename, AExtList: string): boolean;
 var
   Ext: string;
-  iMax, i: SizeInt;
 begin
-  if AExtList='*' then exit(true);
   if AExtList='' then exit(false);
+  if AExtList='*' then exit(true);
 
   Ext:= ExtractFileExt(AFileName);
   if Ext='' then exit(false);
@@ -275,17 +278,7 @@ begin
     Delete(Ext, 1, 1);
 
   if Ext='' then exit(false);
-
-  iMax:= Length(AExtList)-Length(Ext)+1; // 'aaa,bbb'
-  if iMax<1 then exit(false);
-
-  i:= 0;
-  repeat
-    i:= Pos(Ext, AExtList, i+1);
-    if i=0 then exit(false);
-    if ((i=1) or (AExtList[i-1]=',')) and
-      ((i=iMax) or (AExtList[i+Length(Ext)]=',')) then exit(true);
-  until false;
+  Result:= IsStringInCommaSeparatedList(Ext, AExtList);
 end;
 
 function STextListsFuzzyInput(const AText, AFind: string;
