@@ -7,11 +7,11 @@ categories:
 
 This is API for [CudaText](CudaText) in Python.
 
-- Module: cudatext. Constants, functions, class Editor, objects of class Editor.
-- Module: cudatext_cmd. Constants for Editor.cmd().
-- Module: cudatext_keys. Constants for on_key.
-- Module: cudax_lib. High-level functions for plugins, e.g. read/write configs.
-- Module: cudax_nodejs. Helper functions for plugins which use Node.js.
+- Module `cudatext`. Constants, functions, class Editor, objects of class Editor.
+- Module `cudatext_cmd`. Constants for `Editor.cmd()`.
+- Module `cudatext_keys`. Constants for `on_key`.
+- Module `cudax_lib`. High-level functions for plugins, e.g. read/write configs.
+- Module `cudax_nodejs`. Helper functions for plugins which use Node.js.
 
 # Event plugins
 
