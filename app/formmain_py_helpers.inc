@@ -245,7 +245,8 @@ begin
     exit;
 
   //Pascal helpers
-  if AllowPascalHelpers then
+  if AllowPascalHelpers and
+    TreeHelperInPascal(nil, CurLexer, nil) then
   begin
     Result:= DoCodetree_ApplyTreeHelperInPascal(Ed, Ed2, ATree, CurLexer);
     if Result then
