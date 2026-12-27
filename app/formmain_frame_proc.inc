@@ -383,7 +383,7 @@ begin
   Ed:= Ada.Editor;
 
   //restoring of folded state from history is here, after parsing done
-  if not TreeHelperInPascal(nil, Ada.GetLexerName, nil) then
+  if not IsLexerWithPascalTreeHelper(Ada.GetLexerName) then
     if Ed.FoldingAsStringTodo<>'' then
     begin
       Ed.FoldingAsString:= Ed.FoldingAsStringTodo;

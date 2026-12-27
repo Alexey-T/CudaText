@@ -19,6 +19,7 @@ uses
 function TreeHelperInPascal(Ed: TATSynEdit; const ALexer: string;
   Data: TATTreeHelperRecords): boolean;
 
+function IsLexerWithPascalTreeHelper(const ALexer: string): boolean;
 
 implementation
 
@@ -30,7 +31,12 @@ uses
   TreeHelper_Textile,
   TreeHelper_WikidPad;
 
-//--------------------------------------------------------------
+function IsLexerWithPascalTreeHelper(const ALexer: string): boolean;
+begin
+  Result:= TreeHelperInPascal(nil, ALexer, nil);
+end;
+
+
 function TreeHelperInPascal(Ed: TATSynEdit; const ALexer: string;
   Data: TATTreeHelperRecords): boolean;
 {

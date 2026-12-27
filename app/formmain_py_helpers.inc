@@ -246,7 +246,7 @@ begin
 
   //Pascal helpers
   if AllowPascalHelpers and
-    TreeHelperInPascal(nil, CurLexer, nil) then
+    IsLexerWithPascalTreeHelper(CurLexer) then
   begin
     Result:= DoCodetree_ApplyTreeHelperInPascal(Ed, Ed2, ATree, CurLexer);
     if Result then

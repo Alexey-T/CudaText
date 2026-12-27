@@ -4993,7 +4993,7 @@ begin
   SLexer:= Ed.AdapterForHilite.GetLexerName;
 
   //lexer is supported by tree-helpers?
-  if TreeHelperInPascal(nil, SLexer, nil) then
+  if IsLexerWithPascalTreeHelper(SLexer) then
     DoCodetree_ApplyTreeHelperInPascal(Ed, nil, nil, SLexer)
   else
   if Ed.AdapterForHilite is TATAdapterEControl then
