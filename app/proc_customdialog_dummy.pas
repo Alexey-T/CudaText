@@ -21,7 +21,6 @@ uses
   ListViewFilterEdit,
   proc_globdata,
   proc_py,
-  proc_str,
   proc_miscutils,
   proc_appvariant,
   proc_scrollbars,
@@ -214,6 +213,7 @@ implementation
 {$ifdef windows}
 uses
   Windows,
+  ATStringProc,
   proc_windows_dragfiles,
   proc_windows_droptarget;
 

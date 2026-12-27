@@ -42,7 +42,6 @@ function SRegexMatches_CssLexers(const ASubject: string; const AOptionRegex: Uni
 
 function SMatchesBeginWithTrailingDigits(const ASubject, ABegin: string): boolean;
 
-function IsStringInCommaSeparatedList(const AItem, AList: string): boolean;
 function IsLexerListed(const AItem, AItemList: string): boolean;
 function IsFilenameListedInExtensionList(const AFilename, AExtList: string): boolean;
 
@@ -222,28 +221,6 @@ begin
   until false;
 
   AWordResults.MatchesCount:= 0;
-end;
-
-function IsStringInCommaSeparatedList(const AItem, AList: string): boolean;
-var
-  LenItem, LenList, iMax, i: SizeInt;
-begin
-  LenItem:= Length(AItem);
-  LenList:= Length(AList);
-
-  if LenItem=0 then exit(true);
-  if LenList=0 then exit(false);
-
-  iMax:= LenList-LenItem+1; // 'aa,bb'
-  if iMax<1 then exit(false);
-
-  i:= 0;
-  repeat
-    i:= Pos(AItem, AList, i+1);
-    if i=0 then exit(false);
-    if ((i=1) or (AList[i-1]=',')) and
-      ((i>=iMax) or (AList[i+LenItem]=',')) then exit(true);
-  until false;
 end;
 
 function IsLexerListed(const AItem, AItemList: string): boolean;
