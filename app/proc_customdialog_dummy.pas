@@ -14,21 +14,12 @@ interface
 
 uses
   Classes, SysUtils, Controls, Graphics,
-  StdCtrls, Forms, ComCtrls, ExtCtrls, Math,
+  StdCtrls, Forms, ComCtrls, ExtCtrls,
   LCLType,
   LCLIntf,
-  ListFilterEdit,
-  ListViewFilterEdit,
-  proc_globdata,
-  proc_py,
-  proc_miscutils,
   proc_appvariant,
-  proc_scrollbars,
   ATSynEdit,
-  ATSynEdit_Gaps,
-  ATStatusBar,
-  ATListbox,
-  Markdown.CanvasRender;
+  ATSynEdit_Gaps;
 
 type
   TAppPyCommonCallback = function(
@@ -210,13 +201,25 @@ const
 
 implementation
 
-{$ifdef windows}
 uses
+  Math,
+  {$ifdef windows}
   Windows,
-  ATStringProc,
   proc_windows_dragfiles,
-  proc_windows_droptarget;
+  proc_windows_droptarget,
+  {$endif}
+  ListFilterEdit,
+  ListViewFilterEdit,
+  ATStringProc,
+  ATStatusBar,
+  ATListbox,
+  Markdown.CanvasRender,
+  proc_globdata,
+  proc_py,
+  proc_miscutils,
+  proc_scrollbars;
 
+{$ifdef windows}
 type
   // QueueAsyncCall requires a method (of object), not a free procedure.
   TAppFileDragSched = class
