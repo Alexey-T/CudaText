@@ -3450,7 +3450,16 @@ Performs action on folding ranges. Possible values of "id":
   - "staple": bool, indicates that range has 'block staple'.
   - "folded": bool, indicates that range is folded.
   - "hint": str, tooltip text, which is rendered when range is folded.
-  - "tag": int, some value attached to range. It is 255 for ranges created by CudaText command "fold selected lines".
+  - "tag": int, reason of this range, 0-based value corresponding to Pascal enum:
+
+```pascal
+  TATFoldRangeReason = (
+    FromLexer,
+    FromLexerComments,
+    FromUser,
+    FromTreeHelper
+    );
+```
 
 - FOLDING_FOLD: Folds range with given index (index in unfiltered list returned by FOLDING_ENUM). Params used: "index".
 - FOLDING_FOLD_ALL: Folds all ranges.
@@ -3467,7 +3476,7 @@ Performs action on folding ranges. Possible values of "id":
   - "item_y2": line index of range ending.
   - "item_staple" (optional): bool, indicates that range has 'block staple'.
   - "item_hint" (optional): str, hint which is shown when range is folded.
-  - "item_tag" (optional): int 8-bit, some value attached to range. It is 255 for ranges created by CudaText command "fold selected lines".
+  - "item_tag" (optional): reason of range, corresponding to 0-based Pascal enum, shown in FOLDING_ENUM.
   - "index": if it's valid range index (0-based), range inserts at this index, otherwise range appends.
 
 - FOLDING_DELETE: Deletes folding range with given index (index in unfiltered list returned by FOLDING_ENUM). Params used: "index".
@@ -6230,3 +6239,4 @@ It provides:
 - delete deprecated: GAP_MAKE_BITMAP (use bitmap_proc instead)
 - delete deprecated: IMAGE_PAINT (use CANVAS_IMAGE instead)
 - delete deprecated: IMAGE_PAINT_SIZED (use CANVAS_IMAGE_SIZED instead)
+- change: Editor.folding param "item_tag" has different meaning, now it is int index of Pascal enum
