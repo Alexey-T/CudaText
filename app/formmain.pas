@@ -4697,6 +4697,8 @@ begin
       AppLogException(E, 'FormShow: _Init_FrameFocus');
   end;
 
+  UpdateMenuHotkeys; //~15msec on Intel Core i3 3GHz
+
   try
     _Init_ShowStartupTimes;
   except
@@ -10807,7 +10809,6 @@ begin
     FNeedUpdateMenuPlugins:= false;
     UpdateMenuPlugins; //takes ~30 msec, rather slow
     UpdateMenuPlugins_Shortcuts_Work(true); //xxxxx_Work(): update hotkeys _now_, without timer
-    UpdateMenuHotkeys; //takes ~3 msec
     DoPyEvent(nil, TAppPyEvent.OnInitPluginsMenu, []);
   end;
 end;
