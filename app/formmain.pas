@@ -5113,6 +5113,8 @@ begin
       Form.List.Checked[Form.List.Count-1]:= true;
     end;
 
+    Form.btnDontSaveKeep.Enabled:= not IsNoneSessionActive;
+
     case Form.ShowModalGetEnum of
       TAppSaveTabsChoice.Cancel:
         begin
