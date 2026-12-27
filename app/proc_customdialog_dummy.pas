@@ -1381,7 +1381,7 @@ function IsEventItemListed(const SItem, SList: string): boolean;
 begin
   if SList='' then exit(false);
   if SList='*' then exit(true);
-  Result:= Pos(SSurroundByCommas(SItem), SSurroundByCommas(SList))>0;
+  Result:= IsStringInCommaSeparatedList(SItem, SList);
 end;
 
 

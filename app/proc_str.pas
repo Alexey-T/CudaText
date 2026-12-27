@@ -42,7 +42,7 @@ function SRegexMatches_CssLexers(const ASubject: string; const AOptionRegex: Uni
 
 function SMatchesBeginWithTrailingDigits(const ASubject, ABegin: string): boolean;
 
-function SSurroundByCommas(const S: string): string;
+function IsStringInCommaSeparatedList(const AItem, AItemList: string): boolean;
 function IsLexerListed(const AItem, AItemList: string): boolean;
 function IsFilenameListedInExtensionList(const AFilename, AExtList: string): boolean;
 
@@ -224,16 +224,22 @@ begin
   AWordResults.MatchesCount:= 0;
 end;
 
-function SSurroundByCommas(const S: string): string;
-var
-  NLen: SizeInt;
+function IsStringInCommaSeparatedList(const AItem, AItemList: string): boolean;
+  //
+  function SSurroundByCommas(const S: string): string;
+  var
+    NLen: SizeInt;
+  begin
+    NLen:= Length(S);
+    SetLength(Result, NLen+2);
+    Result[1]:= ',';
+    Result[Length(Result)]:= ',';
+    if NLen>0 then
+      Move(S[1], Result[2], NLen);
+  end;
+//
 begin
-  NLen:= Length(S);
-  SetLength(Result, NLen+2);
-  Result[1]:= ',';
-  Result[Length(Result)]:= ',';
-  if NLen>0 then
-    Move(S[1], Result[2], NLen);
+  Result:= Pos(SSurroundByCommas(AItem), SSurroundByCommas(AItemList))>0;
 end;
 
 function IsLexerListed(const AItem, AItemList: string): boolean;
@@ -250,7 +256,7 @@ begin
   end
   else
   begin
-    Result:= Pos(SSurroundByCommas(AItem), SSurroundByCommas(AItemList))>0;
+    Result:= IsStringInCommaSeparatedList(AItem, AItemList);
   end;
 end;
 
