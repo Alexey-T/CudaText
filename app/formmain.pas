@@ -10106,7 +10106,7 @@ begin
         end;
 
       Ed.Fold.RestorePersistentRanges;
-      Ed.Fold.ClearLineIndexer(Ed.Strings.Count);
+      Ed.Fold.ClearLineIndexer(Ed.Strings.Count, true);
       Ed.Fold.UpdateLineIndexer;
       Ed.Fold.RestoreFoldedStates;
       Ed.Update;
@@ -10114,7 +10114,7 @@ begin
       if Assigned(EdPair) then
       begin
         EdPair.Fold.RestorePersistentRanges;
-        EdPair.Fold.ClearLineIndexer(EdPair.Strings.Count);
+        EdPair.Fold.ClearLineIndexer(EdPair.Strings.Count, true);
         EdPair.Fold.UpdateLineIndexer;
         EdPair.Fold.RestoreFoldedStates;
         if EdPair.Visible then
