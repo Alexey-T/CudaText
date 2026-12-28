@@ -950,7 +950,7 @@ type
     procedure DoFileRenameEx(Frame: TEditorFrame; Ed: TATSynEdit);
     procedure DoFileRenameDialog;
     procedure DoFileExportHtml(Ed: TATSynEdit);
-    function DoFileInstallZip(const AFileName: string; out DirTarget: string;
+    function DoFileInstallZip(const AFileName: string; out ADirTarget: string;
       ASilent, AAllowUpdateAddons: boolean): boolean;
     procedure DoFileCloseAndDelete(Frame: TEditorFrame);
     procedure DoFileNew;
@@ -5018,7 +5018,7 @@ begin
   DoPyEvent(nil, TAppPyEvent.OnInitPluginsMenu, []);
 end;
 
-function TfmMain.DoFileInstallZip(const AFileName: string; out DirTarget: string;
+function TfmMain.DoFileInstallZip(const AFileName: string; out ADirTarget: string;
   ASilent, AAllowUpdateAddons: boolean): boolean;
 var
   msg: string;
@@ -5032,7 +5032,7 @@ begin
     DoOps_LexersBackupSave;
 
   DoInstallAddonFromZip(AFileName, msg,
-    Result, AddonType, DirTarget, bNeedRestart, ASilent);
+    Result, AddonType, ADirTarget, bNeedRestart, ASilent);
 
   if Result then
   begin
