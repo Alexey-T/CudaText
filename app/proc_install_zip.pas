@@ -131,10 +131,10 @@ begin
     DoLocString(msgStatusPackageDesc             , ini, 'si', 'PackageDesc');
     DoLocString(msgStatusPackageCommand          , ini, 'si', 'PackageCommand');
     DoLocString(msgStatusPackageEvents           , ini, 'si', 'PackageEvents');
-    //DoLocString(msgStatusPackageLexer            , ini, 'si', 'PackageLexer');
-    //DoLocString(msgStatusPackageLexerSettings    , ini, 'si', 'PackageLexerSett');
-    //DoLocString(msgStatusPackageAutoCompletion   , ini, 'si', 'PackageAutocompl');
-    //DoLocString(msgStatusPackageData             , ini, 'si', 'PackageData');
+    DoLocString(msgStatusPackageLexer            , ini, 'si', 'PackageLexer');
+    DoLocString(msgStatusPackageLexerSettings    , ini, 'si', 'PackageLexerSett');
+    DoLocString(msgStatusPackageAutoCompletion   , ini, 'si', 'PackageAutocompl');
+    DoLocString(msgStatusPackageData             , ini, 'si', 'PackageData');
     //DoLocString(msgStatusPackageFormatter        , ini, 'si', 'PackageFmt');
     //DoLocString(msgStatusPackageLinter           , ini, 'si', 'PackageLint');
     //DoLocString(msgStatusPackageTreeHelper       , ini, 'si', 'PackageTrHlp');

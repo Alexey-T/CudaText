@@ -1,8 +1,8 @@
 See http://wiki.freepascal.org/CudaText#How_to_make_translation
 
 2026.12.28
++ [si] PackageLexerSett PackageData
 + [se] InstallReqPlg InstallReqLex
-* delete [si] PackageLexer PackageAutocompl
 
 2026.12.24
 + [se] FindFolder OpenNoReadPerm HandleSplittedTab HandleUntitledTab LoadLexerFile FindWithoutCaret RenameFileTo LoadFileInUTF8 SetHotkey InstallOnOS TurnOffMultiLine SaveAndPkExec
