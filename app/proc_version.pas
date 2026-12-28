@@ -4,12 +4,9 @@ unit proc_version;
 
 interface
 
-uses
-  Classes, SysUtils;
-
 const
-  cAppExeVersion = '1.242.3.0';
-  cAppApiVersion = '1.0.489';
+  cAppExeVersion: string = '1.242.3.0';
+  cAppApiVersion: string = '1.0.489';
 
 implementation
 
