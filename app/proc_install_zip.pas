@@ -12,11 +12,6 @@ unit proc_install_zip;
 
 interface
 
-uses
-  Classes, SysUtils, Controls, Forms, FileUtil,
-  proc_str,
-  ec_SyntAnal;
-
 type
   TAppAddonType = (
     Unknown,
@@ -54,14 +49,20 @@ function CheckValue_OS(S: string): boolean;
 implementation
 
 uses
+  SysUtils,
+  Classes,
+  Controls,
   LCLIntf, LCLProc, LCLType,
   InterfaceBase,
   StrUtils,
   IniFiles,
+  FileUtil,
   Zipper,
   ATStringProc,
   ATStringProc_Separator,
   ATSynEdit_Keymap,
+  ec_SyntAnal,
+  proc_str,
   proc_files,
   proc_globdata,
   proc_msg,
