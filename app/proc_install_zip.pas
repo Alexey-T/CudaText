@@ -385,7 +385,7 @@ begin
       end
       else
       begin
-        MsgBox(msgCannotFindLexerFile+' '+fn_lexer, mb_ok or mb_iconerror);
+        MsgBox(msgCannotFindLexerFile+' '+fn_lexer, MB_OK or MB_ICONERROR);
         exit
       end;
 
@@ -620,7 +620,7 @@ begin
       end
       else
       begin
-        MsgBox(msgCannotFindLexerFile+' '+fn_lexer, mb_ok or mb_iconerror);
+        MsgBox(msgCannotFindLexerFile+' '+fn_lexer, MB_OK or MB_ICONERROR);
         exit
       end;
 
@@ -677,7 +677,7 @@ begin
         if an_sub<>nil then
         begin
           an.SubAnalyzers.Items[i_sub].SyntAnalyzer:= an_sub;
-          //MsgBox('Linked lexer "'+an.LexerName+'" to "'+s_lexer+'"', mb_ok or MB_ICONINFORMATION);
+          //MsgBox('Linked lexer "'+an.LexerName+'" to "'+s_lexer+'"', MB_OK or MB_ICONINFORMATION);
         end
         else
         begin
@@ -768,7 +768,7 @@ begin
   if not DirectoryExists(dir_temp) then
   begin
     if not ASilent then
-      MsgBox(msgCannotCreateDir+#10+dir_temp, MB_OK+MB_ICONERROR);
+      MsgBox(msgCannotCreateDir+#10+dir_temp, MB_OK or MB_ICONERROR);
     exit
   end;
 
@@ -785,7 +785,7 @@ begin
         if not ASilent then
           MsgBox(
             msgCannotHandleZip+#10+AFilenameZip,
-            MB_OK+MB_ICONERROR);
+            MB_OK or MB_ICONERROR);
         exit;
       end;
 
