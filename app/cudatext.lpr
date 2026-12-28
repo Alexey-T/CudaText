@@ -22,7 +22,7 @@ uses
   proc_msg, proc_windows_dragsource, proc_windows_droptarget, proc_panelhost, proc_py,
   proc_py_const, proc_scrollbars, proc_str
   {$ifdef windows}
-  , proc_windows_dragfiles
+  , proc_windows_dragfiles, proc_version
   {$endif}
   ;
 

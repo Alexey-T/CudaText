@@ -500,11 +500,8 @@ begin
     DoLocString(msgCannotReadConfig              , ini, 'se', 'ReadConf');
     DoLocString(msgCannotReloadUntitledTab       , ini, 'se', 'ReloadUntitledTab');
     DoLocString(msgCannotFindMatch               , ini, 'se', 'FindMatch');
-    DoLocString(msgCannotFindInstallInfInZip     , ini, 'se', 'FindInstallInfInZip');
     DoLocString(msgCannotFindBookmarks           , ini, 'se', 'FindBookmarks');
     DoLocString(msgCannotSetHotkey               , ini, 'se', 'SetHotkey');
-    DoLocString(msgCannotInstallAddonApi         , ini, 'se', 'AddonApi');
-    DoLocString(msgCannotInstallOnOS             , ini, 'se', 'InstallOnOS');
     DoLocString(msgCannotAutocompleteMultiCarets , ini, 'se', 'AutocompleteCarets');
     DoLocString(msgCannotTurnOffMultiLine        , ini, 'se', 'TurnOffMultiLine');
     DoLocString(msgCannotSetWrap                 , ini, 'se', 'SetWrap');
@@ -543,9 +540,6 @@ begin
     DoLocString(msgStatusUndoStopped             , ini, 'si', 'UndoStopped');
 
     DoLocString(msgConfirmSyntaxThemeSameName    , ini, 'sc', 'ThemeSyntaxSame');
-    DoLocString(msgConfirmInstallIt              , ini, 'sc', 'InstallIt');
-    DoLocString(msgConfirmHotkeyList             , ini, 'sc', 'HotkeyList');
-    DoLocString(msgConfirmOkNoHotkeys            , ini, 'sc', 'OkWithoutKeys');
     DoLocString(msgConfirmFileChangedOutside     , ini, 'sc', 'FileChangedOutside');
     DoLocString(msgConfirmFileDeletedOutside     , ini, 'sc', 'FileDeletedOutside');
     DoLocString(msgConfirmReloadIt               , ini, 'sc', 'ReloadIt');

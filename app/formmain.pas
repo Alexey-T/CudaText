@@ -1326,6 +1326,7 @@ uses
   ATStringProc_Arrays,
   LowerCanvas_FillRect,
   Markdown.Control,
+  proc_version,
   proc_mdview_control,
   Emmet,
   EmmetHelper,

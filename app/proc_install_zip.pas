@@ -62,10 +62,11 @@ uses
   ATStringProc_Separator,
   ATSynEdit_Keymap,
   ec_SyntAnal,
+  proc_version,
   proc_str,
   proc_files,
   proc_globdata,
-  proc_msg,
+  //proc_msg,
   proc_lexer_styles;
 
 var
@@ -87,10 +88,20 @@ var
   msgStatusPackagePackage: string = 'package:';
   msgStatusPackageMissedLexerMap: string = 'lexer misses themes support (.cuda-lexmap file)';
   msgStatusPluginHotkeyBusy: string = 'Note: hotkey [%s] is busy, skipped it';
+  msgCannotFindInstallInfInZip: string = 'Cannot find install.inf in zip file';
   msgCannotFindSublexerInLibrary: string = 'Cannot find linked sublexer:';
   msgCannotFindLexerFile: string = 'Cannot find lexer:';
   msgCannotHandleZip: string = 'Cannot handle zip file:';
   msgCannotCreateDir: string = 'Cannot create folder:';
+  msgCannotInstallOnOS: string = 'Cannot install add-on "%s", it requires another OS (%s)';
+  msgCannotInstallReqPlugin: string = 'Cannot install "%s", it requires missing plugin(s): %s';
+  msgCannotInstallReqLexer: string = 'Cannot install "%s", it requires missing lexer(s): %s';
+  msgCannotInstallAddonApi: string = 'Cannot install add-on "%s", it needs newer application version (API %s)';
+  msgConfirmHotkeyList: string = 'hotkeys (%d): %s';
+  msgConfirmInstallIt: string = 'Do you want to install it?';
+  msgConfirmOkNoHotkeys: string = 'OK without hotkeys';
+  msgButtonOk: string = 'OK';
+  msgButtonCancel: string = 'Cancel';
 
 
 procedure DoLocString(var AStr: string; ini: TIniFile; const ASection, AKey: string);
@@ -125,10 +136,18 @@ begin
     DoLocString(msgStatusPackageAutoCompletion   , ini, 'si', 'PackageAutocompl');
     DoLocString(msgStatusPackageMissedLexerMap   , ini, 'si', 'PackageMissLexmap');
     DoLocString(msgStatusPluginHotkeyBusy        , ini, 'si', 'PluginHotkeyBusy');
+    DoLocString(msgCannotFindInstallInfInZip     , ini, 'se', 'FindInstallInfInZip');
     DoLocString(msgCannotFindSublexerInLibrary   , ini, 'se', 'FindSublexerInLibrary');
     DoLocString(msgCannotFindLexerFile           , ini, 'se', 'FindLexerFile');
     DoLocString(msgCannotHandleZip               , ini, 'se', 'HandleZip');
     DoLocString(msgCannotCreateDir               , ini, 'se', 'CreateDir');
+    DoLocString(msgCannotInstallOnOS             , ini, 'se', 'InstallOnOS');
+    DoLocString(msgCannotInstallAddonApi         , ini, 'se', 'AddonApi');
+    DoLocString(msgConfirmHotkeyList             , ini, 'sc', 'HotkeyList');
+    DoLocString(msgConfirmInstallIt              , ini, 'sc', 'InstallIt');
+    DoLocString(msgConfirmOkNoHotkeys            , ini, 'sc', 'OkWithoutKeys');
+    DoLocString(msgButtonOk,     ini, 'ui', 'b_ok');
+    DoLocString(msgButtonCancel, ini, 'ui', 'b_can');
   finally
     FreeAndNil(ini);
   end;
@@ -896,7 +915,7 @@ begin
         end;
         Buttons.DefaultButton:= Buttons.Items[0];
 
-        case AskUser(msgTitle, s_msgbox, idDialogConfirm, Buttons, 0) of
+        case AskUser('CudaText', s_msgbox, idDialogConfirm, Buttons, 0) of
           mrOk:
             bAllowHotkeys:= true;
           mrNo:

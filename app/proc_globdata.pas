@@ -1375,6 +1375,7 @@ uses
   ATSynEdit_LineParts,
   ATSynEdit_Adapter_EControl,
   ec_syntax_format,
+  proc_version,
   proc_files,
   proc_colors,
   proc_lexer_styles;

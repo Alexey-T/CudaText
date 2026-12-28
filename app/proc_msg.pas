@@ -16,10 +16,6 @@ uses
   ATBinHex;
 
 const
-  cAppExeVersion = '1.242.3.0';
-  cAppApiVersion = '1.0.489';
-
-const
   cOptionSystemSuffix =
     {$ifdef windows} '' {$endif}
     {$ifdef linux} '__linux' {$endif}
@@ -218,13 +214,8 @@ const
   msgCannotReadConfig: string = 'Cannot parse config:';
   msgCannotReloadUntitledTab: string = 'Cannot reopen untitled tab';
   msgCannotFindMatch: string = 'Cannot find';
-  msgCannotFindInstallInfInZip: string = 'Cannot find install.inf in zip file';
   msgCannotFindBookmarks: string = 'Cannot find bookmarks in text';
   msgCannotSetHotkey: string = 'Cannot set hotkey for this item';
-  msgCannotInstallAddonApi: string = 'Cannot install add-on "%s", it needs newer application version (API %s)';
-  msgCannotInstallOnOS: string = 'Cannot install add-on "%s", it requires another OS (%s)';
-  msgCannotInstallReqPlugin: string = 'Cannot install "%s", it requires missing plugin(s): %s';
-  msgCannotInstallReqLexer: string = 'Cannot install "%s", it requires missing lexer(s): %s';
   msgCannotAutocompleteMultiCarets: string = 'Cannot auto-complete with multi-carets';
   msgCannotTurnOffMultiLine: string = 'Remove line breaks to turn off multi-line input';
   msgCannotSetWrap: string = 'Cannot set word-wrap mode. Line count %d is bigger than value of option "wrap_enabled_max_lines": %d.';
@@ -296,10 +287,7 @@ const
   msgStatusUndoStopped: string = 'Undo was stopped at line %s, see option "max_line_len_for_undo": %d (click to hide)';
 
   msgConfirmHotkeyBusy: string = 'Hotkey is already occupied by command:'#10'%s'#10#10'Overwrite it?';
-  msgConfirmHotkeyList: string = 'hotkeys (%d): %s';
-  msgConfirmOkNoHotkeys: string = 'OK without hotkeys';
   msgConfirmSyntaxThemeSameName: string = 'Syntax theme exists, with the same name as UI theme. Do you want to apply it too?';
-  msgConfirmInstallIt: string = 'Do you want to install it?';
   msgConfirmFileChangedOutside: string = 'File was changed outside:';
   msgConfirmFileDeletedOutside: string = 'File was deleted outside:';
   msgConfirmReloadIt: string = 'Reopen it?';
