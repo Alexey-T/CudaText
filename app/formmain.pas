@@ -5021,8 +5021,8 @@ end;
 function TfmMain.DoFileInstallZip(const AFileName: string; out ADirTarget: string;
   ASilent, AAllowUpdateAddons: boolean): boolean;
 var
-  msg: string;
-  AddonType: TAppAddonType;
+  SReport: string;
+  Typ: TAppAddonType;
   bKeepFrameLexers: boolean;
   bNeedRestart: boolean;
 begin
@@ -5031,12 +5031,12 @@ begin
   if bKeepFrameLexers then
     DoOps_LexersBackupSave;
 
-  DoInstallAddonFromZip(AFileName, msg,
-    Result, AddonType, ADirTarget, bNeedRestart, ASilent);
+  DoInstallAddonFromZip(AFileName, SReport,
+    Result, Typ, ADirTarget, bNeedRestart, ASilent);
 
   if Result then
   begin
-    case AddonType of
+    case Typ of
       TAppAddonType.Lexer,
       TAppAddonType.LexerLite:
         begin
@@ -5052,7 +5052,7 @@ begin
     end;
 
     if not ASilent then
-      DoDialogAddonInstalledReport(msg, bNeedRestart);
+      DoDialogAddonInstalledReport(SReport, bNeedRestart);
   end;
 
   if bKeepFrameLexers then
