@@ -208,11 +208,8 @@ const
   msgCannotHandleSplittedTab: string = 'Cannot handle the splitted UI-tab';
   msgCannotHandleUntitledTab: string = 'Cannot handle the untitled document';
   msgCannotFindLexerInLibrary: string = 'Cannot find lexer in library:';
-  msgCannotFindLexerFile: string = 'Cannot find lexer:';
   msgCannotLoadLexerFile: string = 'Cannot load lexer:';
-  msgCannotFindSublexerInLibrary: string = 'Cannot find linked sublexer:';
   msgCannotFindWithoutCaret: string = 'Cannot find/replace without caret';
-  msgCannotCreateDir: string = 'Cannot create folder:';
   msgCannotSaveFile: string = 'Cannot save file:';
   msgCannotSaveFileWithEnc: string = 'Could not save file because encoding "%s" cannot handle Unicode text. Program has saved file in UTF-8 encoding.';
   msgCannotSaveUserConf: string = 'Cannot save user config (read only?)';
@@ -223,7 +220,6 @@ const
   msgCannotFindMatch: string = 'Cannot find';
   msgCannotFindInstallInfInZip: string = 'Cannot find install.inf in zip file';
   msgCannotFindBookmarks: string = 'Cannot find bookmarks in text';
-  msgCannotHandleZip: string = 'Cannot handle zip file:';
   msgCannotSetHotkey: string = 'Cannot set hotkey for this item';
   msgCannotInstallAddonApi: string = 'Cannot install add-on "%s", it needs newer application version (API %s)';
   msgCannotInstallOnOS: string = 'Cannot install add-on "%s", it requires another OS (%s)';
@@ -267,25 +263,7 @@ const
 
   msgStatusSavedTempFile: string = 'Saved to a temporary file:';
   msgStatusSaveIsIgnored: string = '"Save" command ignored (file is not modified yet)';
-  msgStatusPluginHotkeyBusy: string = 'Note: hotkey [%s] is busy, skipped it';
   msgStatusSyntaxThemesOff: string = 'Syntax themes are turned off by option "ui_lexer_themes": false. So the following dialog will have no effect. To customize styles, use "Lexer properties" dialog.';
-  msgStatusIncorrectInstallInfInZip: string = 'Incorrect install.inf in zip';
-  msgStatusUnsupportedAddonType: string = 'Unsupported add-on type:';
-  msgStatusPackageContains: string = 'This package contains:';
-  msgStatusPackageName: string = 'name:';
-  msgStatusPackageType: string = 'type:';
-  msgStatusPackageDesc: string = 'description:';
-  msgStatusPackageCommand: string = 'command:';
-  msgStatusPackageEvents: string = 'events:';
-  msgStatusPackageLexer: string = 'lexer:';
-  msgStatusPackageLexerSettings: string = 'lexer settings:';
-  msgStatusPackageAutoCompletion: string = 'static auto-completion:';
-  msgStatusPackageData: string = 'data:';
-  msgStatusPackageFormatter: string = 'formatter:';
-  msgStatusPackageLinter: string = 'linter:';
-  msgStatusPackageTreeHelper: string = 'tree-helper:';
-  msgStatusPackagePackage: string = 'package:';
-  msgStatusPackageMissedLexerMap: string = 'lexer misses themes support (.cuda-lexmap file)';
   msgStatusCommandOnlyForLexers: string = 'Command is only for lexer(s):';
   msgStatusOpenedBrowser: string = 'Opened browser';
   msgStatusCopiedLink: string = 'Copied link';

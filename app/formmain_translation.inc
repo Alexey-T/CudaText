@@ -490,11 +490,8 @@ begin
     DoLocString(msgCannotHandleSplittedTab       , ini, 'se', 'HandleSplittedTab');
     DoLocString(msgCannotHandleUntitledTab       , ini, 'se', 'HandleUntitledTab');
     DoLocString(msgCannotFindLexerInLibrary      , ini, 'se', 'FindLexerInLibrary');
-    DoLocString(msgCannotFindLexerFile           , ini, 'se', 'FindLexerFile');
     DoLocString(msgCannotLoadLexerFile           , ini, 'se', 'LoadLexerFile');
-    DoLocString(msgCannotFindSublexerInLibrary   , ini, 'se', 'FindSublexerInLibrary');
     DoLocString(msgCannotFindWithoutCaret        , ini, 'se', 'FindWithoutCaret');
-    DoLocString(msgCannotCreateDir               , ini, 'se', 'CreateDir');
     DoLocString(msgCannotSaveFile                , ini, 'se', 'SaveFile');
     DoLocString(msgCannotSaveFileWithEnc         , ini, 'se', 'SaveWithEnc');
     DoLocString(msgCannotSaveUserConf            , ini, 'se', 'SaveUserConf');
@@ -505,7 +502,6 @@ begin
     DoLocString(msgCannotFindMatch               , ini, 'se', 'FindMatch');
     DoLocString(msgCannotFindInstallInfInZip     , ini, 'se', 'FindInstallInfInZip');
     DoLocString(msgCannotFindBookmarks           , ini, 'se', 'FindBookmarks');
-    DoLocString(msgCannotHandleZip               , ini, 'se', 'HandleZip');
     DoLocString(msgCannotSetHotkey               , ini, 'se', 'SetHotkey');
     DoLocString(msgCannotInstallAddonApi         , ini, 'se', 'AddonApi');
     DoLocString(msgCannotInstallOnOS             , ini, 'se', 'InstallOnOS');
@@ -516,19 +512,7 @@ begin
 
     DoLocString(msgCmdPaletteCaption             , ini, 'si', 'CmdPalette');
     DoLocString(msgStatusChangedLinesCount       , ini, 'si', 'ChangedLineCount');
-    DoLocString(msgStatusPluginHotkeyBusy        , ini, 'si', 'PluginHotkeyBusy');
     DoLocString(msgStatusSyntaxThemesOff         , ini, 'si', 'SyntaxThemesOff');
-    DoLocString(msgStatusIncorrectInstallInfInZip, ini, 'si', 'IncorrectInstallInfInZip');
-    DoLocString(msgStatusUnsupportedAddonType    , ini, 'si', 'UnsupportedAddonType');
-    DoLocString(msgStatusPackageContains         , ini, 'si', 'PackageContains');
-    DoLocString(msgStatusPackageName             , ini, 'si', 'PackageName');
-    DoLocString(msgStatusPackageType             , ini, 'si', 'PackageType');
-    DoLocString(msgStatusPackageDesc             , ini, 'si', 'PackageDesc');
-    DoLocString(msgStatusPackageCommand          , ini, 'si', 'PackageCommand');
-    DoLocString(msgStatusPackageEvents           , ini, 'si', 'PackageEvents');
-    DoLocString(msgStatusPackageLexer            , ini, 'si', 'PackageLexer');
-    DoLocString(msgStatusPackageAutoCompletion   , ini, 'si', 'PackageAutocompl');
-    DoLocString(msgStatusPackageMissedLexerMap   , ini, 'si', 'PackageMissLexmap');
     DoLocString(msgStatusCommandOnlyForLexers    , ini, 'si', 'CommandOnlyForLexers');
     DoLocString(msgStatusOpenedBrowser           , ini, 'si', 'OpenedBrowser');
     DoLocString(msgStatusCopiedLink              , ini, 'si', 'CopiedLink');

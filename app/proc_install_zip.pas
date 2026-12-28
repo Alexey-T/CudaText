@@ -67,6 +67,71 @@ uses
   proc_msg,
   proc_lexer_styles;
 
+var
+  msgStatusIncorrectInstallInfInZip: string = 'Incorrect install.inf in zip';
+  msgStatusUnsupportedAddonType: string = 'Unsupported add-on type:';
+  msgStatusPackageContains: string = 'This package contains:';
+  msgStatusPackageName: string = 'name:';
+  msgStatusPackageType: string = 'type:';
+  msgStatusPackageDesc: string = 'description:';
+  msgStatusPackageCommand: string = 'command:';
+  msgStatusPackageEvents: string = 'events:';
+  msgStatusPackageLexer: string = 'lexer:';
+  msgStatusPackageLexerSettings: string = 'lexer settings:';
+  msgStatusPackageAutoCompletion: string = 'static auto-completion:';
+  msgStatusPackageData: string = 'data:';
+  msgStatusPackageFormatter: string = 'formatter:';
+  msgStatusPackageLinter: string = 'linter:';
+  msgStatusPackageTreeHelper: string = 'tree-helper:';
+  msgStatusPackagePackage: string = 'package:';
+  msgStatusPackageMissedLexerMap: string = 'lexer misses themes support (.cuda-lexmap file)';
+  msgStatusPluginHotkeyBusy: string = 'Note: hotkey [%s] is busy, skipped it';
+  msgCannotFindSublexerInLibrary: string = 'Cannot find linked sublexer:';
+  msgCannotFindLexerFile: string = 'Cannot find lexer:';
+  msgCannotHandleZip: string = 'Cannot handle zip file:';
+  msgCannotCreateDir: string = 'Cannot create folder:';
+
+
+procedure DoLocString(var AStr: string; ini: TIniFile; const ASection, AKey: string);
+begin
+  AStr:= ini.ReadString(ASection, AKey, AStr);
+end;
+
+var
+  _LastLocalizeFilename: string = '';
+
+procedure LocalizeZipInstallerMessages;
+var
+  fn: string;
+  ini: TIniFile;
+begin
+  fn:= AppFile_Language;
+  if fn=_LastLocalizeFilename then exit;
+  _LastLocalizeFilename:= fn;
+  if not FileExists(fn) then exit;
+
+  ini:= TIniFile.Create(fn);
+  try
+    DoLocString(msgStatusIncorrectInstallInfInZip, ini, 'si', 'IncorrectInstallInfInZip');
+    DoLocString(msgStatusUnsupportedAddonType    , ini, 'si', 'UnsupportedAddonType');
+    DoLocString(msgStatusPackageContains         , ini, 'si', 'PackageContains');
+    DoLocString(msgStatusPackageName             , ini, 'si', 'PackageName');
+    DoLocString(msgStatusPackageType             , ini, 'si', 'PackageType');
+    DoLocString(msgStatusPackageDesc             , ini, 'si', 'PackageDesc');
+    DoLocString(msgStatusPackageCommand          , ini, 'si', 'PackageCommand');
+    DoLocString(msgStatusPackageEvents           , ini, 'si', 'PackageEvents');
+    DoLocString(msgStatusPackageLexer            , ini, 'si', 'PackageLexer');
+    DoLocString(msgStatusPackageAutoCompletion   , ini, 'si', 'PackageAutocompl');
+    DoLocString(msgStatusPackageMissedLexerMap   , ini, 'si', 'PackageMissLexmap');
+    DoLocString(msgStatusPluginHotkeyBusy        , ini, 'si', 'PluginHotkeyBusy');
+    DoLocString(msgCannotFindSublexerInLibrary   , ini, 'se', 'FindSublexerInLibrary');
+    DoLocString(msgCannotFindLexerFile           , ini, 'se', 'FindLexerFile');
+    DoLocString(msgCannotHandleZip               , ini, 'se', 'HandleZip');
+    DoLocString(msgCannotCreateDir               , ini, 'se', 'CreateDir');
+  finally
+    FreeAndNil(ini);
+  end;
+end;
 
 function CheckValue_ReqPlugin(const AText: string): boolean;
 var
@@ -667,6 +732,8 @@ begin
   AAddonType:= TAppAddonType.Unknown;
   ADirTarget:= '';
   ANeedRestart:= false;
+
+  LocalizeZipInstallerMessages;
 
   dir_temp:= GetTempDirCounted;
   if not DirectoryExists(dir_temp) then
