@@ -283,6 +283,7 @@ const
   msgStatusPackageData: string = 'data:';
   msgStatusPackageFormatter: string = 'formatter:';
   msgStatusPackageLinter: string = 'linter:';
+  msgStatusPackageTreeHelper: string = 'tree-helper:';
   msgStatusPackagePackage: string = 'package:';
   msgStatusPackageMissedLexerMap: string = 'lexer misses themes support (.cuda-lexmap file)';
   msgStatusCommandOnlyForLexers: string = 'Command is only for lexer(s):';

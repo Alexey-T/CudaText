@@ -407,8 +407,14 @@ begin
     begin
       if SMatchesBeginWithTrailingDigits(ini_section, 'fmt') then
       begin
-        s_caption:= ini.ReadString(ini_section, 'caption', '');
+        s_caption:= ini.ReadString(ini_section, 'caption', '?');
         AReport+= msgStatusPackageFormatter+' '+s_caption+#10;
+      end
+      else
+      if SMatchesBeginWithTrailingDigits(ini_section, 'treehelper') then
+      begin
+        s_caption:= ini.ReadString(ini_section, 'lexers', '?');
+        AReport+= msgStatusPackageTreeHelper+' '+s_caption+#10;
       end
       else
       if SMatchesBeginWithTrailingDigits(ini_section, 'item') then
