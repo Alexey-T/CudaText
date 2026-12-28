@@ -5,7 +5,7 @@ unit proc_version;
 interface
 
 const
-  cAppExeVersion: string = '1.242.3.0';
+  cAppExeVersion: string = '1.242.3.1';
   cAppApiVersion: string = '1.0.489';
 
 implementation
