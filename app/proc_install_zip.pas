@@ -50,10 +50,10 @@ implementation
 
 uses
   SysUtils,
-  Classes,
-  Controls,
   LCLIntf, LCLProc, LCLType,
   InterfaceBase,
+  Classes,
+  Controls,
   StrUtils,
   IniFiles,
   FileUtil,
@@ -66,7 +66,6 @@ uses
   proc_str,
   proc_files,
   proc_globdata,
-  //proc_msg,
   proc_lexer_styles;
 
 var
