@@ -3,6 +3,7 @@ object fmLog: TfmLog
   Height = 303
   Top = 360
   Width = 594
+  ActiveControl = ListBox1
   BorderIcons = [biSystemMenu, biMaximize]
   Caption = 'Log'
   ClientHeight = 303
@@ -28,7 +29,7 @@ object fmLog: TfmLog
     CloseButton.DefaultCaption = True
     CancelButton.Name = 'CancelButton'
     CancelButton.DefaultCaption = True
-    TabOrder = 0
+    TabOrder = 2
     ShowButtons = [pbOK]
     ShowBevel = False
   end
@@ -55,6 +56,6 @@ object fmLog: TfmLog
     BorderSpacing.Around = 6
     ItemHeight = 0
     ScrollWidth = 580
-    TabOrder = 2
+    TabOrder = 0
   end
 end

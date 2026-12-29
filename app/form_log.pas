@@ -75,7 +75,6 @@ begin
   UpdateFormOnTop(Self);
   UpdateScrollWidth;
   PanelInfo.Caption:= MsgPackageNeedsRestart;
-  ButtonPanel1.OKButton.SetFocus;
 end;
 
 procedure TfmLog.FormCreate(Sender: TObject);
