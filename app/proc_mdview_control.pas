@@ -8,8 +8,22 @@
 
     App-side only: the vendored markdown component files in comp/ stay
     unmodified, pristine copies of Lazarus components/markdown
-    (lazmarkdown). Design follows badrelmers/CudaText branch 'laz_markd'
-    (app/proc_markdown_hilite.pas), adapted to the upstream component:
+    (lazmarkdown), except two small local patches needed for acceptable
+    load/resize speed (kept minimal, candidates to propose upstream):
+      - comp/markdown.canvasrender.pp: text-height cache per font style
+        (height does not depend on the text), and an optional clip band
+        parameter of DrawLayout so long documents don't paint offscreen rows;
+      - comp/markdown.control.pas: skip the redundant full relayout when
+        ClientWidth changed only because the vertical scrollbar appeared,
+        and pass the visible band to DrawLayout.
+    Design follows badrelmers/CudaText branch 'laz_markd'
+    (app/proc_markdown_hilite.pas), adapted to the upstream component.
+    Upstream lazmarkdown has since added a generic hook for code
+    highlighting (comp/markdown.codehighlight.pas: TMarkdownCodeHighlighter,
+    TMarkdownRenderer.CodeHighlight/HighlightCodeBlock), but the canvas
+    renderer does not consume it yet; migrating this EControl-based
+    highlighter onto that hook is the natural follow-up. Until then the
+    block-renderer subclass below stays the integration point.
       - block renderer subclass registered via RegisterRenderer()
       - the component's own WrapCodeBlocks/LayoutCharWrapped machinery
         takes care of wrapping fenced code lines since Lazarus fixed the
@@ -116,14 +130,29 @@ uses
   proc_globdata,
   form_lexer_stylemap;
 
+const
+  // Number of tokenized code blocks kept in the cache. Layout is
+  // recalculated on every resize / scrollbar change / repaint, the lexer
+  // must not run again for those.
+  MdHighlightCacheMax = 64;
+
+type
+  TMdHighlightCacheEntry = record
+    Info: utf8string;
+    Code: utf8string;
+    Ok: boolean;
+    Segments: TCudaMdLineSegments;
+  end;
+
 var
   GSection: TCriticalSection = nil;
 
-  // cache of the last tokenized code block
-  GCachedInfo: utf8string = '';
-  GCachedCode: utf8string = '';
-  GCachedOk: boolean = false;
-  GCachedSegments: TCudaMdLineSegments;
+  // ring cache of tokenized code blocks: keyed by (info, code), filled in
+  // MdView_HighlightCodeBlock, consulted on every code block render
+  GHighlightCache: array[0..MdHighlightCacheMax-1] of TMdHighlightCacheEntry;
+  GHighlightCacheCount: integer = 0;
+  GHighlightCacheNext: integer = 0;
+
   GLastPaintedRuns: array of TCudaMdPaintedRun;
 
 procedure MdView_DebugCaptureRun(ALine: integer; const AText: utf8string;
@@ -225,6 +254,96 @@ begin
     Result:= 1; // truncated sequence: take it byte-wise
 end;
 
+{ Width cache for the code-line chunker. The chunker needs the width of
+  EVERY character of the code (to wrap lines at the right pixel); a canvas
+  measure call per character is what made highlighted code blocks expensive
+  to lay out. Character widths don't change between calls for the same
+  font/size/style: cache them. Values are filled by the very same
+  MeasureTextWidth call the per-character loop used to make, so the wrap
+  decisions are identical, only the number of canvas calls drops.
+  UI-thread only (runs inside layout/paint). }
+
+type
+  TMdWideCharWidth = record
+    StyleIdx: integer;   // 0..15, index of the TFontStyles set
+    Ch: utf8string;       // one UTF-8 codepoint
+    W: integer;
+  end;
+
+var
+  // font/size the cache was filled for; empty = never filled
+  GChunkWFont: utf8string = '';
+  // widths of 1-byte codepoints: GChunkW[style, charcode]; -1 = not measured
+  GChunkW: array[0..15, 0..127] of integer;
+  // widths of multi-byte codepoints (rare in code): linear list
+  GChunkWWide: array of TMdWideCharWidth;
+
+function MdView_StyleIdx(const S: TFontStyles): integer; inline;
+begin
+  Result:= 0;
+  if fsBold in S then Inc(Result, 1);
+  if fsItalic in S then Inc(Result, 2);
+  if fsStrikeOut in S then Inc(Result, 4);
+  if fsUnderline in S then Inc(Result, 8);
+end;
+
+function MdView_IdxToStyle(aIdx: integer): TFontStyles; inline;
+begin
+  Result:= [];
+  if aIdx and 1 <> 0 then Include(Result, fsBold);
+  if aIdx and 2 <> 0 then Include(Result, fsItalic);
+  if aIdx and 4 <> 0 then Include(Result, fsStrikeOut);
+  if aIdx and 8 <> 0 then Include(Result, fsUnderline);
+end;
+
+procedure MdView_ChunkWCacheReset(const aFontKey: utf8string);
+var
+  st, ch: integer;
+begin
+  for st:= 0 to 15 do
+    for ch:= 0 to 127 do
+      GChunkW[st, ch]:= -1;
+  SetLength(GChunkWWide, 0);
+  GChunkWFont:= aFontKey;
+end;
+
+function MdView_CharWidth(aRenderer: TMarkdownCanvasRenderer; aCanvas: TCanvas;
+  aStyleIdx: integer; const aChar: utf8string): integer;
+var
+  Vis: TMarkdownCanvasRendererAccess absolute aRenderer;
+  FontKey: utf8string;
+  B: Byte;
+  i: integer;
+begin
+  FontKey:= aRenderer.MonoFontName+'#'+IntToStr(aRenderer.BaseFontSize);
+  if GChunkWFont<>FontKey then
+    MdView_ChunkWCacheReset(FontKey);
+  B:= Byte(aChar[1]);
+  if Length(aChar)=1 then
+    begin
+    Result:= GChunkW[aStyleIdx, B];
+    if Result<0 then
+      begin
+      Result:= Vis.MeasureTextWidth(aCanvas, aChar,
+        aRenderer.BaseFontSize, MdView_IdxToStyle(aStyleIdx), [fcMono, fcFencedCode]);
+      GChunkW[aStyleIdx, B]:= Result;
+      end;
+    exit;
+    end;
+  for i:= 0 to High(GChunkWWide) do
+    if (GChunkWWide[i].StyleIdx=aStyleIdx) and (GChunkWWide[i].Ch=aChar) then
+      exit(GChunkWWide[i].W);
+  Result:= Vis.MeasureTextWidth(aCanvas, aChar,
+    aRenderer.BaseFontSize, MdView_IdxToStyle(aStyleIdx), [fcMono, fcFencedCode]);
+  if Length(GChunkWWide)>=128 then
+    SetLength(GChunkWWide, 0);
+  i:= Length(GChunkWWide);
+  SetLength(GChunkWWide, i+1);
+  GChunkWWide[i].StyleIdx:= aStyleIdx;
+  GChunkWWide[i].Ch:= aChar;
+  GChunkWWide[i].W:= Result;
+end;
+
 function MdView_ChunkSegments(const aSegs: TCudaMdSegmentList;
   aRenderer: TMarkdownCanvasRenderer; aCanvas: TCanvas): TCudaMdChunkArray;
 var
@@ -233,6 +352,7 @@ var
   ChunkColor: TColor;
   ChunkStyles: TFontStyles;
   ChunkW, W, Room: integer;
+  SegStyleIdx: integer;
   i, P, L, N: integer;
 begin
   Result:= nil;
@@ -243,14 +363,16 @@ begin
   Room:= Vis.Layout.MaxWidth - (Vis.Layout.CurrentIndent + Vis.Layout.LineX);
   for i:= 0 to Length(aSegs)-1 do
   begin
+    // the style is constant inside one segment: resolve the cache index once
+    SegStyleIdx:= MdView_StyleIdx(aSegs[i].Styles);
     P:= 1;
     while P<=Length(aSegs[i].Text) do
     begin
       L:= MdView_NextUTF8LenAt(aSegs[i].Text, P);
       if L<=0 then
         L:= 1;
-      W:= Vis.MeasureTextWidth(aCanvas, Copy(aSegs[i].Text, P, L),
-        aRenderer.BaseFontSize, aSegs[i].Styles, [fcMono, fcFencedCode]);
+      W:= MdView_CharWidth(aRenderer, aCanvas, SegStyleIdx,
+        Copy(aSegs[i].Text, P, L));
       if (W>Room) and (Chunk<>'') then
       begin
         // this character does not fit the row anymore: close the row.
@@ -648,26 +770,33 @@ function MdView_HighlightCodeBlock(const aInfo: utf8string;
   const aCode: utf8string): TCudaMdLineSegments;
 var
   An: TecSyntAnalyzer;
+  Segments: TCudaMdLineSegments;
+  i: integer;
 begin
   if GSection=nil then
     GSection:= TCriticalSection.Create;
 
   GSection.Enter;
   try
-    if GCachedOk and (GCachedInfo=aInfo) and (GCachedCode=aCode) then
-      exit(GCachedSegments); // hits the copy-out in the caller
+    for i:= 0 to GHighlightCacheCount-1 do
+      if GHighlightCache[i].Ok
+        and (GHighlightCache[i].Info=aInfo)
+        and (GHighlightCache[i].Code=aCode) then
+        exit(GHighlightCache[i].Segments); // hits the copy-out in the caller
 
-    SetLength(GCachedSegments, 0);
-    GCachedOk:= false;
-    GCachedInfo:= aInfo;
-    GCachedCode:= aCode;
-
+    SetLength(Segments, 0);
     An:= MdView_FindLexer(aInfo);
     if An<>nil then
-      MdView_TokenizeToSegments(An, aCode, GCachedSegments);
+      MdView_TokenizeToSegments(An, aCode, Segments);
     //cache also the negative result, to not search for the lexer again
-    GCachedOk:= true;
-    Result:= GCachedSegments;
+    if GHighlightCacheCount<MdHighlightCacheMax then
+      Inc(GHighlightCacheCount);
+    GHighlightCache[GHighlightCacheNext].Info:= aInfo;
+    GHighlightCache[GHighlightCacheNext].Code:= aCode;
+    GHighlightCache[GHighlightCacheNext].Ok:= true;
+    GHighlightCache[GHighlightCacheNext].Segments:= Segments;
+    GHighlightCacheNext:= (GHighlightCacheNext+1) mod MdHighlightCacheMax;
+    Result:= Segments;
   finally
     GSection.Leave;
   end;

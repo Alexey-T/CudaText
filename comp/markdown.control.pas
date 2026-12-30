@@ -725,7 +725,19 @@ procedure TCustomMarkdownControl.Resize;
 begin
   inherited Resize;
   if ClientWidth<>FLastClientWidth then
-    CalcLayout;
+    // When the vertical scrollbar appears, ClientWidth shrinks to exactly
+    // FLastCalcClientWidth, the width the current layout was already
+    // calculated at (CalcLayout reserves the scrollbar width in that case).
+    // The existing layout is correct then, a full recalculation is not needed.
+    if ClientWidth=FLastCalcClientWidth then
+      begin
+      FLastClientWidth:=ClientWidth;
+      FScrollbarsNeedUpdate:=true;
+      UpdateScrollBars;
+      Invalidate;
+      end
+    else
+      CalcLayout;
 end;
 
 procedure TCustomMarkdownControl.ScrollView(DeltaX, DeltaY: Integer);
@@ -966,7 +978,10 @@ begin
   if (FCalculatedWidth>0) and (FCalculatedHeight>0) then
     begin
     FRenderer.BGColor:=GetColorResolvingParent;
-    FRenderer.DrawLayout(Canvas,-ScrolledLeft,-ScrolledTop);
+    // Draw only the visible band of the layout: the document can be
+    // hundreds of screens tall, drawing every item is wasted work.
+    FRenderer.DrawLayout(Canvas,-ScrolledLeft,-ScrolledTop,
+                         ScrolledTop,ScrolledTop+ClientHeight);
     end;
 end;
 

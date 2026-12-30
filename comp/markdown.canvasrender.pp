@@ -160,6 +160,15 @@ type
     Ascent : LongInt;
   end;
 
+  // Text height does not depend on the text (ExtendHeight covers the full
+  // ascent and descent), it is a function of the font only: cache it.
+  THeightCacheEntry = record
+    Mono : Boolean;
+    Size : LongInt;
+    Style : TFontStyles;
+    Height : LongInt;
+  end;
+
   TLayoutLists = record
     Items: TLayoutItemList;
     LinkRects: TLinkHitRectList;
@@ -224,6 +233,7 @@ type
     FTableCellPaddingY: Integer;
     FBaseLineHeight: LongInt;
     FAscentCache: array of TAscentCacheEntry;
+    FHeightCache: array of THeightCacheEntry;
     procedure SetBaseDir(const aValue: string);
   Protected
     // Selection methods
@@ -311,7 +321,10 @@ type
     procedure RenderDocument(aDocument: TMarkdownDocument); override;
     procedure CalculateLayout(const aCanvas: TCanvas; const aMaxWidth: LongInt; out aContentWidth: LongInt;
       out aContentHeight: LongInt);
-    procedure DrawLayout(const aCanvas: TCanvas; const aLeftPosition, aTopPosition: LongInt);
+    // aClipTop/aClipBottom (both 0 = draw everything) limit drawing to the
+    // vertical band [aClipTop, aClipBottom) in layout coordinates.
+    procedure DrawLayout(const aCanvas: TCanvas; const aLeftPosition, aTopPosition: LongInt;
+      const aClipTop: LongInt = 0; const aClipBottom: LongInt = 0);
     function HitTestLink(const aX, aY: LongInt; out aHref: utf8string): boolean;
 
     // Selection methods
@@ -1245,12 +1258,31 @@ end;
 procedure TMarkdownCanvasRenderer.MeasureText(const aCanvas: TCanvas; const aText: utf8string;
   const aFontSize: LongInt; const aFontStyle: TFontStyles; const aContext : TFontContext;
   out aWidth, aHeight: LongInt);
+
+var
+  lMono: Boolean;
+  I: Integer;
+
 begin
   if length(aText)>0 then
   begin
     ApplyFont(aCanvas, aFontSize, aFontStyle, aContext);
     aWidth:=aCanvas.TextWidth(aText);
+    lMono:=fcMono in aContext;
+    for I:=0 to Length(FHeightCache)-1 do
+      with FHeightCache[I] do
+        if (Mono=lMono) and (Size=aFontSize) and (Style=aFontStyle) then
+          begin
+          aHeight:=Height;
+          exit;
+          end;
     aHeight:=aCanvas.TextHeight(aText + ExtendHeight);
+    I:=Length(FHeightCache);
+    SetLength(FHeightCache,I+1);
+    FHeightCache[I].Mono:=lMono;
+    FHeightCache[I].Size:=aFontSize;
+    FHeightCache[I].Style:=aFontStyle;
+    FHeightCache[I].Height:=aHeight;
   end
   else
   begin
@@ -1605,6 +1637,7 @@ begin
     end;
   fCanvas:=aCanvas;
   SetLength(FAscentCache,0);
+  SetLength(FHeightCache,0);
   if FBlockQuoteIndent<>0 then
     FCalculatedBlockQuoteIndent:=FBlockQuoteIndent
   else
@@ -1704,7 +1737,8 @@ begin
  end;
 end;
 
-procedure TMarkdownCanvasRenderer.DrawLayout(const aCanvas: TCanvas; const aLeftPosition, aTopPosition: LongInt);
+procedure TMarkdownCanvasRenderer.DrawLayout(const aCanvas: TCanvas; const aLeftPosition, aTopPosition: LongInt;
+  const aClipTop: LongInt; const aClipBottom: LongInt);
 var
   Index: LongInt;
   Item: TLayoutItem;
@@ -1722,6 +1756,16 @@ begin
   Index:=0;
   while Index<FLists.Items.Count do
     begin
+    // Skip items fully outside the requested vertical band
+    if (aClipBottom>aClipTop) then
+      begin
+      Item:=FLists.Items[Index];
+      if (Item.Y+Item.Height<=aClipTop) or (Item.Y>=aClipBottom) then
+        begin
+        Inc(Index);
+        Continue;
+        end;
+      end;
     OldStyle:=aCanvas.Font.Style;
     OldSize:=aCanvas.Font.Size;
     OldName:=aCanvas.Font.Name;
