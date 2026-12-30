@@ -7760,6 +7760,12 @@ end;
 procedure TfmMain.SetShowTabsMain(AValue: boolean);
 begin
   GroupsMain.SetTabOption(tabOptionShowTabs, Ord(AValue));
+  if Assigned(GroupsFloating1) then
+    GroupsFloating1.SetTabOption(tabOptionShowTabs, Ord(AValue));
+  if Assigned(GroupsFloating2) then
+    GroupsFloating2.SetTabOption(tabOptionShowTabs, Ord(AValue));
+  if Assigned(GroupsFloating3) then
+    GroupsFloating3.SetTabOption(tabOptionShowTabs, Ord(AValue));
 end;
 
 procedure TfmMain.DoFileNewFrom(const fn: string);
@@ -9814,6 +9820,8 @@ begin
     G.Align:= alClient;
     G.Mode:= gmOne;
     G.Images:= ImageListTabs;
+
+    G.SetTabOption(tabOptionShowTabs, Ord(ShowTabsMain));
 
     G.OnTabFocus:= @DoOnTabFocus;
     G.OnTabAdd:= @DoOnTabAdd;
