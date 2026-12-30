@@ -29,9 +29,9 @@
         takes care of wrapping fenced code lines since Lazarus fixed the
         "code block wider than the window" bug; only per-TOKEN colors
         need this subclass:
-      - per-run colors by setting Item.Color after FlushTextRun created
-        the run (the renderer leaves Item.Color=clNone, DrawLayoutItem
-        then falls back to the lexer-color of the run's Context)
+      - per-run colors via the upstream RunColor property (Laz main):
+        the color of the run FlushTextRun creates; clNone keeps the
+        color of the run's Context (DrawLayoutItem falls back to it)
       - tokenization cached per (info, code) pair: layout is recalculated on
         every resize/repaint, we don't re-run the lexer each time
       - analyzer parsing via ParseInThread(), freed on a background thread:
@@ -906,21 +906,20 @@ begin
     lItem.Width:= TMarkdownCanvasRendererAccess(CanvasRenderer).Layout.MaxWidth - lItem.X;
 
     // paint the line's segments as width-aware chunks: a WrapAfter
-    // chunk closes the current row; the rest continues on the next row
+    // chunk closes the current row; the rest continues on the next row.
+    // Per-token color goes through the upstream RunColor property (Laz
+    // main): the color of the run FlushTextRun creates; clNone keeps the
+    // color of the font context (the default code color).
     lChunks:= MdView_ChunkSegments(lSegments[i], CanvasRenderer, Canvas);
     for j:= 0 to Length(lChunks)-1 do
     begin
       MdView_DebugCaptureRun(i, lChunks[j].Text, CanvasRenderer);
+      TMarkdownCanvasRendererAccess(CanvasRenderer).RunColor:= lChunks[j].Color;
       TMarkdownCanvasRendererAccess(CanvasRenderer).FlushTextRun(Canvas,
         lChunks[j].Text,
         CanvasRenderer.BaseFontSize, lChunks[j].Styles, '',
         [fcMono, fcFencedCode], False);
-      if lChunks[j].Color=clNone then
-        TMarkdownCanvasRendererAccess(CanvasRenderer).LayoutItems[
-          TMarkdownCanvasRendererAccess(CanvasRenderer).LayoutItems.Count-1].Color:= clNone
-      else
-        TMarkdownCanvasRendererAccess(CanvasRenderer).LayoutItems[
-          TMarkdownCanvasRendererAccess(CanvasRenderer).LayoutItems.Count-1].Color:= lChunks[j].Color;
+      TMarkdownCanvasRendererAccess(CanvasRenderer).RunColor:= clNone;
       if lChunks[j].WrapAfter then
         NewLine;
     end;
