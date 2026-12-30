@@ -56,7 +56,7 @@ jobs:
       - name: Get CudaText version
         id: version
         run: |
-          VER=$(grep -oE "cAppExeVersion\s*=\s*'[^']+'" upstream_src/app/proc_msg.pas \
+          VER=$(grep -oE "cAppExeVersion\s*=\s*'[^']+'" upstream_src/app/proc_version.pas \
                 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+" \
                 || echo "unknown")
           echo "cudatext_version=$VER" >> "$GITHUB_OUTPUT"
