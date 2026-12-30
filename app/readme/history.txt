@@ -4,7 +4,7 @@
   * changed
 
 + add: Markdown viewer control (md_view) speedup by several times (by Z.ai)
-- fix: command "toggle ui-tabs" has effect for all 4 windows: main, floating 1/2/3 (thanks @SamC)
++ add: command "toggle ui-tabs" now has effect for all 4 windows: main, floating 1/2/3 (thanks @SamC)
 
 1.242.3 (2026/12)
 
