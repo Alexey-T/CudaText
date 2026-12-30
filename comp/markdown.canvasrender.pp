@@ -71,7 +71,7 @@ type
     FLineIndex: Integer;
     FSoftBreak: Boolean;
   protected
-    function GetColor(aKind : TColorKind; aDefault : TColor) : TColor;
+    function GetColor(aKind : TColorKind; aDefault : TColor) : TColor; virtual;
   public
     constructor Create(aKind : TLayoutItemKind; aX,aY : Longint);
     property Kind: TLayoutItemKind read FKind;
@@ -105,8 +105,8 @@ type
   private
     function GetItem(const aIndex: LongInt): TLayoutItem;
   public
-    function NewItem: TLayoutItem;
-    function NewItem(aKind: TLayoutItemKind; aX, aY: Integer): TLayoutItem;
+    function NewItem: TLayoutItem; 
+    function NewItem(aKind: TLayoutItemKind; aX, aY: Integer): TLayoutItem; virtual;
     property Items[const Index: LongInt]: TLayoutItem read GetItem; default;
   end;
 
@@ -158,15 +158,6 @@ type
     Size : LongInt;
     Style : TFontStyles;
     Ascent : LongInt;
-  end;
-
-  // Text height does not depend on the text (ExtendHeight covers the full
-  // ascent and descent), it is a function of the font only: cache it.
-  THeightCacheEntry = record
-    Mono : Boolean;
-    Size : LongInt;
-    Style : TFontStyles;
-    Height : LongInt;
   end;
 
   TLayoutLists = record
@@ -232,8 +223,8 @@ type
     FTableCellPaddingX: Integer;
     FTableCellPaddingY: Integer;
     FBaseLineHeight: LongInt;
+    FRunColor: TColor;
     FAscentCache: array of TAscentCacheEntry;
-    FHeightCache: array of THeightCacheEntry;
     procedure SetBaseDir(const aValue: string);
   Protected
     // Selection methods
@@ -309,6 +300,8 @@ type
     Property Layout : TLayoutData read FLayout;
     // Items of the current layout
     Property LayoutItems : TLayoutItemList read FLists.Items;
+    // Text color of the items created by FlushTextRun; clNone uses the color of the font context.
+    Property RunColor : TColor read FRunColor write FRunColor;
   public
     constructor Create(aOwner: TComponent); override;
     destructor Destroy; override;
@@ -321,10 +314,7 @@ type
     procedure RenderDocument(aDocument: TMarkdownDocument); override;
     procedure CalculateLayout(const aCanvas: TCanvas; const aMaxWidth: LongInt; out aContentWidth: LongInt;
       out aContentHeight: LongInt);
-    // aClipTop/aClipBottom (both 0 = draw everything) limit drawing to the
-    // vertical band [aClipTop, aClipBottom) in layout coordinates.
-    procedure DrawLayout(const aCanvas: TCanvas; const aLeftPosition, aTopPosition: LongInt;
-      const aClipTop: LongInt = 0; const aClipBottom: LongInt = 0);
+    procedure DrawLayout(const aCanvas: TCanvas; const aLeftPosition, aTopPosition: LongInt);
     function HitTestLink(const aX, aY: LongInt; out aHref: utf8string): boolean;
 
     // Selection methods
@@ -694,6 +684,7 @@ begin
   FBullets[3]:='▪';
   FBulletLevel:=0;
   FImageMargin:=2;
+  FRunColor:=clNone;
   FLists.Items:=TLayoutItemList.Create;
   FLists.LinkRects:=TLinkHitRectList.Create;
 
@@ -1258,31 +1249,12 @@ end;
 procedure TMarkdownCanvasRenderer.MeasureText(const aCanvas: TCanvas; const aText: utf8string;
   const aFontSize: LongInt; const aFontStyle: TFontStyles; const aContext : TFontContext;
   out aWidth, aHeight: LongInt);
-
-var
-  lMono: Boolean;
-  I: Integer;
-
 begin
   if length(aText)>0 then
   begin
     ApplyFont(aCanvas, aFontSize, aFontStyle, aContext);
     aWidth:=aCanvas.TextWidth(aText);
-    lMono:=fcMono in aContext;
-    for I:=0 to Length(FHeightCache)-1 do
-      with FHeightCache[I] do
-        if (Mono=lMono) and (Size=aFontSize) and (Style=aFontStyle) then
-          begin
-          aHeight:=Height;
-          exit;
-          end;
     aHeight:=aCanvas.TextHeight(aText + ExtendHeight);
-    I:=Length(FHeightCache);
-    SetLength(FHeightCache,I+1);
-    FHeightCache[I].Mono:=lMono;
-    FHeightCache[I].Size:=aFontSize;
-    FHeightCache[I].Style:=aFontStyle;
-    FHeightCache[I].Height:=aHeight;
   end
   else
   begin
@@ -1415,6 +1387,7 @@ begin
     Item.FontStyle:=aFontStyle;
     Item.URL:=aLinkHref;
     Item.Context:=aContext;
+    Item.Color:=FRunColor;
     if length(aLinkHref)<>0 then
       FLists.LinkRects.Add(lX, lY, lWidth, lHeight, aLinkHref);
     end;
@@ -1637,7 +1610,6 @@ begin
     end;
   fCanvas:=aCanvas;
   SetLength(FAscentCache,0);
-  SetLength(FHeightCache,0);
   if FBlockQuoteIndent<>0 then
     FCalculatedBlockQuoteIndent:=FBlockQuoteIndent
   else
@@ -1737,8 +1709,7 @@ begin
  end;
 end;
 
-procedure TMarkdownCanvasRenderer.DrawLayout(const aCanvas: TCanvas; const aLeftPosition, aTopPosition: LongInt;
-  const aClipTop: LongInt; const aClipBottom: LongInt);
+procedure TMarkdownCanvasRenderer.DrawLayout(const aCanvas: TCanvas; const aLeftPosition, aTopPosition: LongInt);
 var
   Index: LongInt;
   Item: TLayoutItem;
@@ -1756,16 +1727,6 @@ begin
   Index:=0;
   while Index<FLists.Items.Count do
     begin
-    // Skip items fully outside the requested vertical band
-    if (aClipBottom>aClipTop) then
-      begin
-      Item:=FLists.Items[Index];
-      if (Item.Y+Item.Height<=aClipTop) or (Item.Y>=aClipBottom) then
-        begin
-        Inc(Index);
-        Continue;
-        end;
-      end;
     OldStyle:=aCanvas.Font.Style;
     OldSize:=aCanvas.Font.Size;
     OldName:=aCanvas.Font.Name;
