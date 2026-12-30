@@ -1362,7 +1362,7 @@ Const
 
 var
   lRewind,lInBracket : boolean;
-  lRemove : Integer;
+  lRemove,lTrim : Integer;
   lLink,lUrl,lText : TMarkdownString;
   lNode : TMarkdownTextNode;
 
@@ -1379,16 +1379,21 @@ begin
     lRewind:=False;
     while not (Scanner.EOF or CharInSet(Scanner.Peek,URLDelims) or (lInBracket and (Scanner.Peek=']'))) do
       lLink:=lLink+Scanner.NextChar;
-    case lLink[lLink.Length] of
-      '?','!','.',',',':','*','_','~':
-        lRemove:=1;
-      ')':
-        lRemove:=Ord(lLink.CountChar('(')<lLink.CountChar(')'));
-      ';':
-        lRemove:=CheckForTrailingEntity(lLink);
-    else
-      lRemove:=0;
-    end;
+    lRemove:=0;
+    repeat
+      lUrl:=Copy(lLink,1,Length(lLink)-lRemove);
+      case lUrl[lUrl.Length] of
+        '?','!','.',',',':','*','_','~':
+          lTrim:=1;
+        ')':
+          lTrim:=Ord(lUrl.CountChar('(')<lUrl.CountChar(')'));
+        ';':
+          lTrim:=CheckForTrailingEntity(lUrl);
+      else
+        lTrim:=0;
+      end;
+      Inc(lRemove,lTrim);
+    until (lTrim=0) or (lRemove>=Length(lLink)-aStartChars);
     if lRemove=0 then
       begin
       lNode:=Nodes.addTextNode(Scanner.location,nkURI,lLink);
